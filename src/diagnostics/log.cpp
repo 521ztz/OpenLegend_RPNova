@@ -14,6 +14,8 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#elif defined(__ANDROID__)
+#include <android/log.h>
 #endif
 
 namespace openlegend::diagnostics {
@@ -107,6 +109,20 @@ NODISCARD std::string format_log_line(
     return line;
 }
 
+#if defined(__ANDROID__)
+NODISCARD int android_log_priority(const LogLevel level) noexcept {
+    switch (level) {
+    case LogLevel::trace: return ANDROID_LOG_VERBOSE;
+    case LogLevel::debug: return ANDROID_LOG_DEBUG;
+    case LogLevel::info: return ANDROID_LOG_INFO;
+    case LogLevel::warning: return ANDROID_LOG_WARN;
+    case LogLevel::error: return ANDROID_LOG_ERROR;
+    case LogLevel::critical: return ANDROID_LOG_FATAL;
+    }
+    return ANDROID_LOG_INFO;
+}
+#endif
+
 void write_fallback(const std::string_view line) noexcept {
     static_cast<void>(std::fwrite(line.data(), sizeof(char), line.size(), stderr));
     static_cast<void>(std::fflush(stderr));
@@ -114,6 +130,13 @@ void write_fallback(const std::string_view line) noexcept {
     try {
         const std::string debug_line{line};
         OutputDebugStringA(debug_line.c_str());
+    } catch (...) {
+    }
+#elif defined(__ANDROID__)
+    try {
+        const std::string logcat_line{line};
+        static_cast<void>(__android_log_write(
+            ANDROID_LOG_ERROR, "OpenLegend", logcat_line.c_str()));
     } catch (...) {
     }
 #endif
@@ -140,6 +163,10 @@ void report_initialization_failure(
 }
 
 void write_log_line(LoggingState& state, const LogLevel level, const std::string& line) {
+#if defined(__ANDROID__)
+    static_cast<void>(__android_log_write(
+        android_log_priority(level), "OpenLegend", line.c_str()));
+#endif
     bool file_write_succeeded = false;
     if (state.file.is_open()) {
         state.file.write(line.data(), static_cast<std::streamsize>(line.size()));

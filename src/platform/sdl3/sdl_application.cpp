@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -37,7 +38,11 @@ namespace openlegend::platform::sdl3 {
 namespace {
 
 constexpr app::WindowSize kDefaultWindowSize{960, 600};
+#if defined(__ANDROID__)
+constexpr app::GameResolution kDefaultGameResolution{426, 320};
+#else
 constexpr app::GameResolution kDefaultGameResolution{320, 200};
+#endif
 constexpr std::chrono::milliseconds kDefaultMovementRepeatDelay{500};
 constexpr std::chrono::milliseconds kDefaultMenuRepeatDelay{500};
 constexpr std::chrono::milliseconds kDefaultMenuRepeatInterval{55};
@@ -104,6 +109,9 @@ NODISCARD std::optional<std::string> utf8_from_wide(const wchar_t* value) {
 #endif
 
 NODISCARD std::filesystem::path default_log_filename() {
+#if defined(__ANDROID__)
+    return std::filesystem::path{"openlegend.log"};
+#else
     std::filesystem::path executable;
 #if defined(_WIN32)
     std::wstring buffer(32768U, L'\0');
@@ -123,6 +131,7 @@ NODISCARD std::filesystem::path default_log_filename() {
     }
     filename += ".log";
     return filename;
+#endif
 }
 
 NODISCARD bool collect_command_arguments(
@@ -359,6 +368,12 @@ void save_window_state(
     SdlRuntimePlatform& platform,
     const app::RuntimeConfiguration& configuration,
     const std::filesystem::path& configuration_path) {
+#if defined(__ANDROID__)
+    static_cast<void>(platform);
+    static_cast<void>(configuration);
+    static_cast<void>(configuration_path);
+    return;
+#else
     auto normal_size = configuration.window.size;
     bool maximized = configuration.window.maximized;
     if (!platform.query_window_state(
@@ -377,6 +392,7 @@ void save_window_state(
             app::window_configuration_status_message(save_status),
             save_detail);
     }
+#endif
 }
 
 }  // namespace
@@ -384,6 +400,15 @@ void save_window_state(
 int run_sdl_application(
     const int argument_count, const char* const* argument_values) {
     std::error_code path_error;
+#if defined(__ANDROID__)
+    const char* android_root_env = std::getenv("OPENLEGEND_ANDROID_ROOT");
+    const std::string_view android_root =
+        (android_root_env != nullptr && android_root_env[0] != '\0')
+            ? std::string_view{android_root_env}
+            : std::string_view{"/sdcard/OpenLegend"};
+    const auto executable_root = app::path_from_utf8(android_root);
+    const auto launch_directory = executable_root / "data";
+#else
     const auto launch_directory = std::filesystem::current_path(path_error);
     if (path_error) {
         report_application_error("launch directory", path_error.message());
@@ -397,6 +422,7 @@ int run_sdl_application(
         return 1;
     }
     const auto executable_root = app::path_from_utf8(base_path);
+#endif
     const auto configuration_path =
         executable_root / app::kConfigurationFilename;
 

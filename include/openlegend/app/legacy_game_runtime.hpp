@@ -29,6 +29,7 @@
 #include "openlegend/resource/legacy_assets.hpp"
 #include "openlegend/resource/packed_archive.hpp"
 #include "openlegend/scene/scene.hpp"
+#include "openlegend/text/game_strings.hpp"
 #include "openlegend/ui/basic_ui_renderer.hpp"
 #include "openlegend/ui/death_menu.hpp"
 #include "openlegend/ui/game_menu.hpp"
@@ -295,6 +296,18 @@ public:
     }
 
     NODISCARD bool death_menu_accepts_input() const noexcept;
+
+    NODISCARD bool awaiting_delete_confirmation() const noexcept;
+
+    NODISCARD bool awaiting_yes_no() const noexcept;
+
+    void set_yes_no_prompt_style(text::YesNoPromptStyle style) noexcept;
+
+    NODISCARD text::YesNoPromptStyle yes_no_prompt_style() const noexcept {
+        return yes_no_prompt_style_;
+    }
+
+    void set_gamepad_prompt_mode(bool active, bool swap_ab) noexcept;
 
     std::uint8_t take_clear_battle_menu_direction_request() noexcept;
 
@@ -697,6 +710,7 @@ private:
     bool scene_death_menu_active_{};
     bool scene_death_menu_presented_{};
     bool scene_shop_presented_{};
+    text::YesNoPromptStyle yes_no_prompt_style_{text::YesNoPromptStyle::keyboard};
     scene::SceneInputReset scene_input_reset_request_{scene::SceneInputReset::none};
     bool clear_scene_exit_key_states_requested_{};
     std::optional<std::uint16_t> last_save_slot_;

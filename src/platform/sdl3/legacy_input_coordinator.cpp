@@ -33,8 +33,56 @@ NODISCARD std::optional<std::uint8_t> keypad_digit(const compat::HostKey key) no
 
 }  // namespace
 
-LegacyInputCoordinator::LegacyInputCoordinator(app::LegacyGameRuntime& game)
-    : game_(game) {}
+LegacyInputCoordinator::LegacyInputCoordinator(
+    app::LegacyGameRuntime& game,
+    const bool using_gamepad,
+    const bool swap_ab)
+    : game_(game),
+      using_gamepad_(using_gamepad) {
+    gamepad_yes_no_.set_swap_ab(swap_ab);
+    game_.set_gamepad_prompt_mode(using_gamepad_, gamepad_yes_no_.swap_ab());
+}
+
+input::YesNoPromptMode LegacyInputCoordinator::current_prompt_mode() const noexcept {
+    if (game_.awaiting_delete_confirmation()) {
+        return input::YesNoPromptMode::delete_confirmation;
+    }
+    if (game_.awaiting_yes_no()) {
+        return input::YesNoPromptMode::standard;
+    }
+    return input::YesNoPromptMode::none;
+}
+
+void LegacyInputCoordinator::sync_gamepad_prompt_state(
+    const std::chrono::steady_clock::time_point now) noexcept {
+    gamepad_yes_no_.set_save_list_active(game_.save_list_active());
+    gamepad_yes_no_.sync_prompt_mode(current_prompt_mode(), now);
+    game_.set_gamepad_prompt_mode(using_gamepad_, gamepad_yes_no_.swap_ab());
+}
+
+void LegacyInputCoordinator::dispatch_gamepad_actions(
+    const std::vector<input::GamepadKeyAction>& actions,
+    input::KeyRepeatController& key_repeat,
+    const std::chrono::steady_clock::time_point now,
+    const std::uint32_t frame_tick) {
+    for (const auto& action : actions) {
+        if (action.pressed) {
+            if (!action.allow_repeat) {
+                dispatch_key_down(action.key, false, frame_tick);
+            } else if (key_repeat.handle_key_down(action.key, false, now)) {
+                dispatch_key_down(action.key, false, frame_tick);
+            }
+        } else {
+            if (action.allow_repeat) {
+                key_repeat.handle_key_up(action.key, now);
+            }
+            keyboard_.handle_host_key(action.key, false);
+            diagnostics::log_debug(
+                "host key_up key=" +
+                std::to_string(static_cast<int>(action.key)));
+        }
+    }
+}
 
 bool LegacyInputCoordinator::waits_for_menu_input() const noexcept {
     if (game_.view() == app::LegacyGameView::title ||
@@ -57,11 +105,35 @@ void LegacyInputCoordinator::process_host_events(
     compat::HostEvent event{};
     while (platform.poll_event(event)) {
         const auto input_now = std::chrono::steady_clock::now();
+        sync_gamepad_prompt_state(input_now);
         synchronize_repeat_context(key_repeat, input_now);
         if (event.type == compat::HostEventType::quit) {
             diagnostics::log_info("host quit event");
             running = false;
+        } else if (event.source == compat::HostInputSource::gamepad &&
+                   (event.type == compat::HostEventType::key_down ||
+                    event.type == compat::HostEventType::key_up)) {
+            using_gamepad_ = true;
+            game_.set_gamepad_prompt_mode(true, gamepad_yes_no_.swap_ab());
+            const auto actions = gamepad_yes_no_.handle_button(
+                event.gamepad_button,
+                event.type == compat::HostEventType::key_down,
+                event.repeat,
+                input_now);
+            dispatch_gamepad_actions(actions, key_repeat, input_now, frame_tick);
         } else if (event.type == compat::HostEventType::key_down) {
+#if defined(__ANDROID__)
+            const bool allow_keyboard_prompt_switch = !platform.has_gamepad();
+#else
+            const bool allow_keyboard_prompt_switch = true;
+#endif
+            if (allow_keyboard_prompt_switch &&
+                event.key != compat::HostKey::escape &&
+                event.key != compat::HostKey::unknown &&
+                game_.view() != app::LegacyGameView::name_entry) {
+                using_gamepad_ = false;
+                game_.set_gamepad_prompt_mode(false, gamepad_yes_no_.swap_ab());
+            }
             if (key_repeat.handle_key_down(
                     event.key, event.repeat, input_now)) {
                 dispatch_key_down(event.key, event.repeat, frame_tick);
@@ -83,8 +155,9 @@ void LegacyInputCoordinator::process_host_events(
         }
         synchronize();
         synchronize_name_text_input(platform);
-        synchronize_repeat_context(
-            key_repeat, std::chrono::steady_clock::now());
+        const auto after_now = std::chrono::steady_clock::now();
+        sync_gamepad_prompt_state(after_now);
+        synchronize_repeat_context(key_repeat, after_now);
     }
     synchronize_name_text_input(platform);
 }
@@ -93,6 +166,11 @@ void LegacyInputCoordinator::dispatch_repeats(
     input::KeyRepeatController& key_repeat,
     const std::uint32_t frame_tick) {
     const auto input_now = std::chrono::steady_clock::now();
+    sync_gamepad_prompt_state(input_now);
+    const auto hold_actions = gamepad_yes_no_.poll_hold(input_now);
+    if (!hold_actions.empty()) {
+        dispatch_gamepad_actions(hold_actions, key_repeat, input_now, frame_tick);
+    }
     synchronize_repeat_context(key_repeat, input_now);
     const auto repeated_direction =
         key_repeat.take_movement_repeat(input_now);
@@ -113,8 +191,9 @@ void LegacyInputCoordinator::dispatch_repeats(
         dispatch_key_down(*repeated_key, true, frame_tick);
     }
     synchronize();
-    synchronize_repeat_context(
-        key_repeat, std::chrono::steady_clock::now());
+    const auto after_now = std::chrono::steady_clock::now();
+    sync_gamepad_prompt_state(after_now);
+    synchronize_repeat_context(key_repeat, after_now);
 }
 
 void LegacyInputCoordinator::apply_game_input() {
@@ -157,6 +236,7 @@ void LegacyInputCoordinator::after_advance(
         keyboard_.clear_scene_exit_key_states();
         key_repeat.defer_movement_repeat(input_now);
     }
+    sync_gamepad_prompt_state(input_now);
     synchronize_repeat_context(key_repeat, input_now);
 }
 

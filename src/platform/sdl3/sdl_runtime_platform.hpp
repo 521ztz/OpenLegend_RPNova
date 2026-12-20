@@ -1,11 +1,13 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -59,6 +61,14 @@ public:
 
     NODISCARD bool vsync_enabled() const noexcept { return vsync_enabled_; }
 
+    NODISCARD bool suspended() const noexcept {
+        return suspended_.load(std::memory_order_acquire);
+    }
+
+    NODISCARD bool has_gamepad() const noexcept {
+        return !gamepads_.empty();
+    }
+
     NODISCARD bool poll_event(compat::HostEvent& event) override;
 
     NODISCARD bool synchronize_name_text_input(
@@ -99,6 +109,17 @@ private:
     NODISCARD bool ensure_native_layer_texture(
         NativeLayerSlot slot, int width, int height) noexcept;
 
+    void open_connected_gamepads() noexcept;
+
+    void add_gamepad(SDL_JoystickID id) noexcept;
+
+    void remove_gamepad(SDL_JoystickID id) noexcept;
+
+    void reset_textures_if_dirty() noexcept;
+
+    static bool SDLCALL lifecycle_event_watch(
+        void* userdata, SDL_Event* event) noexcept;
+
     SDL_Window* window_{};
     SDL_Renderer* renderer_{};
     SDL_Texture* texture_{};
@@ -106,6 +127,10 @@ private:
     std::array<
         NativeLayerTexture,
         static_cast<std::size_t>(NativeLayerSlot::count)> native_layer_textures_{};
+    std::vector<SDL_Gamepad*> gamepads_;
+    std::atomic<bool> suspended_{};
+    std::atomic<bool> textures_dirty_{};
+    std::atomic<bool> device_reset_pending_{};
     int texture_width_{};
     int texture_height_{};
     int modern_ui_texture_width_{};

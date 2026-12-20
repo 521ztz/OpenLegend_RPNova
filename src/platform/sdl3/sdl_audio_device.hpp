@@ -22,6 +22,10 @@ public:
 
     NODISCARD bool valid() const noexcept { return stream_ != nullptr; }
 
+    void pause() noexcept;
+
+    void resume() noexcept;
+
 private:
     static void SDLCALL feed(
         void* userdata, SDL_AudioStream* stream, int additional_amount, int total_amount);

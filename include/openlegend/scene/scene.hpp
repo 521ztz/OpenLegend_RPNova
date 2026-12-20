@@ -22,6 +22,7 @@
 #include "openlegend/render/indexed_sprite_image.hpp"
 #include "openlegend/render/legacy_color.hpp"
 #include "openlegend/render/world_projection.hpp"
+#include "openlegend/text/game_strings.hpp"
 #include "openlegend/text/game_text.hpp"
 #include "openlegend/resource/binary_file.hpp"
 #include "openlegend/resource/legacy_sprite.hpp"
@@ -365,6 +366,14 @@ public:
     NODISCARD std::int16_t event_item_id() const noexcept { return event_item_id_; }
 
     void set_event_item_id(const std::int16_t item_id) noexcept { event_item_id_ = item_id; }
+
+    void set_yes_no_prompt_style(const text::YesNoPromptStyle style) noexcept {
+        yes_no_prompt_style_ = style;
+    }
+
+    NODISCARD text::YesNoPromptStyle yes_no_prompt_style() const noexcept {
+        return yes_no_prompt_style_;
+    }
 
     NODISCARD const SceneStepResult& pending() const noexcept { return pending_; }
 
@@ -828,6 +837,7 @@ private:
     std::optional<TournamentTrialState> tournament_trial_state_;
     std::deque<QueuedOutput> queued_outputs_;
     std::vector<SceneAudioCommand> audio_commands_;
+    text::YesNoPromptStyle yes_no_prompt_style_{text::YesNoPromptStyle::keyboard};
     std::string error_;
 };
 

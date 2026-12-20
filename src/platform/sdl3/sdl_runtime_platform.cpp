@@ -124,7 +124,28 @@ NODISCARD compat::HostKey host_key_from_scancode(const SDL_Scancode scancode) no
     case SDL_SCANCODE_APPLICATION: return application;
     case SDL_SCANCODE_PRINTSCREEN: return print_screen;
     case SDL_SCANCODE_PAUSE: return pause;
+    case SDL_SCANCODE_AC_BACK: return escape;
     default: return unknown;
+    }
+}
+
+NODISCARD compat::GamepadButton gamepad_button_from_sdl(
+    const Uint8 button) noexcept {
+    using enum compat::GamepadButton;
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return dpad_up;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return dpad_down;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return dpad_left;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return dpad_right;
+    case SDL_GAMEPAD_BUTTON_SOUTH: return south;
+    case SDL_GAMEPAD_BUTTON_EAST: return east;
+    case SDL_GAMEPAD_BUTTON_WEST: return west;
+    case SDL_GAMEPAD_BUTTON_NORTH: return north;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return left_shoulder;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return right_shoulder;
+    case SDL_GAMEPAD_BUTTON_BACK: return back;
+    case SDL_GAMEPAD_BUTTON_START: return start;
+    default: return other;
     }
 }
 
@@ -138,33 +159,53 @@ SdlRuntimePlatform::SdlRuntimePlatform(
     const int game_height)
     : game_width_(game_width),
       game_height_(game_height) {
+#if defined(__ANDROID__)
+    static_cast<void>(SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1"));
+#endif
     if (game_width_ <= 0 || game_height_ <= 0 ||
-        !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
+        !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
         return;
     }
 
+#if defined(__ANDROID__)
+    static_cast<void>(maximized);
+    const SDL_WindowFlags flags = SDL_WINDOW_FULLSCREEN;
+#else
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
     if (maximized) {
         flags |= SDL_WINDOW_MAXIMIZED;
     }
+#endif
     window_ = SDL_CreateWindow(
         "OpenLegend",
         std::max(window_width, game_width_),
         std::max(window_height, game_height_),
         flags);
-    if (window_ == nullptr ||
-        !SDL_SetWindowMinimumSize(window_, game_width_, game_height_)) {
+    if (window_ == nullptr) {
         return;
     }
+#if !defined(__ANDROID__)
+    if (!SDL_SetWindowMinimumSize(window_, game_width_, game_height_)) {
+        return;
+    }
+#endif
 
     renderer_ = SDL_CreateRenderer(window_, nullptr);
     if (renderer_ == nullptr ||
         !ensure_frame_texture(game_width_, game_height_)) {
         return;
     }
+    open_connected_gamepads();
+    static_cast<void>(SDL_AddEventWatch(
+        &SdlRuntimePlatform::lifecycle_event_watch, this));
 }
 
 SdlRuntimePlatform::~SdlRuntimePlatform() {
+    SDL_RemoveEventWatch(&SdlRuntimePlatform::lifecycle_event_watch, this);
+    for (SDL_Gamepad* gamepad : gamepads_) {
+        SDL_CloseGamepad(gamepad);
+    }
+    gamepads_.clear();
     for (auto& layer : native_layer_textures_) {
         SDL_DestroyTexture(layer.texture);
     }
@@ -173,6 +214,102 @@ SdlRuntimePlatform::~SdlRuntimePlatform() {
     SDL_DestroyRenderer(renderer_);
     SDL_DestroyWindow(window_);
     SDL_Quit();
+}
+
+bool SDLCALL SdlRuntimePlatform::lifecycle_event_watch(
+    void* userdata, SDL_Event* event) noexcept {
+    if (userdata == nullptr || event == nullptr) {
+        return true;
+    }
+    auto* self = static_cast<SdlRuntimePlatform*>(userdata);
+    switch (event->type) {
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        self->suspended_.store(true, std::memory_order_release);
+        break;
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        self->textures_dirty_.store(true, std::memory_order_release);
+        self->suspended_.store(false, std::memory_order_release);
+        break;
+    case SDL_EVENT_RENDER_DEVICE_RESET:
+        self->device_reset_pending_.store(true, std::memory_order_release);
+        self->textures_dirty_.store(true, std::memory_order_release);
+        break;
+    case SDL_EVENT_RENDER_TARGETS_RESET:
+        self->textures_dirty_.store(true, std::memory_order_release);
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
+void SdlRuntimePlatform::open_connected_gamepads() noexcept {
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetGamepads(&count);
+    if (ids == nullptr) {
+        return;
+    }
+    for (int index = 0; index < count; ++index) {
+        add_gamepad(ids[index]);
+    }
+    SDL_free(ids);
+}
+
+void SdlRuntimePlatform::add_gamepad(const SDL_JoystickID id) noexcept {
+    for (SDL_Gamepad* existing : gamepads_) {
+        if (SDL_GetGamepadID(existing) == id) {
+            return;
+        }
+    }
+    if (SDL_Gamepad* gamepad = SDL_OpenGamepad(id); gamepad != nullptr) {
+        try {
+            gamepads_.push_back(gamepad);
+            const char* name = SDL_GetGamepadName(gamepad);
+            diagnostics::log_info(
+                "gamepad connected id=" + std::to_string(id) +
+                " name=" + std::string{name != nullptr ? name : "unknown"});
+        } catch (...) {
+            SDL_CloseGamepad(gamepad);
+        }
+    }
+}
+
+void SdlRuntimePlatform::remove_gamepad(const SDL_JoystickID id) noexcept {
+    for (auto it = gamepads_.begin(); it != gamepads_.end(); ++it) {
+        if (SDL_GetGamepadID(*it) == id) {
+            SDL_CloseGamepad(*it);
+            gamepads_.erase(it);
+            diagnostics::log_info(
+                "gamepad disconnected id=" + std::to_string(id));
+            return;
+        }
+    }
+}
+
+void SdlRuntimePlatform::reset_textures_if_dirty() noexcept {
+    if (!textures_dirty_.exchange(false, std::memory_order_acq_rel)) {
+        return;
+    }
+    if (device_reset_pending_.exchange(false, std::memory_order_acq_rel)) {
+        for (auto& layer : native_layer_textures_) {
+            SDL_DestroyTexture(layer.texture);
+            layer = {};
+        }
+        SDL_DestroyTexture(modern_ui_texture_);
+        modern_ui_texture_ = nullptr;
+        modern_ui_texture_width_ = 0;
+        modern_ui_texture_height_ = 0;
+        SDL_DestroyTexture(texture_);
+        texture_ = nullptr;
+        texture_width_ = 0;
+        texture_height_ = 0;
+    }
+    textures_initialized_ = false;
+    modern_ui_texture_initialized_ = false;
+    for (auto& layer : native_layer_textures_) {
+        layer.initialized = false;
+    }
 }
 
 void SdlRuntimePlatform::set_window_title(const std::string& title) {
@@ -229,8 +366,22 @@ bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
     }
 
     event = {};
-    if (sdl_event.type == SDL_EVENT_QUIT || sdl_event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+    if (sdl_event.type == SDL_EVENT_QUIT ||
+        sdl_event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED ||
+        sdl_event.type == SDL_EVENT_TERMINATING) {
         event.type = compat::HostEventType::quit;
+    } else if (sdl_event.type == SDL_EVENT_GAMEPAD_ADDED) {
+        add_gamepad(sdl_event.gdevice.which);
+    } else if (sdl_event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+        remove_gamepad(sdl_event.gdevice.which);
+    } else if (sdl_event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+               sdl_event.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+        event.source = compat::HostInputSource::gamepad;
+        event.gamepad_button = gamepad_button_from_sdl(sdl_event.gbutton.button);
+        event.repeat = false;
+        event.type = sdl_event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
+            ? compat::HostEventType::key_down
+            : compat::HostEventType::key_up;
     } else if (sdl_event.type == SDL_EVENT_KEY_DOWN || sdl_event.type == SDL_EVENT_KEY_UP) {
         event.key = host_key_from_scancode(sdl_event.key.scancode);
         event.repeat = sdl_event.key.repeat;
@@ -427,6 +578,10 @@ bool SdlRuntimePlatform::present(
     const compat::RgbaFrameView modern_ui,
     const bool refresh_textures,
     const std::uint8_t fade_alpha) {
+    if (suspended()) {
+        return true;
+    }
+    reset_textures_if_dirty();
     if (!valid() || !frame.valid() || !modern_ui.valid() ||
         frame.width != game_width_ || frame.height != game_height_ ||
         !ensure_frame_texture(frame.width, frame.height) ||
@@ -496,6 +651,10 @@ bool SdlRuntimePlatform::present_native_layers(
     const compat::RgbaFrameView modern_ui,
     const bool refresh_modern_ui,
     const std::uint8_t fade_alpha) {
+    if (suspended()) {
+        return true;
+    }
+    reset_textures_if_dirty();
     if (!valid() || layers.empty() || !modern_ui.valid() ||
         !ensure_modern_ui_texture(modern_ui.width, modern_ui.height)) {
         return false;
@@ -635,7 +794,8 @@ bool SdlRuntimePlatform::present_native_layers(
 }
 
 void SdlRuntimePlatform::delay(const std::chrono::milliseconds duration) {
-    SDL_Delay(static_cast<std::uint32_t>(std::max(duration.count(), std::int64_t{0})));
+    SDL_Delay(static_cast<std::uint32_t>(
+        std::max(duration, std::chrono::milliseconds::zero()).count()));
 }
 
 }  // namespace openlegend::platform::sdl3

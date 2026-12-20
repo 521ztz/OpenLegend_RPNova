@@ -284,7 +284,13 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
             settings.movement_step_duration > std::chrono::nanoseconds::zero();
         audio_worker.switch_music(16U);
 
-        LegacyInputCoordinator input_coordinator{game};
+#if defined(__ANDROID__)
+        const bool initial_using_gamepad = true;
+#else
+        const bool initial_using_gamepad = platform.has_gamepad();
+#endif
+        LegacyInputCoordinator input_coordinator{
+            game, initial_using_gamepad, settings.swap_ab};
         input::KeyRepeatController key_repeat{
             settings.movement_repeat_delay,
             settings.menu_repeat_delay,
@@ -312,8 +318,30 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
         bool motion_vsync_available = native_motion_enabled;
         bool motion_vsync_status_logged = false;
         bool vsync_disable_warning_logged = false;
+        bool audio_paused = false;
         bool running = true;
         while (running) {
+            if (platform.suspended()) {
+                if (!audio_paused) {
+                    audio_device.pause();
+                    audio_paused = true;
+                    diagnostics::log_info("app backgrounded; audio paused");
+                }
+                input_coordinator.process_host_events(
+                    platform, key_repeat, tick_source.tick(), running);
+                if (running && platform.suspended()) {
+                    platform.wait_for_event_or_timeout(
+                        std::chrono::milliseconds{50});
+                }
+                continue;
+            }
+            if (audio_paused) {
+                audio_device.resume();
+                audio_paused = false;
+                previous_motion_time = std::chrono::steady_clock::now();
+                previous_weather_presentation_time = previous_motion_time;
+                diagnostics::log_info("app foregrounded; audio resumed");
+            }
             const bool measure_fade_iteration = fade_timing.active;
             const auto motion_time = std::chrono::steady_clock::now();
             const auto active_motion_sequence = game.motion_sequence();
@@ -490,6 +518,11 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
 
             running = running && game.running();
             if (running) {
+                if (platform.suspended() || platform.presentation_scale() <= 0) {
+                    platform.wait_for_event_or_timeout(
+                        std::chrono::milliseconds{16});
+                    continue;
+                }
                 const auto presentation_started_at =
                     std::chrono::steady_clock::now();
                 const auto presentation_status = frame_presenter.present(
@@ -611,6 +644,10 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
                         if (const auto repeat_timeout =
                                 key_repeat.time_until_menu_repeat(wait_now)) {
                             wait_timeout = std::min(wait_timeout, *repeat_timeout);
+                        }
+                        if (const auto hold_timeout =
+                                input_coordinator.time_until_gamepad_hold(wait_now)) {
+                            wait_timeout = std::min(wait_timeout, *hold_timeout);
                         }
                         if (tick_source.tick() == frame_tick) {
                             platform.wait_for_event_or_timeout(wait_timeout);

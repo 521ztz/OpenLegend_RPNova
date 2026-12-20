@@ -15,6 +15,7 @@
 #include "openlegend/render/legacy_font_renderer.hpp"
 #include "openlegend/resource/binary_file.hpp"
 #include "openlegend/resource/packed_archive.hpp"
+#include "openlegend/text/game_strings.hpp"
 #include "openlegend/ui/death_menu.hpp"
 #include "openlegend/ui/game_menu.hpp"
 #include "openlegend/ui/new_game_name_editor.hpp"
@@ -35,6 +36,14 @@ public:
     NODISCARD bool valid() const noexcept { return error_.empty(); }
 
     NODISCARD const std::string& error() const noexcept { return error_; }
+
+    void set_yes_no_prompt_style(const text::YesNoPromptStyle style) noexcept {
+        yes_no_prompt_style_ = style;
+    }
+
+    NODISCARD text::YesNoPromptStyle yes_no_prompt_style() const noexcept {
+        return yes_no_prompt_style_;
+    }
 
     NODISCARD bool render_name_entry(
         const TitleMenuRenderer& title,
@@ -110,6 +119,7 @@ private:
     compat::LegacyPalette panel_palette_{};
     std::array<std::uint8_t, 4'096U> panel_rgb4_lookup_{};
     bool panel_palette_ready_{};
+    text::YesNoPromptStyle yes_no_prompt_style_{text::YesNoPromptStyle::keyboard};
     std::string error_;
 };
 

@@ -36,6 +36,18 @@ target_link_libraries(
 )
 add_test(NAME openlegend.core COMMAND openlegend_core_tests)
 
+add_executable(openlegend_gamepad_yes_no_tests unit/input/gamepad_yes_no_test.cpp)
+target_include_directories(openlegend_gamepad_yes_no_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(
+    openlegend_gamepad_yes_no_tests
+    PRIVATE openlegend_app openlegend_compat openlegend_input openlegend_scene openlegend_ui
+)
+add_test(NAME openlegend.gamepad_yes_no COMMAND openlegend_gamepad_yes_no_tests)
+set_tests_properties(
+    openlegend.gamepad_yes_no
+    PROPERTIES ENVIRONMENT "OPENLEGEND_GAME_DATA_ROOT=${OPENLEGEND_GAME_DATA_ROOT}"
+)
+
 add_executable(openlegend_model_tests unit/model/new_game_test.cpp)
 target_include_directories(openlegend_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(openlegend_model_tests PRIVATE openlegend_model)

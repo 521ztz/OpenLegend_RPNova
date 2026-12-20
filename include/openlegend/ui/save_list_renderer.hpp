@@ -6,6 +6,7 @@
 #include "openlegend/attributes.hpp"
 #include "openlegend/compat/legacy_video.hpp"
 #include "openlegend/render/rgba_framebuffer.hpp"
+#include "openlegend/text/game_strings.hpp"
 #include "openlegend/ui/save_list.hpp"
 
 namespace openlegend::ui {
@@ -20,13 +21,15 @@ public:
         std::span<const SaveListEntry> entries,
         const compat::LegacyPalette& palette,
         ModernUiRenderer& ui_renderer,
-        render::RgbaFramebuffer& framebuffer) const;
+        render::RgbaFramebuffer& framebuffer,
+        text::YesNoPromptStyle prompt_style = text::YesNoPromptStyle::keyboard) const;
 
     NODISCARD bool render_delete_confirmation(
         std::uint16_t selection,
         const compat::LegacyPalette& palette,
         ModernUiRenderer& ui_renderer,
-        render::RgbaFramebuffer& framebuffer) const;
+        render::RgbaFramebuffer& framebuffer,
+        text::YesNoPromptStyle prompt_style = text::YesNoPromptStyle::keyboard) const;
 
     NODISCARD bool render_io_wait(
         const compat::LegacyPalette& palette,

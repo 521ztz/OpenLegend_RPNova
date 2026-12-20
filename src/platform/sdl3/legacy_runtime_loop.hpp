@@ -35,6 +35,7 @@ struct LegacyRuntimeLoopSettings {
     std::vector<std::uint8_t> world_map_keys{static_cast<std::uint8_t>('M'), 0x09U};
     // [paths] mod；未配置时使用程序内置的原版设定。
     std::optional<std::filesystem::path> mod_configuration{};
+    bool swap_ab{};
 };
 
 struct LegacyRuntimeLoopResult {

@@ -32,6 +32,18 @@ SdlAudioDevice::~SdlAudioDevice() {
     }
 }
 
+void SdlAudioDevice::pause() noexcept {
+    if (stream_ != nullptr) {
+        static_cast<void>(SDL_PauseAudioStreamDevice(stream_));
+    }
+}
+
+void SdlAudioDevice::resume() noexcept {
+    if (stream_ != nullptr) {
+        static_cast<void>(SDL_ResumeAudioStreamDevice(stream_));
+    }
+}
+
 void SDLCALL SdlAudioDevice::feed(
     void* userdata,
     SDL_AudioStream* stream,

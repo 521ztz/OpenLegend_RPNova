@@ -9,3 +9,6 @@ target_link_libraries(
     openlegend_diagnostics
     PUBLIC openlegend_project_options openlegend_project_warnings
 )
+if(ANDROID)
+    target_link_libraries(openlegend_diagnostics PRIVATE log)
+endif()

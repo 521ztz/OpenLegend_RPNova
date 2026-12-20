@@ -274,8 +274,15 @@ bool BasicUiRenderer::render_attributes(
     framebuffer.clear(palette_colors::menu_background);
     text::GameText question;
     question.append_legacy(text::Big5TextView{name});
-    question.append_utf8(kAttributeQuestion);
-    if (!draw_text_mixed(framebuffer, 8, 8, question, text_colors::attribute_question)) {
+    auto prompt_template = kAttributeQuestion;
+    const bool gamepad_prompt =
+        yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard;
+    if (gamepad_prompt && prompt_template.starts_with(u8"   ")) {
+        prompt_template.remove_prefix(2U);
+    }
+    question.append_utf8(text::format_yes_no_prompt(prompt_template, yes_no_prompt_style_));
+    if (!draw_text_mixed(
+            framebuffer, gamepad_prompt ? 4 : 8, 8, question, text_colors::attribute_question)) {
         return false;
     }
     for (std::size_t index = 0U; index < kRandomAttributeWords.size(); ++index) {
@@ -407,20 +414,36 @@ bool BasicUiRenderer::render_game_menu(
     case GameMenuScreen::status_panel:
     case GameMenuScreen::items:
         return false;
-    case GameMenuScreen::item_confirmation:
-        if (!draw_box(framebuffer, 62, 18, 203U, 50U)) {
+    case GameMenuScreen::item_confirmation: {
+        const bool gamepad_prompt =
+            yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard;
+        const int box_x = gamepad_prompt ? 46 : 62;
+        const std::uint16_t box_width = gamepad_prompt ? 235U : 203U;
+        const int text_x = box_x + 5;
+        if (!draw_box(framebuffer, box_x, 18, box_width, 50U)) {
             return false;
         }
         if (menu.item_confirmation() == GameMenuItemConfirmation::practice_reassign) {
             return draw_text_utf8(
-                       framebuffer, 67, 25, kPracticeAssignedNotice, text_colors::notice) &&
+                       framebuffer, text_x, 25, kPracticeAssignedNotice, text_colors::notice) &&
                 draw_text_utf8(
-                       framebuffer, 67, 45, kPracticeReassignQuestion, text_colors::notice);
+                       framebuffer,
+                       text_x,
+                       45,
+                       text::format_yes_no_prompt(
+                           kPracticeReassignQuestion, yes_no_prompt_style_),
+                       text_colors::notice);
         }
         return draw_text_utf8(
-                   framebuffer, 67, 25, kPracticeCastrationNotice, text_colors::notice) &&
+                   framebuffer, text_x, 25, kPracticeCastrationNotice, text_colors::notice) &&
             draw_text_utf8(
-                   framebuffer, 67, 45, kPracticeCastrationQuestion, text_colors::notice);
+                   framebuffer,
+                   text_x,
+                   45,
+                   text::format_yes_no_prompt(
+                       kPracticeCastrationQuestion, yes_no_prompt_style_),
+                   text_colors::notice);
+    }
     case GameMenuScreen::item_effect:
         return false;
     case GameMenuScreen::notice:
@@ -464,10 +487,20 @@ bool BasicUiRenderer::render_game_menu(
         return true;
     case GameMenuScreen::delete_confirmation:
         return false;
-    case GameMenuScreen::quit_confirmation:
+    case GameMenuScreen::quit_confirmation: {
+        const bool gamepad_prompt =
+            yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard;
+        const int box_x = gamepad_prompt ? 92 : 120;
+        const std::uint16_t box_width = gamepad_prompt ? 217U : 177U;
         return render_game_menu_main(menu, framebuffer) && render_system_menu() &&
-            draw_box(framebuffer, 120, 18, 177U, 31U) &&
-            draw_text_utf8(framebuffer, 124, 25, kQuitPrompt, text_colors::notice);
+            draw_box(framebuffer, box_x, 18, box_width, 31U) &&
+            draw_text_utf8(
+                framebuffer,
+                box_x + 4,
+                25,
+                text::format_yes_no_prompt(kQuitPrompt, yes_no_prompt_style_),
+                text_colors::notice);
+    }
     }
     return false;
 }
@@ -508,10 +541,20 @@ bool BasicUiRenderer::render_death_menu(
             return false;
         }
     }
-    return menu.screen() != DeathMenuScreen::quit_confirmation ||
-        (draw_box(framebuffer, 71, 180, 177U, 20U) &&
-         draw_text_utf8(
-             framebuffer, 75, 182, kExitPrompt, text_colors::notice));
+    if (menu.screen() != DeathMenuScreen::quit_confirmation) {
+        return true;
+    }
+    const bool gamepad_prompt =
+        yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard;
+    const int box_x = gamepad_prompt ? 51 : 71;
+    const std::uint16_t box_width = gamepad_prompt ? 217U : 177U;
+    return draw_box(framebuffer, box_x, 180, box_width, 20U) &&
+        draw_text_utf8(
+            framebuffer,
+            box_x + 4,
+            182,
+            text::format_yes_no_prompt(kExitPrompt, yes_no_prompt_style_),
+            text_colors::notice);
 }
 
 bool BasicUiRenderer::render_error(

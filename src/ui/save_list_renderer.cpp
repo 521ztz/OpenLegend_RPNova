@@ -199,7 +199,8 @@ bool SaveListRenderer::render(
     const std::span<const SaveListEntry> entries,
     const compat::LegacyPalette& palette,
     ModernUiRenderer& ui_renderer,
-    render::RgbaFramebuffer& framebuffer) const {
+    render::RgbaFramebuffer& framebuffer,
+    const text::YesNoPromptStyle prompt_style) const {
     const bool wide_level = std::any_of(entries.begin(), entries.end(), [](const auto& entry) {
         return entry.state == SaveListEntryState::ready && (entry.level >= 1000 || entry.level <= -100);
     });
@@ -243,6 +244,17 @@ bool SaveListRenderer::render(
             page,
             text_colors::notice,
             palette, font_size) ||
+        (prompt_style != text::YesNoPromptStyle::keyboard &&
+         (mode == SaveListMode::load || mode == SaveListMode::save) &&
+         !ui_renderer.draw_text_utf8(
+             framebuffer,
+             layout.page_x -
+                 3 * static_cast<int>(metrics.big5_width) -
+                 2 * static_cast<int>(metrics.ascii_width),
+             layout.title_y,
+             u8"Ｘ刪除",
+             text_colors::normal,
+             palette, font_size)) ||
         !ui_renderer.draw_text_utf8(
             framebuffer,
             column(SaveListColumn::slot),
@@ -385,8 +397,10 @@ bool SaveListRenderer::render_delete_confirmation(
     const std::uint16_t selection,
     const compat::LegacyPalette& palette,
     ModernUiRenderer& ui_renderer,
-    render::RgbaFramebuffer& framebuffer) const {
-    constexpr int kReferenceBoxWidth = 196;
+    render::RgbaFramebuffer& framebuffer,
+    const text::YesNoPromptStyle prompt_style) const {
+    const int kReferenceBoxWidth =
+        prompt_style == text::YesNoPromptStyle::keyboard ? 196 : 228;
     constexpr int kReferenceBoxHeight = 31;
     const auto box_width = render::scale_legacy_reference_length(
         kReferenceBoxWidth,
@@ -407,7 +421,7 @@ bool SaveListRenderer::render_delete_confirmation(
     const auto slot = zero_padded_number(
         static_cast<std::uint32_t>(selection) + 1U, 3);
     prompt.append(slot);
-    prompt.append(kYesNoPrompt);
+    prompt.append(text::yes_no_prompt_suffix(prompt_style));
     return ui_renderer.draw_box(
                framebuffer,
                x,

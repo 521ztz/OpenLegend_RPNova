@@ -129,11 +129,35 @@ enum class HostKey : std::uint8_t {
     pause = 0xF2,
 };
 
+enum class HostInputSource : std::uint8_t {
+    keyboard,
+    gamepad,
+};
+
+enum class GamepadButton : std::uint8_t {
+    none,
+    dpad_up,
+    dpad_down,
+    dpad_left,
+    dpad_right,
+    south,
+    east,
+    west,
+    north,
+    left_shoulder,
+    right_shoulder,
+    back,
+    start,
+    other,
+};
+
 struct HostEvent {
     HostEventType type{HostEventType::none};
     HostKey key{HostKey::unknown};
     bool repeat{};
     std::string text;
+    HostInputSource source{HostInputSource::keyboard};
+    GamepadButton gamepad_button{GamepadButton::none};
 };
 
 class RuntimePlatform {

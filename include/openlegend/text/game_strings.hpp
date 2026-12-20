@@ -1,7 +1,24 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
+#include <string>
 #include <string_view>
+
+#include "openlegend/attributes.hpp"
+
+namespace openlegend::text {
+
+enum class YesNoPromptStyle : std::uint8_t {
+    keyboard,
+    gamepad_ab,
+    gamepad_ba,
+};
+
+inline constexpr std::u8string_view yes_no_prompt_gamepad_ab = u8"（Ａ是／Ｂ否）";
+inline constexpr std::u8string_view yes_no_prompt_gamepad_ba = u8"（Ｂ是／Ａ否）";
+
+}  // namespace openlegend::text
 
 namespace openlegend::text::game_strings {
 
@@ -515,3 +532,31 @@ inline constexpr auto kMoralityNoticePrefix = morality_notice_prefix;
 inline constexpr auto kFameNoticePrefix = fame_notice_prefix;
 
 }  // namespace openlegend::text::game_strings
+
+namespace openlegend::text {
+
+NODISCARD inline constexpr std::u8string_view yes_no_prompt_suffix(
+    const YesNoPromptStyle style) noexcept {
+    switch (style) {
+    case YesNoPromptStyle::gamepad_ab: return yes_no_prompt_gamepad_ab;
+    case YesNoPromptStyle::gamepad_ba: return yes_no_prompt_gamepad_ba;
+    case YesNoPromptStyle::keyboard: return game_strings::yes_no_prompt;
+    }
+    return game_strings::yes_no_prompt;
+}
+
+NODISCARD inline std::u8string format_yes_no_prompt(
+    const std::u8string_view text, const YesNoPromptStyle style) {
+    std::u8string result{text};
+    if (style == YesNoPromptStyle::keyboard) {
+        return result;
+    }
+    const auto needle = game_strings::yes_no_prompt;
+    const auto replacement = yes_no_prompt_suffix(style);
+    if (const auto pos = result.rfind(needle); pos != std::u8string::npos) {
+        result.replace(pos, needle.size(), replacement);
+    }
+    return result;
+}
+
+}  // namespace openlegend::text

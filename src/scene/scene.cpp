@@ -4368,12 +4368,35 @@ bool SceneSession::draw_overlay(render::IndexedFramebuffer& framebuffer) const {
         return true;
     }
     if (pending_.kind == SceneStepKind::question) {
-        constexpr int x = 61;
+        const bool gamepad_prompt =
+            yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard;
+        const int x = gamepad_prompt ? 46 : 61;
         constexpr int y = 40;
-        if (!draw_panel(framebuffer, x, y, 187, 27)) {
+        const int width = gamepad_prompt ? 228 : 187;
+        if (!draw_panel(framebuffer, x, y, width, 27)) {
             return false;
         }
         render::Big5GlyphCache cache{big5_font_};
+        if (gamepad_prompt) {
+            std::u8string_view base_question = kBattleQuestion;
+            if (pending_.question == SceneQuestion::join) {
+                base_question = kJoinQuestion;
+            } else if (pending_.question == SceneQuestion::rest) {
+                base_question = kRestQuestion;
+            }
+            const auto formatted =
+                text::format_yes_no_prompt(base_question, yes_no_prompt_style_);
+            text::GameText formatted_text;
+            formatted_text.append_utf8(formatted);
+            return render::draw_text_mixed(
+                framebuffer,
+                x + 10,
+                45,
+                formatted_text,
+                ascii_font_,
+                cache,
+                text_colors::notice);
+        }
         return render::draw_text_mixed(
             framebuffer,
             71,

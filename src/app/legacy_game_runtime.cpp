@@ -1199,6 +1199,86 @@ bool LegacyGameRuntime::death_menu_accepts_input() const noexcept {
         scene_session_->pending().kind == scene::SceneStepKind::death_menu;
 }
 
+bool LegacyGameRuntime::awaiting_delete_confirmation() const noexcept {
+    if (translated_key_input_blocked()) {
+        return false;
+    }
+    if (view_ == LegacyGameView::title &&
+        title_menu_.screen() == ui::TitleScreen::delete_confirmation) {
+        return true;
+    }
+    if (view_ == LegacyGameView::game_menu &&
+        !pending_menu_item_dispatch_.has_value() &&
+        game_menu_.screen() == ui::GameMenuScreen::delete_confirmation) {
+        return true;
+    }
+    if (death_menu_accepts_input() &&
+        death_menu_.screen() == ui::DeathMenuScreen::delete_confirmation) {
+        return true;
+    }
+    return false;
+}
+
+bool LegacyGameRuntime::awaiting_yes_no() const noexcept {
+    if (translated_key_input_blocked()) {
+        return false;
+    }
+    if (awaiting_delete_confirmation()) {
+        return true;
+    }
+    if (view_ == LegacyGameView::attributes && attribute_controller_ != nullptr) {
+        return true;
+    }
+    if (view_ == LegacyGameView::scene && scene_session_ != nullptr &&
+        scene_session_->pending().kind == scene::SceneStepKind::question &&
+        scene_question_presented_) {
+        return true;
+    }
+    if (view_ == LegacyGameView::world &&
+        world_menu_event_phase_ == WorldMenuEventPhase::running &&
+        world_menu_event_session_ != nullptr &&
+        world_menu_event_session_->pending().kind == scene::SceneStepKind::question &&
+        scene_question_presented_) {
+        return true;
+    }
+    if (view_ == LegacyGameView::game_menu &&
+        !pending_menu_item_dispatch_.has_value()) {
+        const auto screen = game_menu_.screen();
+        if (screen == ui::GameMenuScreen::item_confirmation ||
+            screen == ui::GameMenuScreen::quit_confirmation) {
+            return true;
+        }
+    }
+    if (death_menu_accepts_input() &&
+        death_menu_.screen() == ui::DeathMenuScreen::quit_confirmation) {
+        return true;
+    }
+    return false;
+}
+
+void LegacyGameRuntime::set_yes_no_prompt_style(
+    const text::YesNoPromptStyle style) noexcept {
+    yes_no_prompt_style_ = style;
+    basic_renderer_.set_yes_no_prompt_style(style);
+    if (scene_session_ != nullptr) {
+        scene_session_->set_yes_no_prompt_style(style);
+    }
+    if (world_menu_event_session_ != nullptr) {
+        world_menu_event_session_->set_yes_no_prompt_style(style);
+    }
+}
+
+void LegacyGameRuntime::set_gamepad_prompt_mode(
+    const bool active, const bool swap_ab) noexcept {
+    if (!active) {
+        set_yes_no_prompt_style(text::YesNoPromptStyle::keyboard);
+    } else {
+        set_yes_no_prompt_style(
+            swap_ab ? text::YesNoPromptStyle::gamepad_ba
+                    : text::YesNoPromptStyle::gamepad_ab);
+    }
+}
+
 bool LegacyGameRuntime::translated_key_input_blocked() const noexcept {
     return !valid() || view_ == LegacyGameView::exited || pending_world_exit_ ||
         world_scene_transition_pending_ || world_scene_return_pending_ ||
@@ -2629,13 +2709,15 @@ bool LegacyGameRuntime::render_modern_ui_view(
                     save_list_entries_,
                     palette,
                     modern_ui_renderer_,
-                    framebuffer) ||
+                    framebuffer,
+                    yes_no_prompt_style_) ||
                 (delete_confirmation &&
                  !save_list_renderer_.render_delete_confirmation(
                      death_menu_.slot_selection(),
                      palette,
                      modern_ui_renderer_,
-                     framebuffer))) {
+                     framebuffer,
+                     yes_no_prompt_style_))) {
                 return false;
             }
             return pending_io_ == PendingIo::none ||
@@ -2669,13 +2751,15 @@ bool LegacyGameRuntime::render_modern_ui_view(
                    save_list_entries_,
                    palette,
                    modern_ui_renderer_,
-                   framebuffer) &&
+                   framebuffer,
+                   yes_no_prompt_style_) &&
             (!delete_confirmation ||
              save_list_renderer_.render_delete_confirmation(
                  title_menu_.slot_selection(),
                  palette,
                  modern_ui_renderer_,
-                 framebuffer));
+                 framebuffer,
+                 yes_no_prompt_style_));
     }
     case LegacyGameView::game_menu: {
         const auto screen = game_menu_.screen();
@@ -2703,13 +2787,15 @@ bool LegacyGameRuntime::render_modern_ui_view(
                 save_list_entries_,
                 palette,
                 modern_ui_renderer_,
-                framebuffer) ||
+                framebuffer,
+                yes_no_prompt_style_) ||
             (delete_confirmation &&
              !save_list_renderer_.render_delete_confirmation(
                  game_menu_.slot_selection(),
                  palette,
                  modern_ui_renderer_,
-                 framebuffer))) {
+                 framebuffer,
+                 yes_no_prompt_style_))) {
             return false;
         }
         return pending_io_ == PendingIo::none ||
@@ -3127,6 +3213,7 @@ bool LegacyGameRuntime::start_scene(
         startup_resources_.shifted_shadow_mask(),
         movement_step_duration_ > std::chrono::nanoseconds::zero());
     scene_session_->set_battle_merge_rules(battle_merge_rules_);
+    scene_session_->set_yes_no_prompt_style(yes_no_prompt_style_);
     if (!scene_session_->valid()) {
         show_error(scene_session_->error(), error_return_view);
         scene_session_.reset();
@@ -4463,6 +4550,7 @@ bool LegacyGameRuntime::begin_world_menu_item_event(const std::int16_t item_id) 
         startup_resources_.shifted_shadow_mask(),
         movement_step_duration_ > std::chrono::nanoseconds::zero());
     scene_session_->set_battle_merge_rules(battle_merge_rules_);
+    scene_session_->set_yes_no_prompt_style(yes_no_prompt_style_);
     if (!scene_session_->valid()) {
         scene_session_.reset();
         return false;
@@ -4533,6 +4621,7 @@ bool LegacyGameRuntime::begin_world_leave_event(const std::int16_t role_id) {
         startup_resources_.fixed_shadow_mask(),
         startup_resources_.shifted_shadow_mask());
     world_menu_event_session_->set_battle_merge_rules(battle_merge_rules_);
+    world_menu_event_session_->set_yes_no_prompt_style(yes_no_prompt_style_);
     if (!world_menu_event_session_->valid()) {
         world_menu_event_session_.reset();
         world_menu_event_phase_ = WorldMenuEventPhase::none;
