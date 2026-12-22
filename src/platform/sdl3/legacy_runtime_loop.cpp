@@ -290,7 +290,11 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
         const bool initial_using_gamepad = platform.has_gamepad();
 #endif
         LegacyInputCoordinator input_coordinator{
-            game, initial_using_gamepad, settings.swap_ab};
+            game,
+            initial_using_gamepad,
+            settings.swap_ab,
+            settings.wall_slide_enabled,
+            settings.dpad_mode};
         input::KeyRepeatController key_repeat{
             settings.movement_repeat_delay,
             settings.menu_repeat_delay,

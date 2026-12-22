@@ -2830,9 +2830,9 @@ BattleSessionInputResult BattleSession::handle_player_status_page_key(
     auto& status = *player_status_;
     const auto page_count =
         renderer_.character_status_page_count(ranger_, status.role_id);
-    if (translated_key == kRight) {
+    if (translated_key == kRight || translated_key == kPageDown) {
         status.page = static_cast<std::uint8_t>((status.page + 1U) % page_count);
-    } else if (translated_key == kLeft) {
+    } else if (translated_key == kLeft || translated_key == kPageUp) {
         status.page = status.page == 0U
             ? static_cast<std::uint8_t>(page_count - 1U)
             : static_cast<std::uint8_t>(status.page - 1U);

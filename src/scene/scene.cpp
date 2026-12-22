@@ -675,6 +675,31 @@ SceneMovePlan SceneSession::start_move(const SceneDirection direction) {
     };
 }
 
+SceneStepProbe SceneSession::probe_step(
+    const SceneDirection direction) const noexcept {
+    if (!valid() || pending_.kind != SceneStepKind::stay) {
+        return SceneStepProbe::blocked_wall;
+    }
+    const auto [delta_x, delta_y] = direction_delta(direction);
+    const auto target_x = scene_x_ + delta_x;
+    const auto target_y = scene_y_ + delta_y;
+    if (target_x < 0 || target_x >= kSceneExtent ||
+        target_y < 0 || target_y >= kSceneExtent) {
+        return SceneStepProbe::blocked_wall;
+    }
+    if (target_is_walkable(target_x, target_y)) {
+        return SceneStepProbe::walkable;
+    }
+    const auto event = event_at(target_x, target_y);
+    if (event.has_value() &&
+        (event_field(scene_id_, *event, model::SceneEventField::cannot_walk).value_or(0) != 0 ||
+         event_field(scene_id_, *event, model::SceneEventField::event_1).value_or(0) > 0 ||
+         event_field(scene_id_, *event, model::SceneEventField::event_2).value_or(0) > 0)) {
+        return SceneStepProbe::blocked_object;
+    }
+    return SceneStepProbe::blocked_wall;
+}
+
 SceneStepResult SceneSession::commit_move(const SceneMovePlan& plan) {
     if (!valid() || pending_.kind != SceneStepKind::stay || !plan.valid ||
         plan.source_x != scene_x_ || plan.source_y != scene_y_) {

@@ -8,6 +8,7 @@
 #include "openlegend/attributes.hpp"
 #include "openlegend/compat/runtime_platform.hpp"
 #include "openlegend/input/gamepad_yes_no_controller.hpp"
+#include "openlegend/input/isometric_move_controller.hpp"
 #include "openlegend/input/key_repeat.hpp"
 #include "openlegend/input/legacy_keyboard.hpp"
 
@@ -24,9 +25,19 @@ public:
     explicit LegacyInputCoordinator(
         app::LegacyGameRuntime& game,
         bool using_gamepad = false,
-        bool swap_ab = false);
+        bool swap_ab = false,
+        bool wall_slide_enabled = true,
+        input::DpadMode dpad_mode = input::DpadMode::legacy_4way);
 
     void set_swap_ab(bool swapped) noexcept { gamepad_yes_no_.set_swap_ab(swapped); }
+
+    void set_wall_slide_enabled(bool enabled) noexcept {
+        isometric_move_.set_wall_slide_enabled(enabled);
+    }
+
+    void set_dpad_mode(input::DpadMode mode) noexcept {
+        isometric_move_.set_dpad_mode(mode);
+    }
 
     NODISCARD std::optional<std::chrono::nanoseconds> time_until_gamepad_hold(
         std::chrono::steady_clock::time_point now) const noexcept {
@@ -69,7 +80,25 @@ private:
     NODISCARD input::YesNoPromptMode current_prompt_mode() const noexcept;
 
     void sync_gamepad_prompt_state(
+        std::chrono::steady_clock::time_point now,
+        input::KeyRepeatController* key_repeat = nullptr) noexcept;
+
+    void update_dpad_held(compat::GamepadButton button, bool pressed) noexcept;
+
+    NODISCARD bool any_dpad_held() const noexcept {
+        return dpad_left_ || dpad_right_ || dpad_up_ || dpad_down_;
+    }
+
+    void release_stick_menu_key(
+        input::KeyRepeatController& key_repeat,
         std::chrono::steady_clock::time_point now) noexcept;
+
+    void sync_stick_input(
+        input::KeyRepeatController& key_repeat,
+        std::chrono::steady_clock::time_point now,
+        std::uint32_t frame_tick);
+
+    void refresh_walking_sector() noexcept;
 
     void dispatch_gamepad_actions(
         const std::vector<input::GamepadKeyAction>& actions,
@@ -77,10 +106,22 @@ private:
         std::chrono::steady_clock::time_point now,
         std::uint32_t frame_tick);
 
+    void dispatch_gamepad_special_actions(
+        const std::vector<input::GamepadSpecialAction>& actions);
+
     app::LegacyGameRuntime& game_;
     input::LegacyKeyboard keyboard_;
     input::GamepadYesNoController gamepad_yes_no_;
+    input::IsometricMoveController isometric_move_;
     bool using_gamepad_{};
+    float left_stick_x_{};
+    float left_stick_y_{};
+    compat::HostKey active_stick_menu_key_{compat::HostKey::unknown};
+    bool dpad_left_{};
+    bool dpad_right_{};
+    bool dpad_up_{};
+    bool dpad_down_{};
+    bool dpad_8way_active_{};
     std::optional<std::uint32_t> last_movement_repeat_tick_;
     bool text_input_failure_reported_{};
 };

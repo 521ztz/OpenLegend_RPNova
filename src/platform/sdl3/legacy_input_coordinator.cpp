@@ -1,6 +1,8 @@
 #include "legacy_input_coordinator.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -36,10 +38,14 @@ NODISCARD std::optional<std::uint8_t> keypad_digit(const compat::HostKey key) no
 LegacyInputCoordinator::LegacyInputCoordinator(
     app::LegacyGameRuntime& game,
     const bool using_gamepad,
-    const bool swap_ab)
+    const bool swap_ab,
+    const bool wall_slide_enabled,
+    const input::DpadMode dpad_mode)
     : game_(game),
       using_gamepad_(using_gamepad) {
     gamepad_yes_no_.set_swap_ab(swap_ab);
+    isometric_move_.set_wall_slide_enabled(wall_slide_enabled);
+    isometric_move_.set_dpad_mode(dpad_mode);
     game_.set_gamepad_prompt_mode(using_gamepad_, gamepad_yes_no_.swap_ab());
 }
 
@@ -54,10 +60,118 @@ input::YesNoPromptMode LegacyInputCoordinator::current_prompt_mode() const noexc
 }
 
 void LegacyInputCoordinator::sync_gamepad_prompt_state(
-    const std::chrono::steady_clock::time_point now) noexcept {
+    const std::chrono::steady_clock::time_point now,
+    input::KeyRepeatController* key_repeat) noexcept {
+    const auto prompt_mode = current_prompt_mode();
+    const bool walking =
+        game_.gamepad_walking_context() && prompt_mode == input::YesNoPromptMode::none;
+    const bool next_dpad_8way =
+        walking && isometric_move_.dpad_mode() == input::DpadMode::isometric_8way;
+    const bool entered_dpad_8way = next_dpad_8way && !dpad_8way_active_;
+    dpad_8way_active_ = next_dpad_8way;
+
     gamepad_yes_no_.set_save_list_active(game_.save_list_active());
-    gamepad_yes_no_.sync_prompt_mode(current_prompt_mode(), now);
+    gamepad_yes_no_.set_paging_active(game_.gamepad_paging_active());
+    gamepad_yes_no_.set_minimap_open(game_.world_minimap_open());
+    gamepad_yes_no_.set_dpad_8way_walking(dpad_8way_active_);
+    gamepad_yes_no_.sync_prompt_mode(prompt_mode, now);
     game_.set_gamepad_prompt_mode(using_gamepad_, gamepad_yes_no_.swap_ab());
+
+    if (entered_dpad_8way && key_repeat != nullptr) {
+        const auto releases = gamepad_yes_no_.release_active_dpad_keys();
+        for (const auto& action : releases) {
+            if (action.allow_repeat) {
+                key_repeat->handle_key_up(action.key, now);
+            }
+            keyboard_.handle_host_key(action.key, false);
+        }
+    }
+    if ((walking || game_.world_minimap_open() ||
+         prompt_mode != input::YesNoPromptMode::none) &&
+        key_repeat != nullptr) {
+        release_stick_menu_key(*key_repeat, now);
+    }
+}
+
+void LegacyInputCoordinator::update_dpad_held(
+    const compat::GamepadButton button, const bool pressed) noexcept {
+    using enum compat::GamepadButton;
+    switch (button) {
+    case dpad_left: dpad_left_ = pressed; break;
+    case dpad_right: dpad_right_ = pressed; break;
+    case dpad_up: dpad_up_ = pressed; break;
+    case dpad_down: dpad_down_ = pressed; break;
+    default: break;
+    }
+}
+
+void LegacyInputCoordinator::release_stick_menu_key(
+    input::KeyRepeatController& key_repeat,
+    const std::chrono::steady_clock::time_point now) noexcept {
+    if (active_stick_menu_key_ == compat::HostKey::unknown) {
+        return;
+    }
+    const auto key = active_stick_menu_key_;
+    active_stick_menu_key_ = compat::HostKey::unknown;
+    key_repeat.handle_key_up(key, now);
+    keyboard_.handle_host_key(key, false);
+}
+
+void LegacyInputCoordinator::refresh_walking_sector() noexcept {
+    if (dpad_8way_active_ && any_dpad_held()) {
+        static_cast<void>(isometric_move_.update_dpad_8way(
+            dpad_left_, dpad_right_, dpad_up_, dpad_down_));
+    } else {
+        static_cast<void>(isometric_move_.update_stick(left_stick_x_, left_stick_y_));
+    }
+}
+
+void LegacyInputCoordinator::sync_stick_input(
+    input::KeyRepeatController& key_repeat,
+    const std::chrono::steady_clock::time_point now,
+    const std::uint32_t frame_tick) {
+    if (game_.gamepad_walking_context() && !game_.awaiting_yes_no()) {
+        release_stick_menu_key(key_repeat, now);
+        refresh_walking_sector();
+        return;
+    }
+    if (game_.world_minimap_open() || game_.awaiting_yes_no()) {
+        release_stick_menu_key(key_repeat, now);
+        return;
+    }
+    const auto next_dir =
+        isometric_move_.update_menu_stick(left_stick_x_, left_stick_y_);
+    const auto next_key = next_dir.has_value()
+        ? input::host_key_for_grid_direction(*next_dir)
+        : compat::HostKey::unknown;
+    if (next_key == active_stick_menu_key_) {
+        return;
+    }
+    release_stick_menu_key(key_repeat, now);
+    active_stick_menu_key_ = next_key;
+    if (active_stick_menu_key_ != compat::HostKey::unknown &&
+        key_repeat.handle_key_down(active_stick_menu_key_, false, now)) {
+        dispatch_key_down(active_stick_menu_key_, false, frame_tick);
+    }
+}
+
+void LegacyInputCoordinator::dispatch_gamepad_special_actions(
+    const std::vector<input::GamepadSpecialAction>& actions) {
+    for (const auto action : actions) {
+        switch (action) {
+        case input::GamepadSpecialAction::toggle_status_items:
+            static_cast<void>(game_.toggle_quick_status_items());
+            break;
+        case input::GamepadSpecialAction::open_settings_menu:
+            diagnostics::log_info("gamepad start pressed (settings menu hook)");
+            break;
+        case input::GamepadSpecialAction::open_cheat_menu:
+            diagnostics::log_info("gamepad select long-press triggered (cheat menu hook)");
+            break;
+        case input::GamepadSpecialAction::none:
+            break;
+        }
+    }
 }
 
 void LegacyInputCoordinator::dispatch_gamepad_actions(
@@ -105,22 +219,55 @@ void LegacyInputCoordinator::process_host_events(
     compat::HostEvent event{};
     while (platform.poll_event(event)) {
         const auto input_now = std::chrono::steady_clock::now();
-        sync_gamepad_prompt_state(input_now);
+        sync_gamepad_prompt_state(input_now, &key_repeat);
         synchronize_repeat_context(key_repeat, input_now);
         if (event.type == compat::HostEventType::quit) {
             diagnostics::log_info("host quit event");
             running = false;
+        } else if (event.type == compat::HostEventType::gamepad_disconnected) {
+            left_stick_x_ = 0.0f;
+            left_stick_y_ = 0.0f;
+            dpad_left_ = false;
+            dpad_right_ = false;
+            dpad_up_ = false;
+            dpad_down_ = false;
+            dpad_8way_active_ = false;
+            release_stick_menu_key(key_repeat, input_now);
+            const auto dpad_releases = gamepad_yes_no_.release_active_dpad_keys();
+            dispatch_gamepad_actions(dpad_releases, key_repeat, input_now, frame_tick);
+            isometric_move_.reset();
+            gamepad_yes_no_.reset();
+        } else if (event.type == compat::HostEventType::gamepad_axis) {
+            const float normalized = std::clamp(
+                static_cast<float>(event.axis_value) / 32767.0f, -1.0f, 1.0f);
+            if (event.gamepad_axis == compat::GamepadAxis::left_x) {
+                left_stick_x_ = normalized;
+            } else if (event.gamepad_axis == compat::GamepadAxis::left_y) {
+                left_stick_y_ = normalized;
+            }
+            if (std::hypot(left_stick_x_, left_stick_y_) >=
+                input::IsometricMoveController::kEnterDeadzone) {
+                using_gamepad_ = true;
+                game_.set_gamepad_prompt_mode(true, gamepad_yes_no_.swap_ab());
+            }
+            sync_stick_input(key_repeat, input_now, frame_tick);
         } else if (event.source == compat::HostInputSource::gamepad &&
                    (event.type == compat::HostEventType::key_down ||
                     event.type == compat::HostEventType::key_up)) {
+            const bool pressed = event.type == compat::HostEventType::key_down;
             using_gamepad_ = true;
             game_.set_gamepad_prompt_mode(true, gamepad_yes_no_.swap_ab());
+            update_dpad_held(event.gamepad_button, pressed);
             const auto actions = gamepad_yes_no_.handle_button(
                 event.gamepad_button,
-                event.type == compat::HostEventType::key_down,
+                pressed,
                 event.repeat,
                 input_now);
             dispatch_gamepad_actions(actions, key_repeat, input_now, frame_tick);
+            dispatch_gamepad_special_actions(gamepad_yes_no_.take_special_actions());
+            if (dpad_8way_active_) {
+                refresh_walking_sector();
+            }
         } else if (event.type == compat::HostEventType::key_down) {
 #if defined(__ANDROID__)
             const bool allow_keyboard_prompt_switch = !platform.has_gamepad();
@@ -156,7 +303,7 @@ void LegacyInputCoordinator::process_host_events(
         synchronize();
         synchronize_name_text_input(platform);
         const auto after_now = std::chrono::steady_clock::now();
-        sync_gamepad_prompt_state(after_now);
+        sync_gamepad_prompt_state(after_now, &key_repeat);
         synchronize_repeat_context(key_repeat, after_now);
     }
     synchronize_name_text_input(platform);
@@ -166,11 +313,12 @@ void LegacyInputCoordinator::dispatch_repeats(
     input::KeyRepeatController& key_repeat,
     const std::uint32_t frame_tick) {
     const auto input_now = std::chrono::steady_clock::now();
-    sync_gamepad_prompt_state(input_now);
+    sync_gamepad_prompt_state(input_now, &key_repeat);
     const auto hold_actions = gamepad_yes_no_.poll_hold(input_now);
     if (!hold_actions.empty()) {
         dispatch_gamepad_actions(hold_actions, key_repeat, input_now, frame_tick);
     }
+    dispatch_gamepad_special_actions(gamepad_yes_no_.take_special_actions());
     synchronize_repeat_context(key_repeat, input_now);
     const auto repeated_direction =
         key_repeat.take_movement_repeat(input_now);
@@ -192,7 +340,7 @@ void LegacyInputCoordinator::dispatch_repeats(
     }
     synchronize();
     const auto after_now = std::chrono::steady_clock::now();
-    sync_gamepad_prompt_state(after_now);
+    sync_gamepad_prompt_state(after_now, &key_repeat);
     synchronize_repeat_context(key_repeat, after_now);
 }
 
@@ -201,24 +349,70 @@ void LegacyInputCoordinator::apply_game_input() {
         const auto any_down = [this](const auto& keys) {
             return keyboard_.down(keys[0]) || keyboard_.down(keys[1]);
         };
-        game_.set_world_minimap_pan_keys(any_down(input::legacy_key::world_left),
-            any_down(input::legacy_key::world_up), any_down(input::legacy_key::world_down),
-            any_down(input::legacy_key::world_right));
+        const auto stick_pan =
+            isometric_move_.minimap_pan(left_stick_x_, left_stick_y_);
+        game_.set_world_minimap_pan_keys(
+            any_down(input::legacy_key::world_left) || stick_pan.left,
+            any_down(input::legacy_key::world_up) || stick_pan.up,
+            any_down(input::legacy_key::world_down) || stick_pan.down,
+            any_down(input::legacy_key::world_right) || stick_pan.right);
+    }
+    const bool walking =
+        game_.gamepad_walking_context() && !game_.awaiting_yes_no();
+    if (walking) {
+        refresh_walking_sector();
     }
     const auto world_direction = keyboard_.world_direction();
     using input::LegacyWorldDirectionInput;
-    const bool directional_input_consumed = game_.handle_world_input(
-        world_direction == LegacyWorldDirectionInput::left,
-        world_direction == LegacyWorldDirectionInput::up,
-        world_direction == LegacyWorldDirectionInput::down,
-        world_direction == LegacyWorldDirectionInput::right,
-        keyboard_.edge(input::legacy_key::escape));
-    if (directional_input_consumed &&
-        world_direction != LegacyWorldDirectionInput::none) {
-        keyboard_.consume_world_direction(world_direction);
-    } else if (directional_input_consumed &&
-               keyboard_.edge(input::legacy_key::escape)) {
-        keyboard_.consume_edge(input::legacy_key::escape);
+    if (world_direction != LegacyWorldDirectionInput::none) {
+        const bool directional_input_consumed = game_.handle_world_input(
+            world_direction == LegacyWorldDirectionInput::left,
+            world_direction == LegacyWorldDirectionInput::up,
+            world_direction == LegacyWorldDirectionInput::down,
+            world_direction == LegacyWorldDirectionInput::right,
+            keyboard_.edge(input::legacy_key::escape));
+        if (directional_input_consumed) {
+            keyboard_.consume_world_direction(world_direction);
+        }
+    } else if (walking &&
+               isometric_move_.active_sector() != input::ScreenSector::none &&
+               game_.ready_for_movement_step()) {
+        std::optional<input::GridDirection> iso_direction;
+        const auto decision = isometric_move_.resolve_step(
+            [this](const input::GridDirection dir) {
+                return game_.probe_movement_step(dir);
+            });
+        if (decision.action == input::MoveAction::step) {
+            iso_direction = decision.direction;
+        } else if (decision.action == input::MoveAction::face_only &&
+                   game_.current_facing_direction() != decision.direction) {
+            iso_direction = decision.direction;
+        }
+        const bool iso_left = iso_direction == input::GridDirection::left;
+        const bool iso_up = iso_direction == input::GridDirection::up;
+        const bool iso_down = iso_direction == input::GridDirection::down;
+        const bool iso_right = iso_direction == input::GridDirection::right;
+        const bool directional_input_consumed = game_.handle_world_input(
+            iso_left,
+            iso_up,
+            iso_down,
+            iso_right,
+            keyboard_.edge(input::legacy_key::escape));
+        if (directional_input_consumed && !iso_direction.has_value() &&
+            keyboard_.edge(input::legacy_key::escape)) {
+            keyboard_.consume_edge(input::legacy_key::escape);
+        }
+    } else {
+        const bool directional_input_consumed = game_.handle_world_input(
+            false,
+            false,
+            false,
+            false,
+            keyboard_.edge(input::legacy_key::escape));
+        if (directional_input_consumed &&
+            keyboard_.edge(input::legacy_key::escape)) {
+            keyboard_.consume_edge(input::legacy_key::escape);
+        }
     }
     game_.set_scene_input_states(
         keyboard_.down(input::legacy_key::enter) ||
@@ -234,9 +428,10 @@ void LegacyInputCoordinator::after_advance(
     const auto input_now = std::chrono::steady_clock::now();
     if (game_.take_clear_scene_exit_key_states_request()) {
         keyboard_.clear_scene_exit_key_states();
+        isometric_move_.reset();
         key_repeat.defer_movement_repeat(input_now);
     }
-    sync_gamepad_prompt_state(input_now);
+    sync_gamepad_prompt_state(input_now, &key_repeat);
     synchronize_repeat_context(key_repeat, input_now);
 }
 

@@ -25,11 +25,21 @@ compat::HostKey GamepadYesNoController::normal_key_for_button(
     const compat::GamepadButton button) const noexcept {
     using enum compat::GamepadButton;
     switch (button) {
-    case dpad_up: return compat::HostKey::up;
-    case dpad_down: return compat::HostKey::down;
-    case dpad_left: return compat::HostKey::left;
-    case dpad_right: return compat::HostKey::right;
+    case dpad_up: return dpad_8way_walking_ ? compat::HostKey::unknown : compat::HostKey::up;
+    case dpad_down: return dpad_8way_walking_ ? compat::HostKey::unknown : compat::HostKey::down;
+    case dpad_left: return dpad_8way_walking_ ? compat::HostKey::unknown : compat::HostKey::left;
+    case dpad_right: return dpad_8way_walking_ ? compat::HostKey::unknown : compat::HostKey::right;
     case north: return compat::HostKey::m;
+    case left_shoulder:
+        if (minimap_open_) {
+            return compat::HostKey::minus;
+        }
+        return paging_active_ ? compat::HostKey::page_up : compat::HostKey::unknown;
+    case right_shoulder:
+        if (minimap_open_) {
+            return compat::HostKey::equals;
+        }
+        return paging_active_ ? compat::HostKey::page_down : compat::HostKey::unknown;
     case south:
     case east:
         if (button == confirm_button()) {
@@ -51,6 +61,27 @@ void GamepadYesNoController::sync_prompt_mode(
     prompt_started_at_ = now;
     require_release_mask_ = held_buttons_mask_;
     delete_hold_active_ = false;
+    select_hold_active_ = false;
+}
+
+std::vector<GamepadSpecialAction> GamepadYesNoController::take_special_actions() {
+    std::vector<GamepadSpecialAction> drained;
+    drained.swap(special_actions_);
+    return drained;
+}
+
+std::vector<GamepadKeyAction> GamepadYesNoController::release_active_dpad_keys() {
+    std::vector<GamepadKeyAction> actions;
+    using enum compat::GamepadButton;
+    for (const auto button : {dpad_up, dpad_down, dpad_left, dpad_right}) {
+        const auto index = static_cast<std::size_t>(button);
+        if (const auto tracked = active_normal_keys_[index];
+            tracked != compat::HostKey::unknown) {
+            active_normal_keys_[index] = compat::HostKey::unknown;
+            actions.push_back(GamepadKeyAction{tracked, false, true});
+        }
+    }
+    return actions;
 }
 
 std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
@@ -71,6 +102,9 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
         if (button == confirm_button()) {
             delete_hold_active_ = false;
         }
+        if (button == compat::GamepadButton::back) {
+            select_hold_active_ = false;
+        }
         if (const auto tracked = active_normal_keys_[index];
             tracked != compat::HostKey::unknown) {
             active_normal_keys_[index] = compat::HostKey::unknown;
@@ -86,9 +120,26 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
         if (repeat) {
             return actions;
         }
-        if (save_list_active_ && button == compat::GamepadButton::west) {
-            actions.push_back(GamepadKeyAction{compat::HostKey::d, true, false});
-            actions.push_back(GamepadKeyAction{compat::HostKey::d, false, false});
+        if (button == compat::GamepadButton::west) {
+            if (save_list_active_) {
+                actions.push_back(GamepadKeyAction{compat::HostKey::d, true, false});
+                actions.push_back(GamepadKeyAction{compat::HostKey::d, false, false});
+            } else if (!was_held && (require_release_mask_ & bit) == 0U) {
+                special_actions_.push_back(GamepadSpecialAction::toggle_status_items);
+            }
+            return actions;
+        }
+        if (button == compat::GamepadButton::start) {
+            if (!was_held && (require_release_mask_ & bit) == 0U) {
+                special_actions_.push_back(GamepadSpecialAction::open_settings_menu);
+            }
+            return actions;
+        }
+        if (button == compat::GamepadButton::back) {
+            if (!was_held && (require_release_mask_ & bit) == 0U) {
+                select_hold_active_ = true;
+                select_hold_started_at_ = now;
+            }
             return actions;
         }
         const auto key = normal_key_for_button(button);
@@ -137,6 +188,16 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
 std::vector<GamepadKeyAction> GamepadYesNoController::poll_hold(
     const std::chrono::steady_clock::time_point now) {
     std::vector<GamepadKeyAction> actions;
+    if (mode_ == YesNoPromptMode::none && select_hold_active_) {
+        const auto back_bit = button_bit(compat::GamepadButton::back);
+        if ((held_buttons_mask_ & back_bit) == 0U) {
+            select_hold_active_ = false;
+        } else if (now - select_hold_started_at_ >= kSelectHoldDuration) {
+            select_hold_active_ = false;
+            require_release_mask_ |= back_bit;
+            special_actions_.push_back(GamepadSpecialAction::open_cheat_menu);
+        }
+    }
     if (mode_ != YesNoPromptMode::delete_confirmation || !delete_hold_active_) {
         return actions;
     }
@@ -157,19 +218,31 @@ std::vector<GamepadKeyAction> GamepadYesNoController::poll_hold(
 
 std::optional<std::chrono::nanoseconds> GamepadYesNoController::time_until_hold_complete(
     const std::chrono::steady_clock::time_point now) const noexcept {
-    if (mode_ != YesNoPromptMode::delete_confirmation || !delete_hold_active_) {
-        return std::nullopt;
+    std::optional<std::chrono::nanoseconds> soonest;
+    const auto consider = [&](const std::chrono::steady_clock::time_point started_at,
+                              const std::chrono::milliseconds duration) {
+        const auto elapsed = now - started_at;
+        const auto remaining = elapsed >= duration
+            ? std::chrono::nanoseconds::zero()
+            : std::chrono::duration_cast<std::chrono::nanoseconds>(duration - elapsed);
+        if (!soonest.has_value() || remaining < *soonest) {
+            soonest = remaining;
+        }
+    };
+    if (mode_ == YesNoPromptMode::delete_confirmation && delete_hold_active_) {
+        consider(delete_hold_started_at_, kDeleteConfirmHoldDuration);
     }
-    const auto elapsed = now - delete_hold_started_at_;
-    if (elapsed >= kDeleteConfirmHoldDuration) {
-        return std::chrono::nanoseconds::zero();
+    if (mode_ == YesNoPromptMode::none && select_hold_active_) {
+        consider(select_hold_started_at_, kSelectHoldDuration);
     }
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-        kDeleteConfirmHoldDuration - elapsed);
+    return soonest;
 }
 
 void GamepadYesNoController::reset() noexcept {
     save_list_active_ = false;
+    paging_active_ = false;
+    minimap_open_ = false;
+    dpad_8way_walking_ = false;
     mode_ = YesNoPromptMode::none;
     prompt_started_at_ = {};
     held_buttons_mask_ = 0U;
@@ -177,6 +250,9 @@ void GamepadYesNoController::reset() noexcept {
     active_normal_keys_.fill(compat::HostKey::unknown);
     delete_hold_active_ = false;
     delete_hold_started_at_ = {};
+    select_hold_active_ = false;
+    select_hold_started_at_ = {};
+    special_actions_.clear();
 }
 
 }  // namespace openlegend::input

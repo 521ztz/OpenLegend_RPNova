@@ -149,6 +149,20 @@ NODISCARD compat::GamepadButton gamepad_button_from_sdl(
     }
 }
 
+NODISCARD compat::GamepadAxis gamepad_axis_from_sdl(
+    const Uint8 axis) noexcept {
+    using enum compat::GamepadAxis;
+    switch (axis) {
+    case SDL_GAMEPAD_AXIS_LEFTX: return left_x;
+    case SDL_GAMEPAD_AXIS_LEFTY: return left_y;
+    case SDL_GAMEPAD_AXIS_RIGHTX: return right_x;
+    case SDL_GAMEPAD_AXIS_RIGHTY: return right_y;
+    case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: return left_trigger;
+    case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: return right_trigger;
+    default: return none;
+    }
+}
+
 }  // namespace
 
 SdlRuntimePlatform::SdlRuntimePlatform(
@@ -374,6 +388,18 @@ bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
         add_gamepad(sdl_event.gdevice.which);
     } else if (sdl_event.type == SDL_EVENT_GAMEPAD_REMOVED) {
         remove_gamepad(sdl_event.gdevice.which);
+        if (!has_gamepad()) {
+            event.type = compat::HostEventType::gamepad_disconnected;
+            event.source = compat::HostInputSource::gamepad;
+        }
+    } else if (sdl_event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        const auto axis = gamepad_axis_from_sdl(sdl_event.gaxis.axis);
+        if (axis != compat::GamepadAxis::none) {
+            event.type = compat::HostEventType::gamepad_axis;
+            event.source = compat::HostInputSource::gamepad;
+            event.gamepad_axis = axis;
+            event.axis_value = sdl_event.gaxis.value;
+        }
     } else if (sdl_event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
                sdl_event.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
         event.source = compat::HostInputSource::gamepad;

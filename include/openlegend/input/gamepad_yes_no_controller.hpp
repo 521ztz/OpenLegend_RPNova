@@ -18,6 +18,13 @@ enum class YesNoPromptMode : std::uint8_t {
     delete_confirmation,
 };
 
+enum class GamepadSpecialAction : std::uint8_t {
+    none,
+    toggle_status_items,
+    open_settings_menu,
+    open_cheat_menu,
+};
+
 struct GamepadKeyAction {
     compat::HostKey key{compat::HostKey::unknown};
     bool pressed{};
@@ -28,6 +35,7 @@ class GamepadYesNoController {
 public:
     static constexpr std::chrono::milliseconds kPromptGuardDuration{300};
     static constexpr std::chrono::milliseconds kDeleteConfirmHoldDuration{1000};
+    static constexpr std::chrono::milliseconds kSelectHoldDuration{600};
 
     void set_swap_ab(bool swapped) noexcept;
 
@@ -36,6 +44,22 @@ public:
     void set_save_list_active(bool active) noexcept { save_list_active_ = active; }
 
     NODISCARD bool save_list_active() const noexcept { return save_list_active_; }
+
+    void set_paging_active(bool active) noexcept { paging_active_ = active; }
+
+    NODISCARD bool paging_active() const noexcept { return paging_active_; }
+
+    void set_minimap_open(bool open) noexcept { minimap_open_ = open; }
+
+    NODISCARD bool minimap_open() const noexcept { return minimap_open_; }
+
+    void set_dpad_8way_walking(bool active) noexcept { dpad_8way_walking_ = active; }
+
+    NODISCARD bool dpad_8way_walking() const noexcept { return dpad_8way_walking_; }
+
+    NODISCARD std::vector<GamepadSpecialAction> take_special_actions();
+
+    NODISCARD std::vector<GamepadKeyAction> release_active_dpad_keys();
 
     NODISCARD YesNoPromptMode prompt_mode() const noexcept { return mode_; }
 
@@ -74,6 +98,9 @@ private:
 
     bool swap_ab_{};
     bool save_list_active_{};
+    bool paging_active_{};
+    bool minimap_open_{};
+    bool dpad_8way_walking_{};
     YesNoPromptMode mode_{YesNoPromptMode::none};
     std::chrono::steady_clock::time_point prompt_started_at_{};
     std::uint32_t held_buttons_mask_{};
@@ -81,6 +108,9 @@ private:
     std::array<compat::HostKey, kButtonCount> active_normal_keys_{};
     bool delete_hold_active_{};
     std::chrono::steady_clock::time_point delete_hold_started_at_{};
+    bool select_hold_active_{};
+    std::chrono::steady_clock::time_point select_hold_started_at_{};
+    std::vector<GamepadSpecialAction> special_actions_;
 };
 
 }  // namespace openlegend::input

@@ -16,6 +16,7 @@
 #include "openlegend/attributes.hpp"
 #include "openlegend/app/runtime_configuration.hpp"
 #include "openlegend/battle/battle_session.hpp"
+#include "openlegend/input/isometric_move_controller.hpp"
 #include "openlegend/model/runtime_snapshot.hpp"
 #include "openlegend/motion/authoritative_motion.hpp"
 #include "openlegend/persistence/save_slot.hpp"
@@ -301,6 +302,20 @@ public:
 
     NODISCARD bool awaiting_yes_no() const noexcept;
 
+    NODISCARD input::MoveProbeResult probe_movement_step(
+        input::GridDirection direction) const noexcept;
+
+    NODISCARD std::optional<input::GridDirection>
+    current_facing_direction() const noexcept;
+
+    NODISCARD bool ready_for_movement_step() const noexcept;
+
+    NODISCARD bool gamepad_walking_context() const noexcept;
+
+    NODISCARD bool gamepad_paging_active() const noexcept;
+
+    bool toggle_quick_status_items();
+
     void set_yes_no_prompt_style(text::YesNoPromptStyle style) noexcept;
 
     NODISCARD text::YesNoPromptStyle yes_no_prompt_style() const noexcept {
@@ -452,6 +467,7 @@ private:
         scene_interact,
         scene_ui,
         scene_weather_disable,
+        quick_status_items,
     };
 
     NODISCARD bool translated_key_input_blocked() const noexcept;

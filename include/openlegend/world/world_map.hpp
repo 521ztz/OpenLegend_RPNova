@@ -155,6 +155,8 @@ public:
 
     NODISCARD WorldMovePlan start_move(WorldDirection direction);
 
+    NODISCARD bool can_step(WorldDirection direction) const noexcept;
+
     NODISCARD WorldStepResult commit_move(const WorldMovePlan& plan);
 
     void restore_direction_after_scene(WorldDirection direction) noexcept;
@@ -231,6 +233,10 @@ public:
     NODISCARD int cache_y() const noexcept { return world_y_ - cache_.origin_y(); }
 
     NODISCARD WorldDirection direction() const noexcept { return direction_; }
+
+    NODISCARD WorldDirection effective_direction() const noexcept {
+        return in_ship_ != 0 ? ship_direction_ : direction_;
+    }
 
     NODISCARD std::int16_t player_frame() const noexcept;
 

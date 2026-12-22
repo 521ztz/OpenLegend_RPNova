@@ -125,6 +125,10 @@ public:
 
     void show_items() noexcept { screen_ = GameMenuScreen::items; }
 
+    void open_status_panel() noexcept;
+
+    void open_items() noexcept;
+
     void show_item_effect() noexcept { screen_ = GameMenuScreen::item_effect; }
 
     void show_notice(GameMenuNotice notice) noexcept;

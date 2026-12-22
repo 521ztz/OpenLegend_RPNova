@@ -83,6 +83,12 @@ enum class SceneDirection : std::uint8_t {
     down = 3U,
 };
 
+enum class SceneStepProbe : std::uint8_t {
+    walkable,
+    blocked_wall,
+    blocked_object,
+};
+
 enum class SceneStepKind {
     stay,
     moved,
@@ -257,6 +263,8 @@ public:
     NODISCARD SceneStepResult move(SceneDirection direction);
 
     NODISCARD SceneMovePlan start_move(SceneDirection direction);
+
+    NODISCARD SceneStepProbe probe_step(SceneDirection direction) const noexcept;
 
     NODISCARD SceneStepResult commit_move(const SceneMovePlan& plan);
 

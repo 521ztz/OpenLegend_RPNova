@@ -519,6 +519,23 @@ WorldMovePlan WorldSession::probe_move(
     };
 }
 
+bool WorldSession::can_step(const WorldDirection direction) const noexcept {
+    if (!valid()) {
+        return false;
+    }
+    const auto [delta_x, delta_y] = direction_delta(direction);
+    const auto target_x = world_x_ + delta_x;
+    const auto target_y = world_y_ + delta_y;
+    if (target_x < 0 || target_x >= kWorldExtent ||
+        target_y < 0 || target_y >= kWorldExtent) {
+        return false;
+    }
+    if (entrance_at(target_x, target_y).has_value()) {
+        return true;
+    }
+    return probe_move(direction, target_x, target_y).kind == WorldStepKind::moved;
+}
+
 WorldStepResult WorldSession::commit_move(const WorldMovePlan& plan) {
     if (!valid() || !plan.valid || plan.source_x != world_x_ ||
         plan.source_y != world_y_ || plan.source_in_ship != (in_ship_ != 0)) {

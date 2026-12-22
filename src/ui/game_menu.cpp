@@ -213,9 +213,11 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
             move_down(party_selection_, party_option_count_);
         } else if (translated_key == input::legacy_key::up) {
             move_up(party_selection_, party_option_count_);
-        } else if (translated_key == input::legacy_key::right) {
+        } else if (translated_key == input::legacy_key::right ||
+                   translated_key == input::legacy_key::page_down) {
             status_page_ = static_cast<std::uint8_t>((status_page_ + 1U) % status_page_count_);
-        } else if (translated_key == input::legacy_key::left) {
+        } else if (translated_key == input::legacy_key::left ||
+                   translated_key == input::legacy_key::page_up) {
             status_page_ = status_page_ == 0U
                 ? static_cast<std::uint8_t>(status_page_count_ - 1U)
                 : static_cast<std::uint8_t>(status_page_ - 1U);
@@ -486,6 +488,28 @@ GameMenuResult GameMenuController::confirm_main() noexcept {
     screen_ = GameMenuScreen::party_select;
     party_selection_ = 0U;
     return {};
+}
+
+void GameMenuController::open_status_panel() noexcept {
+    party_action_amount_.reset();
+    party_action_hurt_amount_.reset();
+    selection_ = 3U;
+    pending_party_command_ = GameMenuCommand::status;
+    set_all_party_options();
+    party_stage_ = GameMenuPartyStage::direct;
+    party_selection_ = 0U;
+    status_page_ = 0U;
+    screen_ = GameMenuScreen::status_panel;
+}
+
+void GameMenuController::open_items() noexcept {
+    party_action_amount_.reset();
+    party_action_hurt_amount_.reset();
+    selection_ = 2U;
+    screen_ = GameMenuScreen::items;
+    item_cursor_ = 0U;
+    item_scroll_ = 0U;
+    apply_item_category();
 }
 
 void GameMenuController::set_all_party_options() noexcept {

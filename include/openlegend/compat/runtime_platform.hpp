@@ -14,6 +14,8 @@ enum class HostEventType {
     quit,
     key_down,
     key_up,
+    gamepad_axis,
+    gamepad_disconnected,
     text_editing,
     text_input,
 };
@@ -151,6 +153,16 @@ enum class GamepadButton : std::uint8_t {
     other,
 };
 
+enum class GamepadAxis : std::uint8_t {
+    none,
+    left_x,
+    left_y,
+    right_x,
+    right_y,
+    left_trigger,
+    right_trigger,
+};
+
 struct HostEvent {
     HostEventType type{HostEventType::none};
     HostKey key{HostKey::unknown};
@@ -158,6 +170,8 @@ struct HostEvent {
     std::string text;
     HostInputSource source{HostInputSource::keyboard};
     GamepadButton gamepad_button{GamepadButton::none};
+    GamepadAxis gamepad_axis{GamepadAxis::none};
+    std::int16_t axis_value{};
 };
 
 class RuntimePlatform {
