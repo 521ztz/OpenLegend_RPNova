@@ -53,7 +53,7 @@ public:
     void dispatch_repeats(
         input::KeyRepeatController& key_repeat, std::uint32_t frame_tick);
 
-    void apply_game_input();
+    void apply_game_input(const SdlRuntimePlatform& platform);
 
     void after_advance(input::KeyRepeatController& key_repeat);
 

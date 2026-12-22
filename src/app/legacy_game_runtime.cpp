@@ -1887,6 +1887,49 @@ void LegacyGameRuntime::set_world_minimap_pan_keys(
     world_minimap_pan_y_ = (down ? 1 : 0) - (up ? 1 : 0);
 }
 
+void LegacyGameRuntime::update_world_minimap_zoom(
+    const bool zoom_out_held,
+    const bool zoom_in_held,
+    const std::chrono::steady_clock::time_point now) noexcept {
+    constexpr double kZoomHoldDelaySeconds = 0.25;
+    const int direction = (zoom_in_held ? 1 : 0) - (zoom_out_held ? 1 : 0);
+    if (!world_minimap_open_ || world_minimap_ == nullptr || direction == 0) {
+        world_minimap_zoom_direction_ = 0;
+        world_minimap_zoom_held_seconds_ = 0.0;
+        world_minimap_zoom_time_ = now;
+        return;
+    }
+    if (direction != world_minimap_zoom_direction_) {
+        world_minimap_zoom_direction_ = direction;
+        world_minimap_zoom_held_seconds_ = 0.0;
+        world_minimap_zoom_time_ = now;
+        if (direction > 0) {
+            world_minimap_->zoom_in();
+        } else {
+            world_minimap_->zoom_out();
+        }
+        world_minimap_refresh_frames_ = 2;
+        return;
+    }
+    const double dt = std::clamp(
+        std::chrono::duration<double>(now - world_minimap_zoom_time_).count(),
+        0.0,
+        0.1);
+    world_minimap_zoom_time_ = now;
+    const double prev_active = std::max(0.0, world_minimap_zoom_held_seconds_ - kZoomHoldDelaySeconds);
+    world_minimap_zoom_held_seconds_ += dt;
+    const double curr_active = std::max(0.0, world_minimap_zoom_held_seconds_ - kZoomHoldDelaySeconds);
+    const double active_dt = curr_active - prev_active;
+    if (active_dt > 0.0) {
+        world_minimap_->zoom_continuous(static_cast<double>(direction), active_dt);
+        world_minimap_refresh_frames_ = 2;
+    }
+}
+
+double LegacyGameRuntime::world_minimap_zoom() const noexcept {
+    return world_minimap_ != nullptr ? world_minimap_->zoom() : 0.0;
+}
+
 bool LegacyGameRuntime::handle_world_input(
     const bool left,
     const bool up,
@@ -2720,6 +2763,8 @@ void LegacyGameRuntime::handle_world_minimap_key(const std::uint8_t translated_k
 void LegacyGameRuntime::toggle_world_minimap() {
     if (world_minimap_open_) {
         world_minimap_open_ = false;
+        world_minimap_zoom_direction_ = 0;
+        world_minimap_zoom_held_seconds_ = 0.0;
         world_minimap_refresh_frames_ = 2;
         diagnostics::log_info("world minimap closed");
         return;
@@ -2749,6 +2794,9 @@ void LegacyGameRuntime::toggle_world_minimap() {
     world_minimap_pan_y_ = 0;
     world_minimap_velocity_x_ = 0.0;
     world_minimap_velocity_y_ = 0.0;
+    world_minimap_zoom_direction_ = 0;
+    world_minimap_zoom_held_seconds_ = 0.0;
+    world_minimap_zoom_time_ = std::chrono::steady_clock::now();
     world_minimap_refresh_frames_ = 2;
     queued_motion_direction_.reset();
     diagnostics::log_info("world minimap opened view=" + std::string{view_name(view_)});

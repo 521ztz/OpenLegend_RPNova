@@ -376,7 +376,7 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
             input_coordinator.process_host_events(
                 platform, key_repeat, frame_tick, running);
             input_coordinator.dispatch_repeats(key_repeat, frame_tick);
-            input_coordinator.apply_game_input();
+            input_coordinator.apply_game_input(platform);
             const auto input_finished_at = std::chrono::steady_clock::now();
             if (measure_fade_iteration) {
                 fade_timing.input_time += input_finished_at - motion_finished_at;

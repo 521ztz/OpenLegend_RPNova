@@ -20,6 +20,7 @@
 #include "openlegend/ui/title_menu.hpp"
 #include "openlegend/world/world_map.hpp"
 #include "test_support.hpp"
+#include "../../../src/app/world_minimap.hpp"
 
 namespace openlegend::app {
 
@@ -64,6 +65,13 @@ struct LegacyGameRuntimeTestAccess {
 
     static LegacyGameView menu_return_view(const LegacyGameRuntime& runtime) noexcept {
         return runtime.menu_return_view_;
+    }
+
+    static void set_world_minimap_zoom(
+        LegacyGameRuntime& runtime, const double zoom) noexcept {
+        if (runtime.world_minimap_ != nullptr) {
+            runtime.world_minimap_->set_zoom(zoom);
+        }
     }
 
     static void set_view(LegacyGameRuntime& runtime, const LegacyGameView view) noexcept {
@@ -383,12 +391,12 @@ void test_gamepad_buttons_paging_select_start_and_swap() {
     static_cast<void>(ctrl.handle_button(GamepadButton::left_shoulder, false, false, t0));
     static_cast<void>(ctrl.handle_button(GamepadButton::right_shoulder, false, false, t0));
 
-    // L1/R1 emit minus/equals when minimap is open (takes priority).
+    // L1/R1 return no key event when minimap is open (per-frame button polling handles zoom).
     ctrl.set_minimap_open(true);
     a = ctrl.handle_button(GamepadButton::left_shoulder, true, false, t0);
-    OL_CHECK(a.size() == 1U && a[0].key == HostKey::minus && a[0].pressed);
+    OL_CHECK(a.empty());
     a = ctrl.handle_button(GamepadButton::right_shoulder, true, false, t0);
-    OL_CHECK(a.size() == 1U && a[0].key == HostKey::equals && a[0].pressed);
+    OL_CHECK(a.empty());
     static_cast<void>(ctrl.handle_button(GamepadButton::left_shoulder, false, false, t0));
     static_cast<void>(ctrl.handle_button(GamepadButton::right_shoulder, false, false, t0));
     ctrl.set_minimap_open(false);
@@ -764,6 +772,78 @@ void test_scene_quick_menu_x_to_b_and_return_paths() {
     std::filesystem::remove_all(save_root);
 }
 
+void test_world_minimap_continuous_zoom() {
+    using Access = openlegend::app::LegacyGameRuntimeTestAccess;
+    const auto root = openlegend::test::game_data_root();
+    const auto save_root = std::filesystem::temp_directory_path() / "openlegend_minimap_zoom_test";
+    std::filesystem::remove_all(save_root);
+    std::filesystem::create_directories(save_root);
+
+    openlegend::app::LegacyGameRuntime runtime{
+        root, save_root, 12345U, openlegend::app::GameResolution{}};
+    OL_CHECK(runtime.valid());
+    Access::load_new_game_snapshot(runtime);
+    OL_CHECK(Access::start_world(runtime));
+    Access::set_scene_effect_none(runtime);
+
+    runtime.toggle_world_minimap();
+    OL_CHECK(runtime.world_minimap_open());
+
+    const auto simulate_hold = [&](const bool zoom_in, const int fps, const double seconds) {
+        const auto start = std::chrono::steady_clock::time_point{};
+        const int frames = static_cast<int>(std::lround(seconds * fps));
+        const auto step_ns = std::chrono::nanoseconds{1'000'000'000 / fps};
+        for (int i = 0; i <= frames; ++i) {
+            const auto t = start + step_ns * i;
+            runtime.update_world_minimap_zoom(!zoom_in, zoom_in, t);
+        }
+        return start + step_ns * frames;
+    };
+
+    // 1. Short press (100ms, then release) -> single 5% step only.
+    Access::set_world_minimap_zoom(runtime, 1000.0);
+    const auto after_short = simulate_hold(true, 60, 0.10);
+    OL_CHECK(std::fabs(runtime.world_minimap_zoom() - 1050.0) < 1e-6);
+    runtime.update_world_minimap_zoom(false, false, after_short + std::chrono::milliseconds{16});
+    runtime.update_world_minimap_zoom(false, false, after_short + std::chrono::milliseconds{500});
+    OL_CHECK(std::fabs(runtime.world_minimap_zoom() - 1050.0) < 1e-6);
+
+    // 2. Continuous hold for 2.0s sweeps min (1000) -> max (8000) and back max -> min.
+    Access::set_world_minimap_zoom(runtime, 1000.0);
+    const auto after_in = simulate_hold(true, 60, 2.0);
+    OL_CHECK(std::fabs(runtime.world_minimap_zoom() - 8000.0) < 1e-6);
+    runtime.update_world_minimap_zoom(false, false, after_in + std::chrono::milliseconds{16});
+    const auto after_out = simulate_hold(false, 60, 2.0);
+    OL_CHECK(std::fabs(runtime.world_minimap_zoom() - 1000.0) < 1e-6);
+
+    // Releasing mid-hold stops zoom immediately.
+    runtime.update_world_minimap_zoom(false, false, after_out + std::chrono::milliseconds{16});
+    const auto mid_t = simulate_hold(true, 60, 0.8);
+    const double mid_zoom = runtime.world_minimap_zoom();
+    OL_CHECK(mid_zoom > 1050.0 && mid_zoom < 8000.0);
+    runtime.update_world_minimap_zoom(false, false, mid_t + std::chrono::milliseconds{16});
+    runtime.update_world_minimap_zoom(false, false, mid_t + std::chrono::milliseconds{500});
+    OL_CHECK(std::fabs(runtime.world_minimap_zoom() - mid_zoom) < 1e-9);
+
+    // 3. 60fps vs 120fps yield identical zoom speed at every intermediate checkpoint.
+    for (const double checkpoint : {0.5, 1.0, 1.5}) {
+        Access::set_world_minimap_zoom(runtime, 1000.0);
+        runtime.update_world_minimap_zoom(false, false, std::chrono::steady_clock::time_point{});
+        static_cast<void>(simulate_hold(true, 60, checkpoint));
+        const double z60 = runtime.world_minimap_zoom();
+
+        Access::set_world_minimap_zoom(runtime, 1000.0);
+        runtime.update_world_minimap_zoom(false, false, std::chrono::steady_clock::time_point{});
+        static_cast<void>(simulate_hold(true, 120, checkpoint));
+        const double z120 = runtime.world_minimap_zoom();
+
+        OL_CHECK(z60 > 1050.0 && z60 < 8000.0);
+        OL_CHECK(std::fabs(z60 - z120) < 1e-6);
+    }
+
+    std::filesystem::remove_all(save_root);
+}
+
 }  // namespace
 
 int main() {
@@ -777,5 +857,6 @@ int main() {
     test_gamepad_buttons_paging_select_start_and_swap();
     test_runtime_probes_quick_menu_and_paging();
     test_scene_quick_menu_x_to_b_and_return_paths();
+    test_world_minimap_continuous_zoom();
     return openlegend::test::failures == 0 ? 0 : 1;
 }

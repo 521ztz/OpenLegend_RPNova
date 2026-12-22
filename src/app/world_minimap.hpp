@@ -35,6 +35,13 @@ public:
 
     void zoom_out() noexcept;
 
+    // 连续缩放：direction为+1（放大）或-1（缩小），elapsed_seconds为本帧有效按住时长。
+    void zoom_continuous(double direction, double elapsed_seconds) noexcept;
+
+    NODISCARD double zoom() const noexcept { return zoom_; }
+
+    void set_zoom(double zoom) noexcept;
+
     // 按屏幕方向连续平移，单位为可见高度的倍数，左右与上下按相同像素距离；
     // 视野中心以小数记录，绘制时按亚像素位置取样，平移逐屏幕像素连续。
     void pan(double horizontal_views, double vertical_views) noexcept;
@@ -74,7 +81,7 @@ private:
     int image_height_{};
     int anchor_left_{};
     int anchor_top_{};
-    int zoom_{};
+    double zoom_{};
     double center_x_{};
     double center_y_{};
 };

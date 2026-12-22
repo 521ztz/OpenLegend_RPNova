@@ -48,15 +48,16 @@ constexpr compat::Rgba8 kSelectedColor{0xFFU, 0xE0U, 0x40U, 0xFFU};
 constexpr render::rgba::FontSize kTitleFont{4};
 constexpr std::uint16_t kLabelReferenceFont = 3U;
 // 缩放以千分比表示：1000为整图，每次放大或缩小5%，最高8倍。
-constexpr int kZoomFit = 1000;
-constexpr int kMaximumZoom = 8000;
-constexpr int kZoomStepPercent = 105;
+constexpr double kZoomFit = 1000.0;
+constexpr double kMaximumZoom = 8000.0;
+constexpr double kZoomStepFactor = 1.05;
+constexpr double kContinuousZoomSpanSeconds = 1.75;
 // 首次打开的缩放：从整图连按20次放大。
 constexpr int kInitialZoomSteps = 20;
-NODISCARD constexpr int initial_zoom() noexcept {
-    int zoom = kZoomFit;
+NODISCARD constexpr double initial_zoom() noexcept {
+    double zoom = kZoomFit;
     for (int step = 0; step < kInitialZoomSteps; ++step) {
-        zoom = std::min(std::max(zoom * kZoomStepPercent / 100, zoom + 1), kMaximumZoom);
+        zoom = std::min(zoom * kZoomStepFactor, kMaximumZoom);
     }
     return zoom;
 }
@@ -471,12 +472,29 @@ void WorldMinimap::center_on(const int world_x, const int world_y) noexcept {
 }
 
 void WorldMinimap::zoom_in() noexcept {
-    zoom_ = std::min(std::max(zoom_ * kZoomStepPercent / 100, zoom_ + 1), kMaximumZoom);
+    zoom_ = std::min(zoom_ * kZoomStepFactor, kMaximumZoom);
     clamp_center();
 }
 
 void WorldMinimap::zoom_out() noexcept {
-    zoom_ = std::max(zoom_ * 100 / kZoomStepPercent, kZoomFit);
+    zoom_ = std::max(zoom_ / kZoomStepFactor, kZoomFit);
+    clamp_center();
+}
+
+void WorldMinimap::zoom_continuous(
+    const double direction, const double elapsed_seconds) noexcept {
+    if (direction == 0.0 || elapsed_seconds <= 0.0) {
+        return;
+    }
+    const double factor = std::pow(
+        kMaximumZoom / kZoomFit,
+        direction * elapsed_seconds / kContinuousZoomSpanSeconds);
+    zoom_ = std::clamp(zoom_ * factor, kZoomFit, kMaximumZoom);
+    clamp_center();
+}
+
+void WorldMinimap::set_zoom(const double zoom) noexcept {
+    zoom_ = std::clamp(zoom, kZoomFit, kMaximumZoom);
     clamp_center();
 }
 

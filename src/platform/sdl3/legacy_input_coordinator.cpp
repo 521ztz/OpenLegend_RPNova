@@ -354,7 +354,8 @@ void LegacyInputCoordinator::dispatch_repeats(
     synchronize_repeat_context(key_repeat, after_now);
 }
 
-void LegacyInputCoordinator::apply_game_input() {
+void LegacyInputCoordinator::apply_game_input(const SdlRuntimePlatform& platform) {
+    const auto now = std::chrono::steady_clock::now();
     if (game_.world_minimap_open()) {
         const auto any_down = [this](const auto& keys) {
             return keyboard_.down(keys[0]) || keyboard_.down(keys[1]);
@@ -366,6 +367,13 @@ void LegacyInputCoordinator::apply_game_input() {
             any_down(input::legacy_key::world_up) || stick_pan.up,
             any_down(input::legacy_key::world_down) || stick_pan.down,
             any_down(input::legacy_key::world_right) || stick_pan.right);
+        const bool l1_held =
+            platform.is_gamepad_button_down(compat::GamepadButton::left_shoulder);
+        const bool r1_held =
+            platform.is_gamepad_button_down(compat::GamepadButton::right_shoulder);
+        game_.update_world_minimap_zoom(l1_held, r1_held, now);
+    } else {
+        game_.update_world_minimap_zoom(false, false, now);
     }
     const bool walking =
         game_.gamepad_walking_context() && !game_.awaiting_yes_no();

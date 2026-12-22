@@ -163,6 +163,26 @@ NODISCARD compat::GamepadAxis gamepad_axis_from_sdl(
     }
 }
 
+NODISCARD SDL_GamepadButton sdl_button_from_gamepad(
+    const compat::GamepadButton button) noexcept {
+    using enum compat::GamepadButton;
+    switch (button) {
+    case dpad_up: return SDL_GAMEPAD_BUTTON_DPAD_UP;
+    case dpad_down: return SDL_GAMEPAD_BUTTON_DPAD_DOWN;
+    case dpad_left: return SDL_GAMEPAD_BUTTON_DPAD_LEFT;
+    case dpad_right: return SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
+    case south: return SDL_GAMEPAD_BUTTON_SOUTH;
+    case east: return SDL_GAMEPAD_BUTTON_EAST;
+    case west: return SDL_GAMEPAD_BUTTON_WEST;
+    case north: return SDL_GAMEPAD_BUTTON_NORTH;
+    case left_shoulder: return SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
+    case right_shoulder: return SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+    case back: return SDL_GAMEPAD_BUTTON_BACK;
+    case start: return SDL_GAMEPAD_BUTTON_START;
+    default: return SDL_GAMEPAD_BUTTON_INVALID;
+    }
+}
+
 }  // namespace
 
 SdlRuntimePlatform::SdlRuntimePlatform(
@@ -371,6 +391,20 @@ bool SdlRuntimePlatform::set_vsync_enabled(const bool enabled) noexcept {
     }
     vsync_enabled_ = enabled;
     return true;
+}
+
+bool SdlRuntimePlatform::is_gamepad_button_down(
+    const compat::GamepadButton button) const noexcept {
+    const auto sdl_button = sdl_button_from_gamepad(button);
+    if (sdl_button == SDL_GAMEPAD_BUTTON_INVALID) {
+        return false;
+    }
+    for (SDL_Gamepad* gamepad : gamepads_) {
+        if (SDL_GetGamepadButton(gamepad, sdl_button)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {

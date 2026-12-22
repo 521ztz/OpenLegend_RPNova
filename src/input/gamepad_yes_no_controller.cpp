@@ -32,12 +32,12 @@ compat::HostKey GamepadYesNoController::normal_key_for_button(
     case north: return compat::HostKey::m;
     case left_shoulder:
         if (minimap_open_) {
-            return compat::HostKey::minus;
+            return compat::HostKey::unknown;
         }
         return paging_active_ ? compat::HostKey::page_up : compat::HostKey::unknown;
     case right_shoulder:
         if (minimap_open_) {
-            return compat::HostKey::equals;
+            return compat::HostKey::unknown;
         }
         return paging_active_ ? compat::HostKey::page_down : compat::HostKey::unknown;
     case south:

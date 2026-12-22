@@ -261,6 +261,14 @@ public:
     // 世界小地图打开时四个方向键各自是否按住；可同时按两个方向斜向平移。
     void set_world_minimap_pan_keys(bool left, bool up, bool down, bool right) noexcept;
 
+    // 世界小地图打开时逐帧读取 L1/R1 是否按住，实现短按一格、长按 250ms 后连续缩放。
+    void update_world_minimap_zoom(
+        bool zoom_out_held,
+        bool zoom_in_held,
+        std::chrono::steady_clock::time_point now) noexcept;
+
+    NODISCARD double world_minimap_zoom() const noexcept;
+
     NODISCARD input::DirectionRepeatContext direction_repeat_context() const noexcept;
 
     NODISCARD bool scene_loop_uses_key_states() const noexcept;
@@ -342,7 +350,8 @@ public:
     NODISCARD bool modern_ui_animating() const noexcept {
         return !status_floats_.empty() || world_minimap_refresh_frames_ > 0 ||
             (world_minimap_open_ && (world_minimap_pan_x_ != 0 || world_minimap_pan_y_ != 0 ||
-                world_minimap_velocity_x_ != 0.0 || world_minimap_velocity_y_ != 0.0));
+                world_minimap_velocity_x_ != 0.0 || world_minimap_velocity_y_ != 0.0 ||
+                world_minimap_zoom_direction_ != 0));
     }
 
     // 世界小地图打开中，或此刻可以打开（大地图或场景空闲时）。
@@ -666,6 +675,9 @@ private:
     double world_minimap_velocity_x_{};
     double world_minimap_velocity_y_{};
     std::chrono::steady_clock::time_point world_minimap_pan_time_{};
+    int world_minimap_zoom_direction_{};
+    double world_minimap_zoom_held_seconds_{};
+    std::chrono::steady_clock::time_point world_minimap_zoom_time_{};
     int world_minimap_refresh_frames_{};
     std::unique_ptr<battle::BattleSession> battle_session_;
     battle::BattleRenderState retained_battle_render_state_{};
