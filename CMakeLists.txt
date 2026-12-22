@@ -110,8 +110,30 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_compile_options(ADLMIDI_version_check PRIVATE -Wno-macro-redefined)
 endif()
 
+if(EXISTS "${PROJECT_SOURCE_DIR}/.git/HEAD")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/.git/HEAD")
+endif()
+if(EXISTS "${PROJECT_SOURCE_DIR}/.git/logs/HEAD")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/.git/logs/HEAD")
+endif()
+execute_process(
+    COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    OUTPUT_VARIABLE OPENLEGEND_GIT_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+    RESULT_VARIABLE OPENLEGEND_GIT_RESULT
+)
+if(NOT OPENLEGEND_GIT_RESULT EQUAL 0 OR OPENLEGEND_GIT_COMMIT STREQUAL "")
+    set(OPENLEGEND_GIT_COMMIT "unknown")
+endif()
+
 add_library(openlegend_project_options INTERFACE)
 target_compile_features(openlegend_project_options INTERFACE cxx_std_20)
+target_compile_definitions(
+    openlegend_project_options
+    INTERFACE OPENLEGEND_GIT_COMMIT="${OPENLEGEND_GIT_COMMIT}"
+)
 if(MSVC)
     target_compile_options(openlegend_project_options INTERFACE /utf-8)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")

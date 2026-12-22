@@ -39,6 +39,7 @@ struct LegacyRuntimeLoopSettings {
     bool swap_ab{};
     bool wall_slide_enabled{true};
     input::DpadMode dpad_mode{input::DpadMode::legacy_4way};
+    std::string build_version_label{};
 };
 
 struct LegacyRuntimeLoopResult {

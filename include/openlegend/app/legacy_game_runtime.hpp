@@ -324,6 +324,10 @@ public:
 
     void set_gamepad_prompt_mode(bool active, bool swap_ab) noexcept;
 
+    void set_build_version_label(std::string label) {
+        build_version_label_ = std::move(label);
+    }
+
     std::uint8_t take_clear_battle_menu_direction_request() noexcept;
 
     std::uint8_t take_clear_battle_cursor_key_request() noexcept;
@@ -734,6 +738,7 @@ private:
     std::string save_slot_mod_key_;
     bool ending_complete_{};
     bool fade_music_on_exit_{};
+    std::string build_version_label_;
     std::vector<std::uint8_t> visible_error_;
     std::string startup_error_;
 };

@@ -2897,6 +2897,25 @@ bool LegacyGameRuntime::render_modern_ui_view(
         const bool inheritance = screen == ui::TitleScreen::inheritance_slots;
         const bool completion = screen == ui::TitleScreen::completion_save_slots;
         if (screen != ui::TitleScreen::load_slots && !delete_confirmation && !inheritance && !completion) {
+            if (screen == ui::TitleScreen::main && !build_version_label_.empty()) {
+                constexpr render::rgba::FontSize kVersionFont{7};
+                constexpr render::rgba::TextColors kVersionColors{
+                    {0x00U, 0x00U, 0x00U, 0xFFU},
+                    {0xD8U, 0xD8U, 0xD8U, 0xFFU}};
+                const auto metrics = modern_ui_renderer_.font_metrics(framebuffer, kVersionFont);
+                const int text_width = static_cast<int>(build_version_label_.size()) *
+                    static_cast<int>(metrics.ascii_width);
+                constexpr int kMargin = 4;
+                const int x = std::max(kMargin, framebuffer.logical_width() - text_width - kMargin);
+                const int y = std::max(
+                    kMargin,
+                    framebuffer.logical_height() - static_cast<int>(metrics.line_height) - kMargin);
+                const std::u8string version_utf8(
+                    reinterpret_cast<const char8_t*>(build_version_label_.data()),
+                    build_version_label_.size());
+                static_cast<void>(modern_ui_renderer_.draw_text_utf8_rgba(
+                    framebuffer, x, y, version_utf8, kVersionColors, kVersionFont));
+            }
             return true;
         }
         return save_list_renderer_.render(

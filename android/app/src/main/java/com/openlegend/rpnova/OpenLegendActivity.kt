@@ -3,6 +3,7 @@ package com.openlegend.rpnova
 import android.os.Build
 import android.os.Bundle
 import android.system.Os
+import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -19,6 +20,10 @@ class OpenLegendActivity : SDLActivity() {
             ?.takeIf { it.isNotBlank() }
             ?: StorageSetup.DEFAULT_SHARED_ROOT_PATH
         Os.setenv("OPENLEGEND_ANDROID_ROOT", rootDir, true)
+
+        val buildInfo = "${BuildConfig.GIT_COMMIT} ${BuildConfig.BUILD_TIME}"
+        Log.i("OpenLegend", "APK build version=$buildInfo")
+        Os.setenv("OPENLEGEND_BUILD_INFO", buildInfo, true)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode =

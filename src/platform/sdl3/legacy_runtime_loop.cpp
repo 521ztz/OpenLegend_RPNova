@@ -280,6 +280,7 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
             }
         }
         game.set_world_minimap_keys(settings.world_map_keys);
+        game.set_build_version_label(settings.build_version_label);
         const bool native_motion_enabled =
             settings.movement_step_duration > std::chrono::nanoseconds::zero();
         audio_worker.switch_music(16U);

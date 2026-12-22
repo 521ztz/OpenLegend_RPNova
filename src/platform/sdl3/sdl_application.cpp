@@ -465,6 +465,14 @@ int run_sdl_application(
         executable_root,
         launch_directory,
         configuration_path);
+    std::string build_version_label;
+    if (const char* env_build_info = std::getenv("OPENLEGEND_BUILD_INFO");
+        env_build_info != nullptr && env_build_info[0] != '\0') {
+        build_version_label = env_build_info;
+    } else {
+        build_version_label = std::string{OPENLEGEND_GIT_COMMIT} + " " + __DATE__ + " " + __TIME__;
+    }
+    diagnostics::log_info("build version=" + build_version_label);
     if (const auto validation_status =
             validate_runtime_configuration(configuration, display_resolution);
         validation_status != 0) {
@@ -533,6 +541,7 @@ int run_sdl_application(
         loop_settings.save_slot_mod_key = configuration.saves.mod_key;
         loop_settings.world_map_keys = configuration.input.world_map_keys;
         loop_settings.mod_configuration = configuration.paths.mod.path;
+        loop_settings.build_version_label = build_version_label;
         loop_result = run_legacy_runtime_loop(platform, loop_settings);
         if (loop_result.status != 0) {
             return loop_result.status;

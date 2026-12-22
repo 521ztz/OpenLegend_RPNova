@@ -1,3 +1,31 @@
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+fun gitShortHash(repoDir: java.io.File): String {
+    return try {
+        val hashProc = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+            .directory(repoDir)
+            .redirectErrorStream(true)
+            .start()
+        val hash = hashProc.inputStream.bufferedReader().readText().trim()
+        if (hashProc.waitFor() != 0 || hash.isEmpty()) {
+            return "unknown"
+        }
+        val statusProc = ProcessBuilder("git", "status", "--porcelain")
+            .directory(repoDir)
+            .redirectErrorStream(true)
+            .start()
+        val status = statusProc.inputStream.bufferedReader().readText().trim()
+        if (statusProc.waitFor() == 0 && status.isNotEmpty()) "$hash-dirty" else hash
+    } catch (_: Exception) {
+        "unknown"
+    }
+}
+
+val buildGitCommit: String = gitShortHash(rootProject.projectDir.parentFile)
+val buildTimestamp: String = LocalDateTime.now()
+    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,6 +42,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0-p1"
+        buildConfigField("String", "GIT_COMMIT", "\"$buildGitCommit\"")
+        buildConfigField("String", "BUILD_TIME", "\"$buildTimestamp\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -34,6 +64,10 @@ android {
                 targets += listOf("openlegend")
             }
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
