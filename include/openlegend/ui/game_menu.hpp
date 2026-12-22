@@ -106,6 +106,7 @@ public:
     void show_main() noexcept {
         screen_ = GameMenuScreen::main;
         selection_ = 0U;
+        quick_opened_ = false;
     }
 
     void complete_party_action(
@@ -125,9 +126,11 @@ public:
 
     void show_items() noexcept { screen_ = GameMenuScreen::items; }
 
-    void open_status_panel() noexcept;
+    void open_status_panel(bool quick_opened = false) noexcept;
 
-    void open_items() noexcept;
+    void open_items(bool quick_opened = false) noexcept;
+
+    NODISCARD constexpr bool quick_opened() const noexcept { return quick_opened_; }
 
     void show_item_effect() noexcept { screen_ = GameMenuScreen::item_effect; }
 
@@ -265,6 +268,7 @@ private:
     std::uint8_t item_category_selection_{};
     std::uint16_t item_cursor_{};
     std::uint16_t item_scroll_{};
+    bool quick_opened_{};
 };
 
 }  // namespace openlegend::ui

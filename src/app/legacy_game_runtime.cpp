@@ -288,6 +288,44 @@ NODISCARD std::string_view view_name(const LegacyGameView view) noexcept {
     return "unknown";
 }
 
+NODISCARD std::string_view game_menu_screen_name(
+    const ui::GameMenuScreen screen) noexcept {
+    switch (screen) {
+    case ui::GameMenuScreen::main: return "main";
+    case ui::GameMenuScreen::party_select: return "party_select";
+    case ui::GameMenuScreen::party_notice: return "party_notice";
+    case ui::GameMenuScreen::status_panel: return "status_panel";
+    case ui::GameMenuScreen::items: return "items";
+    case ui::GameMenuScreen::item_confirmation: return "item_confirmation";
+    case ui::GameMenuScreen::item_effect: return "item_effect";
+    case ui::GameMenuScreen::notice: return "notice";
+    case ui::GameMenuScreen::system: return "system";
+    case ui::GameMenuScreen::load_slots: return "load_slots";
+    case ui::GameMenuScreen::save_slots: return "save_slots";
+    case ui::GameMenuScreen::delete_confirmation: return "delete_confirmation";
+    case ui::GameMenuScreen::quit_confirmation: return "quit_confirmation";
+    }
+    return "unknown";
+}
+
+NODISCARD std::string_view game_menu_command_name(
+    const ui::GameMenuCommand command) noexcept {
+    switch (command) {
+    case ui::GameMenuCommand::none: return "none";
+    case ui::GameMenuCommand::resume: return "resume";
+    case ui::GameMenuCommand::medicine: return "medicine";
+    case ui::GameMenuCommand::detoxification: return "detoxification";
+    case ui::GameMenuCommand::items: return "items";
+    case ui::GameMenuCommand::status: return "status";
+    case ui::GameMenuCommand::leave_party: return "leave_party";
+    case ui::GameMenuCommand::load_slot: return "load_slot";
+    case ui::GameMenuCommand::save_slot: return "save_slot";
+    case ui::GameMenuCommand::delete_slot: return "delete_slot";
+    case ui::GameMenuCommand::exit_game: return "exit_game";
+    }
+    return "unknown";
+}
+
 NODISCARD std::string_view world_direction_name(
     const world::WorldDirection direction) noexcept {
     switch (direction) {
@@ -1368,7 +1406,7 @@ bool LegacyGameRuntime::toggle_quick_status_items() {
         const auto screen = game_menu_.screen();
         if (screen == ui::GameMenuScreen::status_panel) {
             update_menu_counts();
-            game_menu_.open_items();
+            game_menu_.open_items(game_menu_.quick_opened());
             game_menu_items_presented_ = false;
             return true;
         }
@@ -1377,13 +1415,13 @@ bool LegacyGameRuntime::toggle_quick_status_items() {
                 return false;
             }
             update_menu_counts();
-            game_menu_.open_status_panel();
+            game_menu_.open_status_panel(game_menu_.quick_opened());
             game_menu_items_presented_ = false;
             return true;
         }
         if (screen == ui::GameMenuScreen::main) {
             update_menu_counts();
-            game_menu_.open_status_panel();
+            game_menu_.open_status_panel(false);
             return true;
         }
         return false;
@@ -1396,14 +1434,17 @@ bool LegacyGameRuntime::toggle_quick_status_items() {
         }
         if (view_ == LegacyGameView::world && world_session_ != nullptr) {
             open_world_menu();
-            game_menu_.open_status_panel();
+            game_menu_.open_status_panel(true);
             return true;
         }
         if (view_ == LegacyGameView::scene && scene_loop_uses_key_states() &&
             !scene_direction_input_.has_value()) {
-            handle_scene_result(scene_session_->open_ui());
+            // Route through SceneSession::tick(..., ui_requested=true) so
+            // tick_continuation_ is set to after_action, matching pressing B.
+            handle_scene_result(scene_session_->tick(
+                std::nullopt, false, true, false));
             if (view_ == LegacyGameView::game_menu) {
-                game_menu_.open_status_panel();
+                game_menu_.open_status_panel(true);
             }
             return true;
         }
@@ -2236,6 +2277,15 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
                 ? ui::GameMenuResult{}
                 : game_menu_.handle_key(translated_key);
             const auto next_screen = game_menu_.screen();
+            if (translated_key == input::legacy_key::escape ||
+                result.command == ui::GameMenuCommand::resume) {
+                diagnostics::log_info(
+                    "game_menu::handle_key key=" +
+                    std::to_string(translated_key) +
+                    " screen_before=" + std::string{game_menu_screen_name(screen)} +
+                    " screen_after=" + std::string{game_menu_screen_name(next_screen)} +
+                    " command=" + std::string{game_menu_command_name(result.command)});
+            }
             const auto next_is_save_list =
                 next_screen == ui::GameMenuScreen::load_slots ||
                 next_screen == ui::GameMenuScreen::save_slots;
@@ -2250,7 +2300,8 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
             }
             auto defer_item_dispatch =
                 screen == ui::GameMenuScreen::items &&
-                translated_key == input::legacy_key::escape;
+                translated_key == input::legacy_key::escape &&
+                result.command != ui::GameMenuCommand::resume;
             if (screen == ui::GameMenuScreen::items &&
                 result.command == ui::GameMenuCommand::items) {
                 auto* ranger = game_state_.ranger();
@@ -4500,13 +4551,28 @@ void LegacyGameRuntime::handle_game_menu_result(const ui::GameMenuResult result)
         }
         break;
     }
-    case ui::GameMenuCommand::resume:
+    case ui::GameMenuCommand::resume: {
+        const auto scene_pending_before = scene_session_ != nullptr
+            ? std::string{scene_step_name(scene_session_->pending().kind)}
+            : std::string{"null"};
+        diagnostics::log_info(
+            "game_menu resume menu_return_view=" +
+            std::string{view_name(menu_return_view_)} +
+            " set_view_target=" + std::string{view_name(menu_return_view_)} +
+            " scene_pending_before=" + scene_pending_before);
         set_view(menu_return_view_, "resume from menu");
         if (menu_return_view_ == LegacyGameView::scene && scene_session_ != nullptr &&
             scene_session_->pending().kind == scene::SceneStepKind::open_ui) {
             handle_scene_result(scene_session_->resume(scene::SceneResponse::acknowledge));
         }
+        const auto scene_pending_after = scene_session_ != nullptr
+            ? std::string{scene_step_name(scene_session_->pending().kind)}
+            : std::string{"null"};
+        diagnostics::log_info(
+            "game_menu resume done view_after=" + std::string{view_name(view_)} +
+            " scene_pending_after=" + scene_pending_after);
         break;
+    }
     case ui::GameMenuCommand::load_slot:
         pending_slot_ = result.slot;
         pending_io_ = PendingIo::load;

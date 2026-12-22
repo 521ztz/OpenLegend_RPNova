@@ -257,6 +257,16 @@ void LegacyInputCoordinator::process_host_events(
             const bool pressed = event.type == compat::HostEventType::key_down;
             using_gamepad_ = true;
             game_.set_gamepad_prompt_mode(true, gamepad_yes_no_.swap_ab());
+            if (pressed && event.gamepad_button == gamepad_yes_no_.cancel_button()) {
+                diagnostics::log_info(
+                    "gamepad cancel(B) received view=" +
+                    std::to_string(static_cast<int>(game_.view())) +
+                    " walking=" + (game_.gamepad_walking_context() ? "true" : "false") +
+                    " prompt_mode=" +
+                    std::to_string(static_cast<int>(gamepad_yes_no_.prompt_mode())) +
+                    " button=" +
+                    std::to_string(static_cast<int>(event.gamepad_button)));
+            }
             update_dpad_held(event.gamepad_button, pressed);
             const auto actions = gamepad_yes_no_.handle_button(
                 event.gamepad_button,
@@ -600,6 +610,20 @@ void LegacyInputCoordinator::dispatch_key_down(
          translated_key == input::legacy_key::enter ||
          translated_key == input::legacy_key::space ||
          translated_key == input::legacy_key::keypad_insert);
+    if (translated_key == input::legacy_key::escape ||
+        key == compat::HostKey::escape) {
+        diagnostics::log_info(
+            "dispatch_key_down escape check key=" +
+            std::to_string(static_cast<int>(key)) +
+            " translated=" + std::to_string(translated_key) +
+            " is_escape=" +
+            (translated_key == input::legacy_key::escape ? "true" : "false") +
+            " view=" + std::to_string(static_cast<int>(game_.view())) +
+            " defer_world_menu=" + (defer_world_menu ? "true" : "false") +
+            " defer_scene_input=" + (defer_scene_input ? "true" : "false") +
+            " battle_uses_keys=" +
+            (game_.battle_menu_uses_key_states() ? "true" : "false"));
+    }
     if (!defer_world_menu && !defer_scene_input &&
         !game_.battle_menu_uses_key_states()) {
         const auto key_state_reset = game_.handle_key(

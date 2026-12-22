@@ -222,8 +222,12 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
                 ? static_cast<std::uint8_t>(status_page_count_ - 1U)
                 : static_cast<std::uint8_t>(status_page_ - 1U);
         } else if (translated_key == input::legacy_key::escape || confirms(translated_key)) {
-            screen_ = GameMenuScreen::main;
             status_page_ = 0U;
+            if (quick_opened_) {
+                quick_opened_ = false;
+                return {GameMenuCommand::resume, 0U, 0U};
+            }
+            screen_ = GameMenuScreen::main;
         }
         return {};
     }
@@ -291,6 +295,12 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
             }
             return {};
         case GameMenuScreen::items:
+            if (quick_opened_) {
+                quick_opened_ = false;
+                return {GameMenuCommand::resume, 0U, 0U};
+            }
+            screen_ = GameMenuScreen::main;
+            return {};
         case GameMenuScreen::system:
             screen_ = GameMenuScreen::main;
             return {};
@@ -490,7 +500,7 @@ GameMenuResult GameMenuController::confirm_main() noexcept {
     return {};
 }
 
-void GameMenuController::open_status_panel() noexcept {
+void GameMenuController::open_status_panel(const bool quick_opened) noexcept {
     party_action_amount_.reset();
     party_action_hurt_amount_.reset();
     selection_ = 3U;
@@ -500,9 +510,10 @@ void GameMenuController::open_status_panel() noexcept {
     party_selection_ = 0U;
     status_page_ = 0U;
     screen_ = GameMenuScreen::status_panel;
+    quick_opened_ = quick_opened;
 }
 
-void GameMenuController::open_items() noexcept {
+void GameMenuController::open_items(const bool quick_opened) noexcept {
     party_action_amount_.reset();
     party_action_hurt_amount_.reset();
     selection_ = 2U;
@@ -510,6 +521,7 @@ void GameMenuController::open_items() noexcept {
     item_cursor_ = 0U;
     item_scroll_ = 0U;
     apply_item_category();
+    quick_opened_ = quick_opened;
 }
 
 void GameMenuController::set_all_party_options() noexcept {
