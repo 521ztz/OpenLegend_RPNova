@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "openlegend/attributes.hpp"
+#include "openlegend/model/battle_assist.hpp"
 #include "openlegend/model/cheat_limits.hpp"
 #include "openlegend/model/practice.hpp"
 #include "openlegend/model/runtime_snapshot.hpp"
@@ -195,6 +196,11 @@ NODISCARD bool validate_snapshot_for_current_format(
 
 NODISCARD CheatApplyResult apply_party_full_heal(
     model::RuntimeGameSnapshot& snapshot,
+    const CheatValidationContext& context);
+
+NODISCARD CheatApplyResult apply_battle_assist_party_fill(
+    model::RuntimeGameSnapshot& snapshot,
+    const model::BattleAssistConfig& locks_to_apply,
     const CheatValidationContext& context);
 
 NODISCARD CheatApplyResult apply_silver(

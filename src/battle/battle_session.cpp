@@ -167,12 +167,13 @@ BattleSession::BattleSession(
     const model::NewGamePlusConfiguration& configuration,
     const std::int64_t playthrough,
     const model::RangerState* const enemy_baseline,
-    const std::int16_t merged_battle_id)
+    const std::int16_t merged_battle_id,
+    const model::BattleAssistConfig& assist_config)
     : ranger_(ranger),
       random_(random),
       new_game_plus_enabled_(configuration.enabled),
       data_(data_root, battle_id, merged_battle_id),
-      setup_(data_, ranger_, legacy_hp_cost_scale, configuration, playthrough, enemy_baseline),
+      setup_(data_, ranger_, legacy_hp_cost_scale, configuration, playthrough, enemy_baseline, assist_config),
       pathing_(data_),
       renderer_(data_root, data_.battlefield_id()),
       render_state_(initial_render_state),
@@ -1115,6 +1116,7 @@ bool BattleSession::begin_initial_battle() {
             : setup_.error();
         return false;
     }
+    setup_.enforce_all_ally_assist_locks();
     current_actor_slot_ = 0U;
     const auto& actor = setup_.combatants()[0U].words;
     render_state_.view_x = static_cast<std::int16_t>(
@@ -4671,6 +4673,7 @@ BattleHudView BattleSession::hud_view() {
     if (!valid()) {
         return view;
     }
+    view.battle_assist = setup_.assist_config();
     const auto count = static_cast<std::size_t>(
         std::max<std::int64_t>(setup_.combatant_count(), 0));
     for (std::size_t slot = 0U; slot < count; ++slot) {

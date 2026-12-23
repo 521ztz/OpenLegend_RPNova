@@ -1853,7 +1853,8 @@ void LegacyGameRuntime::enter_cheat_menu(const LegacyGameView return_view) {
             snapshot->ranger,
             first_role_index,
             startup_resources_.practice_rules(),
-            snapshot->configuration.enabled));
+            snapshot->configuration.enabled),
+        battle_assist_);
     set_view(LegacyGameView::cheat_menu, "open cheat menu");
 }
 
@@ -1936,6 +1937,96 @@ void LegacyGameRuntime::execute_cheat_action(
         precheck_role_index < snapshot->ranger.roles.size() &&
         learned_magic_count(snapshot->ranger.roles[precheck_role_index]) <= 1U) {
         cheat_menu_.show_notice(u8"最後一種武功不可移除", true);
+        return;
+    }
+    if (action == ui::CheatMenuAction::apply_battle_assist) {
+        const auto current = battle_assist_.normalized();
+        const auto target = cheat_menu_.requested_battle_assist().normalized();
+        model::BattleAssistConfig newly_enabled{};
+        newly_enabled.invincible = !current.invincible && target.invincible;
+        newly_enabled.lock_mp = !current.lock_mp && target.lock_mp;
+        newly_enabled.lock_physical_power =
+            !current.lock_physical_power && target.lock_physical_power;
+        const bool needs_backup = newly_enabled.any_stat_lock_enabled();
+
+        if (!needs_backup) {
+            battle_assist_ = target;
+            cheat_menu_.set_battle_assist(battle_assist_);
+            std::u8string msg = u8"已更新戰鬥輔助設定";
+            if (target.exp_multiplier != current.exp_multiplier) {
+                msg = target.exp_multiplier == 1
+                    ? u8"已重設戰後經驗為 1 倍"
+                    : (u8"已設戰後經驗為 " +
+                       std::u8string(
+                           reinterpret_cast<const char8_t*>(
+                               std::to_string(target.exp_multiplier).data()),
+                           std::to_string(target.exp_multiplier).size()) +
+                       u8" 倍");
+            } else if (target.one_hit_kill != current.one_hit_kill) {
+                msg = target.one_hit_kill ? u8"已開啟一擊必殺" : u8"已關閉一擊必殺";
+            } else if (current.invincible && !target.invincible) {
+                msg = u8"已關閉無敵";
+            } else if (current.lock_mp && !target.lock_mp) {
+                msg = u8"已關閉鎖內力";
+            } else if (current.lock_physical_power && !target.lock_physical_power) {
+                msg = u8"已關閉鎖體力";
+            }
+            cheat_menu_.show_notice(std::move(msg), false);
+            return;
+        }
+
+        if (!skip_backup && !cheat_backup_done_this_open_) {
+            const auto backup = create_cheat_backup(save_root_path_, cheat_backup_options_);
+            if (backup.status == CheatBackupStatus::no_saves_found) {
+                cheat_menu_.request_no_save_backup_confirmation(action);
+                return;
+            }
+            if (backup.status == CheatBackupStatus::failed) {
+                diagnostics::log_warning("cheat backup failed: " + backup.detail);
+                cheat_menu_.show_notice(u8"備份失敗，未作任何修改", true);
+                return;
+            }
+            cheat_backup_done_this_open_ = true;
+            diagnostics::log_info(
+                "cheat backup created files=" + std::to_string(backup.file_count) +
+                " dir=" + backup.backup_dir.filename().string());
+        } else if (skip_backup) {
+            cheat_backup_done_this_open_ = true;
+        }
+
+        const auto fill_result =
+            apply_battle_assist_party_fill(*snapshot, newly_enabled, cheat_validation_context());
+        if (!fill_result.ok) {
+            diagnostics::log_warning("cheat battle assist rejected: " + fill_result.error);
+            cheat_menu_.show_notice(
+                std::u8string(
+                    reinterpret_cast<const char8_t*>(fill_result.error.data()),
+                    fill_result.error.size()),
+                true);
+            return;
+        }
+        battle_assist_ = target;
+        update_menu_counts();
+        std::u8string success_msg = u8"已開啟鎖定並補滿現有隊員";
+        if (newly_enabled.invincible && !newly_enabled.lock_mp && !newly_enabled.lock_physical_power) {
+            success_msg = u8"已開啟無敵（全隊生命回滿，清除內傷中毒）";
+        } else if (newly_enabled.lock_mp && !newly_enabled.invincible && !newly_enabled.lock_physical_power) {
+            success_msg = u8"已開啟鎖內力（全隊內力回滿）";
+        } else if (newly_enabled.lock_physical_power && !newly_enabled.invincible && !newly_enabled.lock_mp) {
+            success_msg = u8"已開啟鎖體力（全隊體力回滿）";
+        }
+        cheat_menu_.sync_after_apply(
+            snapshot->ranger.roles[precheck_role_index],
+            current_silver(snapshot->ranger.header),
+            build_cheat_menu_items(snapshot->ranger),
+            build_cheat_menu_magics(snapshot->ranger),
+            build_cheat_practice_view(
+                snapshot->ranger,
+                precheck_role_index,
+                startup_resources_.practice_rules(),
+                snapshot->configuration.enabled),
+            battle_assist_);
+        cheat_menu_.show_notice(std::move(success_msg), false);
         return;
     }
     if (!skip_backup && !cheat_backup_done_this_open_) {
@@ -2039,6 +2130,7 @@ void LegacyGameRuntime::execute_cheat_action(
             *snapshot, role_index, cheat_menu_.editing_magic_slot(), ctx);
         success_message = u8"已移除武功";
         break;
+    case ui::CheatMenuAction::apply_battle_assist:
     case ui::CheatMenuAction::none:
         return;
     }
@@ -2060,7 +2152,8 @@ void LegacyGameRuntime::execute_cheat_action(
             snapshot->ranger,
             role_index,
             startup_resources_.practice_rules(),
-            snapshot->configuration.enabled));
+            snapshot->configuration.enabled),
+        battle_assist_);
     cheat_menu_.show_notice(std::move(success_message), false);
 }
 
@@ -2119,6 +2212,9 @@ void LegacyGameRuntime::handle_cheat_menu_command(const ui::CheatMenuCommand com
         break;
     case ui::CheatMenuCommand::apply_remove_magic:
         execute_cheat_action(ui::CheatMenuAction::remove_magic, false);
+        break;
+    case ui::CheatMenuCommand::apply_battle_assist:
+        execute_cheat_action(ui::CheatMenuAction::apply_battle_assist, false);
         break;
     case ui::CheatMenuCommand::confirm_without_backup:
         execute_cheat_action(cheat_menu_.pending_action(), true);
@@ -4288,7 +4384,8 @@ bool LegacyGameRuntime::start_battle(
         snapshot->configuration,
         snapshot->playthrough,
         &startup_resources_.ranger(),
-        merged_battle_id);
+        merged_battle_id,
+        battle_assist_);
     if (!battle_session_->valid()) {
         show_error(battle_session_->error(), LegacyGameView::scene);
         battle_session_.reset();

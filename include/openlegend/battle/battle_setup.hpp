@@ -11,6 +11,7 @@
 #include "openlegend/attributes.hpp"
 #include "openlegend/battle/battle_data.hpp"
 #include "openlegend/battle/battle_pathing.hpp"
+#include "openlegend/model/battle_assist.hpp"
 #include "openlegend/model/magic_progression.hpp"
 #include "openlegend/model/runtime_snapshot.hpp"
 #include "openlegend/random/legacy_random.hpp"
@@ -728,7 +729,14 @@ public:
         std::int64_t* legacy_hp_cost_scale = nullptr,
         const model::NewGamePlusConfiguration& configuration = {},
         std::int64_t playthrough = 1,
-        const model::RangerState* enemy_baseline = nullptr);
+        const model::RangerState* enemy_baseline = nullptr,
+        const model::BattleAssistConfig& assist_config = {});
+
+    NODISCARD const model::BattleAssistConfig& assist_config() const noexcept {
+        return assist_config_;
+    }
+
+    void enforce_all_ally_assist_locks() noexcept;
 
     NODISCARD bool valid() const noexcept { return error_.empty(); }
 
@@ -1261,11 +1269,15 @@ private:
 
     void remove_inventory_slot(std::size_t slot) noexcept;
 
+    void enforce_ally_assist_locks(std::size_t slot) noexcept;
+
     BattleData& data_;
     model::RuntimeRangerState& ranger_;
     std::vector<std::optional<model::RoleState>> enemy_roles_;
     std::int64_t playthrough_{1};
     bool new_game_plus_enabled_{};
+    model::BattleAssistConfig assist_config_{};
+    bool first_round_assist_applied_{};
     model::PlaythroughLimits limits_{};
     std::optional<model::MagicProgression> magic_progression_;
     std::array<BattleCombatant, kBattleCombatantCount> combatants_{};

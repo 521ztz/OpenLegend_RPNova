@@ -178,10 +178,10 @@ bool CheatMenuRenderer::render(
     const compat::Rgba8 kRowHighlight{220U, 190U, 90U, 36U};
 
     constexpr render::rgba::FontSize kHeaderFont{10U};
-    const auto header_metrics = ui_renderer.font_metrics(framebuffer, kHeaderFont);
-    const int title_w = measure_utf8_width(u8"金手指", header_metrics);
-    const int tab_cursor_x = box_x + pad_x + title_w + scale(6);
-    const int tabs_x = tab_cursor_x + scale(8);
+    const auto title_metrics = ui_renderer.font_metrics(framebuffer, kHeaderFont);
+    const int title_w = measure_utf8_width(u8"金手指", title_metrics);
+    const int tab_cursor_x = box_x + pad_x + title_w + scale(5);
+    const int tabs_x = tab_cursor_x + scale(7);
     if (tab_focused) {
         static_cast<void>(framebuffer.blend_rectangle(
             tab_cursor_x - scale(2),
@@ -218,51 +218,68 @@ bool CheatMenuRenderer::render(
         }
         return tab_focused ? text_colors::notice : text_colors::menu_normal;
     };
-    const auto tab_attr_color = tab_color_for(CheatMenuTab::attributes);
-    const auto tab_silver_color = tab_color_for(CheatMenuTab::silver);
-    const auto tab_items_color = tab_color_for(CheatMenuTab::items);
-    const auto tab_magics_color = tab_color_for(CheatMenuTab::magics);
-    const std::u8string tab_attr_text = menu.tab() == CheatMenuTab::attributes
-        ? u8"[人物屬性]"
-        : u8" 人物屬性 ";
-    const std::u8string tab_silver_text = menu.tab() == CheatMenuTab::silver
-        ? u8"[銀兩]"
-        : u8" 銀兩 ";
-    const std::u8string tab_items_text = menu.tab() == CheatMenuTab::items
-        ? u8"[物品]"
-        : u8" 物品 ";
-    const std::u8string tab_magics_text = menu.tab() == CheatMenuTab::magics
-        ? u8"[武功]"
-        : u8" 武功 ";
-    if (!ui_renderer.draw_text_utf8(
-            framebuffer, tabs_x, header_y, tab_attr_text, tab_attr_color, palette, kHeaderFont)) {
-        return false;
-    }
-    const int tab_silver_x = tabs_x + measure_utf8_width(tab_attr_text, header_metrics) + scale(2);
-    if (!ui_renderer.draw_text_utf8(
-            framebuffer, tab_silver_x, header_y, tab_silver_text, tab_silver_color, palette, kHeaderFont)) {
-        return false;
-    }
-    const int tab_items_x = tab_silver_x + measure_utf8_width(tab_silver_text, header_metrics) + scale(2);
-    if (!ui_renderer.draw_text_utf8(
-            framebuffer, tab_items_x, header_y, tab_items_text, tab_items_color, palette, kHeaderFont)) {
-        return false;
-    }
-    const int tab_magics_x = tab_items_x + measure_utf8_width(tab_items_text, header_metrics) + scale(2);
-    if (!ui_renderer.draw_text_utf8(
-            framebuffer, tab_magics_x, header_y, tab_magics_text, tab_magics_color, palette, kHeaderFont)) {
-        return false;
+    const std::array<CheatMenuTab, 5U> tab_ids{{
+        CheatMenuTab::attributes,
+        CheatMenuTab::silver,
+        CheatMenuTab::items,
+        CheatMenuTab::magics,
+        CheatMenuTab::assist,
+    }};
+    const std::array<std::u8string, 5U> tab_texts{{
+        menu.tab() == CheatMenuTab::attributes ? u8"[人物屬性]" : u8" 人物屬性 ",
+        menu.tab() == CheatMenuTab::silver ? u8"[銀兩]" : u8" 銀兩 ",
+        menu.tab() == CheatMenuTab::items ? u8"[物品]" : u8" 物品 ",
+        menu.tab() == CheatMenuTab::magics ? u8"[武功]" : u8" 武功 ",
+        menu.tab() == CheatMenuTab::assist ? u8"[輔助]" : u8" 輔助 ",
+    }};
+    std::u8string all_tabs_joined;
+    for (std::size_t i = 0U; i < tab_texts.size(); ++i) {
+        all_tabs_joined.append(tab_texts[i]);
     }
 
     const std::u8string_view top_hint = l1r1_tabs ? u8"L1/R1 切大類" : u8"Select 退出";
     const auto top_hint_color = l1r1_tabs
         ? (tab_focused ? text_colors::selected : text_colors::notice)
         : text_colors::menu_normal;
-    const int hint_space = std::max(
-        1, inner_right - (tab_magics_x + measure_utf8_width(tab_magics_text, header_metrics) + scale(4)));
+    const render::rgba::FontSize kPreferredHintFont{8U};
+    const int preferred_hint_w = measure_utf8_width(
+        top_hint, ui_renderer.font_metrics(framebuffer, kPreferredHintFont));
+    const int hint_min_font_w = measure_utf8_width(
+        top_hint, ui_renderer.font_metrics(framebuffer, render::rgba::FontSize{6U}));
+    const int tab_gap = scale(1);
+    const int total_tab_gaps = tab_gap * static_cast<int>(tab_texts.size() - 1U);
+    int hint_reserve = preferred_hint_w + scale(4);
+    auto tab_font = fit_font(
+        all_tabs_joined,
+        std::max(1, inner_right - tabs_x - total_tab_gaps - hint_reserve),
+        ui_renderer,
+        framebuffer,
+        9U);
+    auto header_metrics = ui_renderer.font_metrics(framebuffer, tab_font);
+    if (measure_utf8_width(all_tabs_joined, header_metrics) + total_tab_gaps + hint_reserve >
+        inner_right - tabs_x) {
+        hint_reserve = hint_min_font_w + scale(3);
+        tab_font = fit_font(
+            all_tabs_joined,
+            std::max(1, inner_right - tabs_x - total_tab_gaps - hint_reserve),
+            ui_renderer,
+            framebuffer,
+            9U);
+        header_metrics = ui_renderer.font_metrics(framebuffer, tab_font);
+    }
+    int tx = tabs_x;
+    for (std::size_t i = 0U; i < tab_texts.size(); ++i) {
+        if (!ui_renderer.draw_text_utf8(
+                framebuffer, tx, header_y + scale(1), tab_texts[i], tab_color_for(tab_ids[i]), palette, tab_font)) {
+            return false;
+        }
+        tx += measure_utf8_width(tab_texts[i], header_metrics) + tab_gap;
+    }
+
+    const int hint_space = std::max(1, inner_right - tx - scale(2));
     const auto hint_font = fit_font(top_hint, hint_space, ui_renderer, framebuffer, 8U);
     const int hint_width = measure_utf8_width(top_hint, ui_renderer.font_metrics(framebuffer, hint_font));
-    const int hint_x = std::max(box_x + pad_x, inner_right - hint_width);
+    const int hint_x = std::max(tx + scale(1), inner_right - hint_width);
     const int hint_y = header_y + scale(1);
     if (!ui_renderer.draw_text_utf8(
             framebuffer, hint_x, hint_y, top_hint, top_hint_color, palette, hint_font)) {
@@ -997,6 +1014,103 @@ bool CheatMenuRenderer::render(
             text_colors::menu_normal,
             palette,
             kSmallFont));
+    } else if (menu.tab() == CheatMenuTab::assist) {
+        // Battle assist tab (2-layer: tab -> content).
+        const auto& assist = menu.battle_assist();
+        const std::array<std::u8string_view, CheatMenuController::kAssistRowCount> labels{{
+            u8"無敵",
+            u8"鎖內力",
+            u8"鎖體力",
+            u8"一擊必殺",
+            u8"戰後經驗",
+        }};
+        const std::array<bool, 4U> bool_vals{{
+            assist.invincible,
+            assist.lock_mp,
+            assist.lock_physical_power,
+            assist.one_hit_kill,
+        }};
+
+        const int list_top_y = box_y + scale(34);
+        const int assist_step = scale(20);
+        for (std::size_t i = 0U; i < labels.size(); ++i) {
+            const bool selected = content_focused && menu.assist_cursor() == i;
+            const int row_y = list_top_y + static_cast<int>(i) * assist_step;
+            if (selected) {
+                static_cast<void>(framebuffer.blend_rectangle(
+                    box_x + pad_x,
+                    row_y - scale(2),
+                    static_cast<std::uint16_t>(inner_width),
+                    static_cast<std::uint16_t>(scale(14)),
+                    kRowHighlight));
+            }
+            if (selected &&
+                !ui_renderer.draw_text_utf8(
+                    framebuffer, cursor_x, row_y, u8">", text_colors::selected, palette, kRowFont)) {
+                return false;
+            }
+            if (!ui_renderer.draw_text_utf8(
+                    framebuffer,
+                    label_x,
+                    row_y,
+                    labels[i],
+                    selected ? text_colors::selected : text_colors::menu_normal,
+                    palette,
+                    render::rgba::FontSize{10U})) {
+                return false;
+            }
+
+            std::u8string val_text;
+            bool enabled = false;
+            if (i < 4U) {
+                enabled = bool_vals[i];
+                val_text = enabled ? u8"開" : u8"關";
+            } else {
+                const auto mult = assist.normalized_exp_multiplier();
+                enabled = mult > 1;
+                val_text = to_utf8_decimal(mult) + u8" 倍";
+            }
+            const auto val_color = selected
+                ? text_colors::selected
+                : (enabled ? text_colors::notice : text_colors::disabled);
+            const auto val_font = render::rgba::FontSize{10U};
+            const int val_w = measure_utf8_width(
+                val_text, ui_renderer.font_metrics(framebuffer, val_font));
+            if (!ui_renderer.draw_text_utf8(
+                    framebuffer,
+                    std::max(box_x + scale(140), value_right_x - val_w),
+                    row_y,
+                    val_text,
+                    val_color,
+                    palette,
+                    val_font)) {
+                return false;
+            }
+        }
+
+        // Key hint or status notice above footer separator (hide content-layer hint while tab bar has focus).
+        const bool show_assist_hint = !menu.status_notice().empty() || content_focused;
+        if (show_assist_hint) {
+            const std::u8string_view assist_hint = !menu.status_notice().empty()
+                ? std::u8string_view{menu.status_notice()}
+                : (swapped
+                       ? std::u8string_view{u8"右開左關／左右調整  B切換  A回大類  L1/R1切大類"}
+                       : std::u8string_view{u8"右開左關／左右調整  A切換  B回大類  L1/R1切大類"});
+            const auto assist_hint_color = !menu.status_notice().empty()
+                ? (menu.status_is_error() ? text_colors::severe_injury : text_colors::selected)
+                : text_colors::menu_normal;
+            const auto ah_font = fit_font(assist_hint, inner_width, ui_renderer, framebuffer, 8U);
+            if (!ui_renderer.draw_text_utf8(
+                    framebuffer,
+                    box_x + pad_x,
+                    box_y + scale(148),
+                    assist_hint,
+                    assist_hint_color,
+                    palette,
+                    ah_font)) {
+                return false;
+            }
+        }
     } else {
         // Silver tab.
         const int top_y = box_y + scale(32);
@@ -1123,7 +1237,17 @@ bool CheatMenuRenderer::render(
 
     std::u8string line1;
     auto line1_color = text_colors::menu_normal;
-    if (!menu.status_notice().empty()) {
+    if (menu.tab() == CheatMenuTab::assist && !tab_focused) {
+        switch (menu.assist_cursor()) {
+        case 0U: line1 = u8"無敵：全隊生命補滿、清除內傷中毒，戰鬥中保持"; break;
+        case 1U: line1 = u8"鎖內力：全隊內力補滿，戰鬥中保持"; break;
+        case 2U: line1 = u8"鎖體力：全隊體力補滿，戰鬥中保持"; break;
+        case 3U: line1 = u8"一擊必殺：我方武功或暗器命中即擊倒敵人"; break;
+        case 4U: line1 = u8"戰後經驗：我方戰後所得經驗倍數"; break;
+        default: break;
+        }
+        line1_color = text_colors::notice;
+    } else if (!menu.status_notice().empty()) {
         line1 = menu.status_notice();
         line1_color = menu.status_is_error()
             ? text_colors::severe_injury
@@ -1215,7 +1339,9 @@ bool CheatMenuRenderer::render(
         return false;
     }
 
-    const std::u8string_view line2 = u8"僅改目前遊戲，返回大地圖存檔後才會永久保留";
+    const std::u8string_view line2 = menu.tab() == CheatMenuTab::assist
+        ? std::u8string_view{u8"開戰前設定，關閉遊戲後還原"}
+        : std::u8string_view{u8"僅改目前遊戲，返回大地圖存檔後才會永久保留"};
     const auto l2_font = fit_font(line2, inner_width, ui_renderer, framebuffer, 8U);
     if (!ui_renderer.draw_text_utf8(
             framebuffer,

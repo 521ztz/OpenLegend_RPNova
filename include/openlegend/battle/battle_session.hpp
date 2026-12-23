@@ -219,6 +219,8 @@ struct BattleHudView {
     std::array<std::uint8_t, model::role_word::name_bytes> notice_name{};
     std::vector<BattleHudStatChange> level_up;
     std::span<const std::uint8_t> learned_magic_name;
+    // 战斗辅助标记（全关时不显示）。
+    model::BattleAssistConfig battle_assist{};
 };
 
 class BattleSession {
@@ -236,7 +238,12 @@ public:
         const model::NewGamePlusConfiguration& configuration = {},
         std::int64_t playthrough = 1,
         const model::RangerState* enemy_baseline = nullptr,
-        std::int16_t merged_battle_id = -1);
+        std::int16_t merged_battle_id = -1,
+        const model::BattleAssistConfig& assist_config = {});
+
+    NODISCARD const model::BattleAssistConfig& assist_config() const noexcept {
+        return setup_.assist_config();
+    }
 
     NODISCARD bool valid() const noexcept { return error_.empty(); }
 

@@ -20,6 +20,7 @@
 #include "openlegend/battle/battle_session.hpp"
 #include "openlegend/input/gamepad_settings.hpp"
 #include "openlegend/input/isometric_move_controller.hpp"
+#include "openlegend/model/battle_assist.hpp"
 #include "openlegend/model/runtime_snapshot.hpp"
 #include "openlegend/motion/authoritative_motion.hpp"
 #include "openlegend/persistence/save_slot.hpp"
@@ -419,6 +420,10 @@ public:
         return cheat_menu_;
     }
 
+    NODISCARD const model::BattleAssistConfig& battle_assist() const noexcept {
+        return battle_assist_;
+    }
+
     bool take_clear_cheat_close_movement_states_request() noexcept {
         const auto requested = clear_cheat_close_movement_states_requested_;
         clear_cheat_close_movement_states_requested_ = false;
@@ -771,6 +776,7 @@ private:
     ui::CheatMenuController cheat_menu_;
     ui::CheatMenuRenderer cheat_menu_renderer_;
     CheatBackupOptions cheat_backup_options_;
+    model::BattleAssistConfig battle_assist_{};
     bool cheat_backup_done_this_open_{};
     ui::DeathMenuController death_menu_;
     std::array<ui::SaveListEntry, ui::kSaveListPageSize> save_list_entries_{};

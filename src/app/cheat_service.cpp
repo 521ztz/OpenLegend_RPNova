@@ -1493,4 +1493,31 @@ CheatApplyResult apply_role_edits(
     return {true, true, {}};
 }
 
+CheatApplyResult apply_battle_assist_party_fill(
+    model::RuntimeGameSnapshot& snapshot,
+    const model::BattleAssistConfig& locks_to_apply,
+    const CheatValidationContext& context) {
+    if (!locks_to_apply.any_stat_lock_enabled()) {
+        return {true, false, {}};
+    }
+    auto candidate = snapshot;
+    bool changed = false;
+    for (std::size_t slot = 0U; slot < model::kTeamMemberCount; ++slot) {
+        const auto role_id = candidate.ranger.header.team_member(slot).value;
+        if (role_id < 0 || static_cast<std::size_t>(role_id) >= candidate.ranger.roles.size()) {
+            continue;
+        }
+        auto& role = candidate.ranger.roles[static_cast<std::size_t>(role_id)];
+        if (model::enforce_battle_assist_locks(role, locks_to_apply)) {
+            changed = true;
+        }
+    }
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, changed, {}};
+}
+
 }  // namespace openlegend::app

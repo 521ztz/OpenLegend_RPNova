@@ -64,7 +64,8 @@ void CheatMenuController::open(
     const bool new_game_plus,
     std::vector<CheatItemEntry> items,
     std::vector<CheatMagicCatalogItem> magics,
-    CheatPracticeStatusView practice_status) {
+    CheatPracticeStatusView practice_status,
+    const model::BattleAssistConfig battle_assist) {
     tab_ = CheatMenuTab::attributes;
     focus_ = CheatMenuFocus::tab;
     modal_ = CheatMenuModal::none;
@@ -109,6 +110,9 @@ void CheatMenuController::open(
     attr_cursor_ = 0U;
     attr_scroll_ = 0U;
     silver_cursor_ = 0U;
+    assist_cursor_ = 0U;
+    battle_assist_ = battle_assist.normalized();
+    requested_battle_assist_ = battle_assist_;
     reset_repeat();
     clear_notice();
     modal_title_.clear();
@@ -135,7 +139,8 @@ void CheatMenuController::sync_after_apply(
     const std::int64_t silver,
     std::vector<CheatItemEntry> items,
     std::vector<CheatMagicCatalogItem> magics,
-    CheatPracticeStatusView practice_status) {
+    CheatPracticeStatusView practice_status,
+    const model::BattleAssistConfig battle_assist) {
     original_role_ = role;
     draft_role_ = role;
     original_silver_ = silver;
@@ -144,6 +149,8 @@ void CheatMenuController::sync_after_apply(
     rebuild_filtered_items(false);
     all_magics_ = std::move(magics);
     practice_status_ = std::move(practice_status);
+    battle_assist_ = battle_assist.normalized();
+    requested_battle_assist_ = battle_assist_;
     if (!all_magics_.empty()) {
         magic_picker_index_ = std::min(magic_picker_index_, all_magics_.size() - 1U);
     } else {
@@ -635,6 +642,7 @@ void CheatMenuController::discard_for_immediate_close() noexcept {
     discard_target_ = DiscardTarget::none;
     editing_item_draft_ = editing_item_original_;
     editing_magic_draft_level_ = editing_magic_original_level_;
+    requested_battle_assist_ = battle_assist_;
     magic_picker_error_.clear();
     discard_draft();
     clear_notice();
@@ -711,6 +719,11 @@ bool CheatMenuController::enter_content_first_row() noexcept {
     if (tab_ == CheatMenuTab::magics) {
         magic_cursor_ = 0U;
         magic_scroll_ = 0U;
+        focus_ = CheatMenuFocus::content;
+        return true;
+    }
+    if (tab_ == CheatMenuTab::assist) {
+        assist_cursor_ = 0U;
         focus_ = CheatMenuFocus::content;
         return true;
     }
@@ -1104,6 +1117,8 @@ CheatMenuCommand CheatMenuController::handle_key(
                     return CheatMenuCommand::apply_replace_magic;
                 case CheatMenuAction::remove_magic:
                     return CheatMenuCommand::apply_remove_magic;
+                case CheatMenuAction::apply_battle_assist:
+                    return CheatMenuCommand::apply_battle_assist;
                 case CheatMenuAction::none:
                     return CheatMenuCommand::none;
                 }
@@ -1261,6 +1276,10 @@ CheatMenuCommand CheatMenuController::handle_key(
         return handle_magic_tab_key(translated_key, is_repeat);
     }
 
+    if (tab_ == CheatMenuTab::assist) {
+        return handle_assist_tab_key(translated_key, is_repeat);
+    }
+
     // Silver tab (content layer)
     if (translated_key == up) {
         if (silver_cursor_ > 0U) {
@@ -1310,6 +1329,75 @@ CheatMenuCommand CheatMenuController::handle_key(
         }
     }
     return CheatMenuCommand::none;
+}
+
+CheatMenuCommand CheatMenuController::handle_assist_tab_key(
+    const std::uint8_t translated_key,
+    const bool is_repeat) {
+    using namespace input::legacy_key;
+    if (translated_key == up) {
+        if (assist_cursor_ > 0U) {
+            --assist_cursor_;
+        } else if (!is_repeat) {
+            focus_ = CheatMenuFocus::tab;
+        }
+        reset_repeat();
+        return CheatMenuCommand::none;
+    }
+    if (translated_key == down) {
+        if (assist_cursor_ + 1U < kAssistRowCount) {
+            ++assist_cursor_;
+        }
+        reset_repeat();
+        return CheatMenuCommand::none;
+    }
+    if (is_repeat) {
+        return CheatMenuCommand::none;
+    }
+    const bool is_left = translated_key == left;
+    const bool is_right = translated_key == right;
+    const bool is_confirm = is_confirm_key(translated_key);
+    if (!is_left && !is_right && !is_confirm) {
+        return CheatMenuCommand::none;
+    }
+
+    auto next = battle_assist_.normalized();
+    auto toggle_bool = [&](bool& field) {
+        if (is_right) {
+            field = true;
+        } else if (is_left) {
+            field = false;
+        } else {
+            field = !field;
+        }
+    };
+    switch (assist_cursor_) {
+    case 0U: toggle_bool(next.invincible); break;
+    case 1U: toggle_bool(next.lock_mp); break;
+    case 2U: toggle_bool(next.lock_physical_power); break;
+    case 3U: toggle_bool(next.one_hit_kill); break;
+    case 4U:
+        if (is_right) {
+            next.exp_multiplier = model::BattleAssistConfig::step_exp_multiplier(
+                next.exp_multiplier, 1);
+        } else if (is_left) {
+            next.exp_multiplier = model::BattleAssistConfig::step_exp_multiplier(
+                next.exp_multiplier, -1);
+        } else {
+            next.exp_multiplier = model::BattleAssistConfig::cycle_exp_multiplier(
+                next.exp_multiplier);
+        }
+        break;
+    default:
+        return CheatMenuCommand::none;
+    }
+    if (next == battle_assist_.normalized()) {
+        return CheatMenuCommand::none;
+    }
+    requested_battle_assist_ = next;
+    clear_notice();
+    reset_repeat();
+    return CheatMenuCommand::apply_battle_assist;
 }
 
 }  // namespace openlegend::ui

@@ -656,6 +656,104 @@ void render_learned_magic(Hud& hud, const battle::BattleHudView& view) {
 
 }  // namespace
 
+std::u8string format_battle_assist_badge(
+    const model::BattleAssistConfig& config) {
+    const auto normalized = config.normalized();
+    std::u8string out;
+    const auto append = [&](const std::u8string_view token) {
+        if (!out.empty()) {
+            out.push_back(u8' ');
+        }
+        out.append(token);
+    };
+    if (normalized.invincible) {
+        append(u8"無敵");
+    }
+    if (normalized.lock_mp) {
+        append(u8"鎖內");
+    }
+    if (normalized.lock_physical_power) {
+        append(u8"鎖體");
+    }
+    if (normalized.one_hit_kill) {
+        append(u8"必殺");
+    }
+    if (normalized.exp_multiplier > 1) {
+        append(u8"經驗×" + decimal_text(normalized.exp_multiplier));
+    }
+    return out;
+}
+
+namespace {
+
+// 战斗辅助标记：全关时不显示；开启时置于右下角、底部队伍信息条正上方，
+// 不遮挡左上行动顺序、右上角色卡、底部队伍条与中央行动／武功菜单。
+void render_assist_badge(
+    ui::ModernUiRenderer& ui_renderer,
+    const compat::LegacyPalette& palette,
+    const battle::BattleHudView& view,
+    render::RgbaFramebuffer& framebuffer) {
+    const auto text = format_battle_assist_badge(view.battle_assist);
+    if (text.empty()) {
+        return;
+    }
+    const int fb_w = framebuffer.logical_width();
+    const int fb_h = framebuffer.logical_height();
+    const int unit = render::scale_legacy_reference_length(1, fb_w, fb_h);
+    Hud layout_hud{ui_renderer, palette, framebuffer, kHudReferenceFont};
+    const int bar_h = info_bar_height(layout_hud);
+
+    int ref_font = kHudReferenceFont;
+    render::rgba::FontSize font{static_cast<std::uint16_t>(
+        render::scale_legacy_reference_length(ref_font, fb_w, fb_h))};
+    auto metrics = render::rgba::font_metrics(font);
+    const auto measure = [&](const std::u8string_view s, const render::rgba::FontMetrics m) {
+        int w = 0;
+        for (const auto ch : s) {
+            if (ch < 0x80U) {
+                w += m.ascii_width;
+            } else if ((ch & 0xC0U) != 0x80U) {
+                w += m.big5_width;
+            }
+        }
+        return w;
+    };
+    const int pad_x = 3 * unit;
+    const int pad_y = unit;
+    int text_w = measure(text, metrics);
+    while (text_w + 2 * pad_x + 2 * unit > fb_w - 2 * unit && ref_font > 4) {
+        --ref_font;
+        font = {static_cast<std::uint16_t>(
+            render::scale_legacy_reference_length(ref_font, fb_w, fb_h))};
+        metrics = render::rgba::font_metrics(font);
+        text_w = measure(text, metrics);
+    }
+    const int badge_w = std::min(fb_w - 2 * unit, text_w + 2 * pad_x);
+    const int badge_h = static_cast<int>(metrics.line_height) + 2 * pad_y;
+    const int badge_x = std::max(unit, fb_w - unit - badge_w);
+    const int badge_y = std::max(unit, fb_h - bar_h - 2 * unit - badge_h);
+
+    static_cast<void>(framebuffer.blend_rectangle(
+        badge_x,
+        badge_y,
+        static_cast<std::uint16_t>(badge_w),
+        static_cast<std::uint16_t>(badge_h),
+        compat::Rgba8{0x10U, 0x10U, 0x18U, 0xC8U}));
+    // 1-unit border around badge.
+    static_cast<void>(framebuffer.blend_rectangle(
+        badge_x, badge_y, static_cast<std::uint16_t>(badge_w), static_cast<std::uint16_t>(unit), kDim));
+    static_cast<void>(framebuffer.blend_rectangle(
+        badge_x, badge_y + badge_h - unit, static_cast<std::uint16_t>(badge_w), static_cast<std::uint16_t>(unit), kDim));
+    static_cast<void>(framebuffer.blend_rectangle(
+        badge_x, badge_y, static_cast<std::uint16_t>(unit), static_cast<std::uint16_t>(badge_h), kDim));
+    static_cast<void>(framebuffer.blend_rectangle(
+        badge_x + badge_w - unit, badge_y, static_cast<std::uint16_t>(unit), static_cast<std::uint16_t>(badge_h), kDim));
+    static_cast<void>(ui_renderer.draw_text_utf8_pixels(
+        framebuffer, badge_x + pad_x, badge_y + pad_y, text, colors(kYellow), font));
+}
+
+}  // namespace
+
 bool render_battle_hud(
     const battle::BattleRenderer& data,
     ui::ModernUiRenderer& ui_renderer,
@@ -680,6 +778,7 @@ bool render_battle_hud(
     Hud magic_name_hud{ui_renderer, palette, framebuffer, kMenuReferenceFont};
     render_active_magic(magic_name_hud, view, hud.unit());
     render_info_bar(hud, view);
+    render_assist_badge(ui_renderer, palette, view, framebuffer);
     Hud menu_hud{ui_renderer, palette, framebuffer, kMenuReferenceFont};
     render_action_panel(menu_hud, data, view, battlefield_center_y(hud));
     render_magic_menu(menu_hud, view, battlefield_center_y(hud));

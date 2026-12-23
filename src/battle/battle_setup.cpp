@@ -684,11 +684,13 @@ BattleSetup::BattleSetup(
     std::int64_t* const legacy_hp_cost_scale,
     const model::NewGamePlusConfiguration& configuration,
     const std::int64_t playthrough,
-    const model::RangerState* const enemy_baseline)
+    const model::RangerState* const enemy_baseline,
+    const model::BattleAssistConfig& assist_config)
     : data_(data),
       ranger_(ranger),
       playthrough_(playthrough),
       new_game_plus_enabled_(configuration.enabled),
+      assist_config_(assist_config.normalized()),
       legacy_hp_cost_scale_(legacy_hp_cost_scale) {
     const auto limits = model::calculate_playthrough_limits(configuration, playthrough);
     if (!limits.has_value() || (!configuration.enabled && playthrough != 1)) {
@@ -1028,6 +1030,10 @@ bool BattleSetup::sort_by_effective_speed() {
 bool BattleSetup::prepare_round() {
     if (!valid()) {
         return false;
+    }
+    if (!first_round_assist_applied_) {
+        enforce_all_ally_assist_locks();
+        first_round_assist_applied_ = true;
     }
     const auto count = static_cast<std::size_t>(combatant_count_);
     std::array<std::int64_t, kBattleCombatantCount> values{};
@@ -1614,7 +1620,16 @@ std::optional<BattlePostBattleRoleResult> BattleSetup::apply_post_battle_experie
         error_ = "battle experience reward overflow or invalid counter";
         return std::nullopt;
     }
-    const auto reward = *scaled_reward / 100;
+    auto reward = *scaled_reward / 100;
+    const auto exp_multiplier = assist_config_.normalized_exp_multiplier();
+    if (words[combatant_word::side] == 0 && exp_multiplier > 1) {
+        const auto boosted_reward = model::checked_multiply(reward, exp_multiplier);
+        if (!boosted_reward.has_value()) {
+            error_ = "battle experience multiplier overflow";
+            return std::nullopt;
+        }
+        reward = *boosted_reward;
+    }
     const auto training = model::training_experience_reward(reward, data_.practice_rules());
     if (!training.has_value()) {
         error_ = "battle training experience reward overflow";
@@ -1751,12 +1766,19 @@ std::optional<BattleRoundStatusDamageResult> BattleSetup::apply_round_status_dam
         entry.hp_after = role.hp;
         result.entries.push_back(entry);
     }
-    for (const auto& entry : result.entries) {
+    for (auto& entry : result.entries) {
         auto& role = *combatant_role(entry.combatant_slot);
         const auto& candidate = candidate_role(entry.combatant_slot);
         role.hp = candidate.hp;
         role.physical_power = candidate.physical_power;
+        enforce_ally_assist_locks(entry.combatant_slot);
+        if (assist_config_.invincible &&
+            combatants_[entry.combatant_slot].words[combatant_word::side] == 0) {
+            entry.hp_after = role.hp;
+            entry.hp_floored = false;
+        }
     }
+    enforce_all_ally_assist_locks();
     return result;
 }
 
@@ -1959,6 +1981,7 @@ std::optional<BattlePathCoord> BattleSetup::move_one_marked_step(
     words[combatant_word::sprite] = sprite_word(role, direction);
     role.physical_power = physical_power;
     combatants_[slot].round_value = *remaining_value;
+    enforce_ally_assist_locks(slot);
     return next;
 }
 
@@ -2240,6 +2263,7 @@ bool BattleSetup::commit_attack_mp_cost(
         return false;
     }
     role.mp = std::max<std::int64_t>(*mp, 0);
+    enforce_ally_assist_locks(slot);
     return true;
 }
 
@@ -2374,6 +2398,18 @@ std::optional<BattleHpDamageResult> BattleSetup::apply_hp_damage(
         }
         damage = std::max<std::int64_t>(*product / (distance > 10 ? 3 : 100), 1);
     }
+    const auto target_side = combatants_[target_slot].words[combatant_word::side];
+    if (assist_config_.one_hit_kill &&
+        actor_side == 0 &&
+        target_side != 0 &&
+        profile->hurt_type == 0) {
+        const auto lethal = model::checked_add(std::max<std::int64_t>(target.hp, 0), 1);
+        if (!lethal.has_value()) {
+            error_ = "battle one-hit kill damage overflow";
+            return std::nullopt;
+        }
+        damage = std::max<std::int64_t>(*damage, *lethal);
+    }
     const auto target_hp = model::checked_subtract(target.hp, *damage);
     // 计入攻击经验的伤害：同一目标本场累计不超过其最大生命，溢出部分不计经验。
     const auto counted_damage = std::clamp<std::int64_t>(
@@ -2413,6 +2449,9 @@ std::optional<BattleHpDamageResult> BattleSetup::apply_hp_damage(
     target.hurt = std::min(*hurt, limits_.hurt_maximum);
     target.poison += poison->applied_amount;
     *stored_target = std::move(target);
+    enforce_ally_assist_locks(target_slot);
+    const auto reported_poison_overflow =
+        (assist_config_.invincible && target_side == 0) ? std::int64_t{0} : poison->hp_damage;
     combatants_[actor_slot].reward_experience = *counter;
     combatants_[target_slot].experience_damage_taken += counted_damage;
     last_hp_cost_scale_ = *cost_scale;
@@ -2420,7 +2459,7 @@ std::optional<BattleHpDamageResult> BattleSetup::apply_hp_damage(
         *legacy_hp_cost_scale_ = *cost_scale;
     }
     random = candidate_random;
-    return BattleHpDamageResult{*damage, *cost_scale, poison->hp_damage};
+    return BattleHpDamageResult{*damage, *cost_scale, reported_poison_overflow};
 }
 
 std::optional<std::int64_t> BattleSetup::apply_mp_damage(
@@ -2481,14 +2520,21 @@ std::optional<std::int64_t> BattleSetup::apply_mp_damage(
         return std::nullopt;
     }
     target.mp = std::clamp<std::int64_t>(*target_mp, 0, target.maximum_mp);
-    const auto damage = model::checked_subtract(target_mp_before, target.mp);
+    *stored_actor = std::move(actor);
+    if (stored_actor != stored_target) {
+        *stored_target = std::move(separate_target);
+    }
+    enforce_ally_assist_locks(actor_slot);
+    enforce_ally_assist_locks(target_slot);
+    auto damage = model::checked_subtract(target_mp_before, stored_target->mp);
     if (!damage.has_value()) {
         error_ = "battle MP damage result overflow";
         return std::nullopt;
     }
-    *stored_actor = std::move(actor);
-    if (stored_actor != stored_target) {
-        *stored_target = std::move(separate_target);
+    if (assist_config_.lock_mp &&
+        combatants_[target_slot].words[combatant_word::side] == 0 &&
+        *damage < 0) {
+        damage = 0;
     }
     random = candidate_random;
     return damage;
@@ -2539,6 +2585,12 @@ std::optional<std::int64_t> BattleSetup::apply_poison_value(
     target.poison += poison->applied_amount;
     target.hp = std::max<std::int64_t>(*hp, 0);
     combatants_[target_slot].poison_overflow_damage = poison->hp_damage;
+    enforce_ally_assist_locks(target_slot);
+    if (assist_config_.invincible &&
+        combatants_[target_slot].words[combatant_word::side] == 0) {
+        combatants_[target_slot].poison_overflow_damage = 0;
+        return std::int64_t{0};
+    }
     return poison->applied_amount;
 }
 
@@ -2629,6 +2681,7 @@ bool BattleSetup::finish_poison_action(const std::size_t actor_slot) {
     combatants_[actor_slot].words[combatant_word::action_done] = 1;
     combatants_[actor_slot].reward_experience = *counter;
     actor->physical_power = std::max<std::int64_t>(*physical_power, 0);
+    enforce_ally_assist_locks(actor_slot);
     return true;
 }
 
@@ -2762,7 +2815,10 @@ std::optional<std::int64_t> BattleSetup::apply_medicine_value(
         apply_role_medicine_value(*actor, *target, random, limits_, hurt_healed);
     if (!amount.has_value()) {
         error_ = "battle medicine amount is invalid or overflows";
+        return std::nullopt;
     }
+    enforce_ally_assist_locks(actor_slot);
+    enforce_ally_assist_locks(target_slot);
     return amount;
 }
 
@@ -3069,6 +3125,7 @@ std::optional<BattleThrownItemResult> BattleSetup::apply_throwing_weapon_payload
     }
     const auto& actor = *stored_actor;
     auto& target_role = *stored_target;
+    const auto target_hp_before = target_role.hp;
     const auto& item = ranger_.items[static_cast<std::size_t>(item_id)];
     auto candidate_random = random;
     auto hp_result = throwing_weapon_hp_result(actor, target_role, item, limits_, candidate_random);
@@ -3104,9 +3161,21 @@ std::optional<BattleThrownItemResult> BattleSetup::apply_throwing_weapon_payload
         }
         changed_poison = std::clamp(*changed, std::int64_t{0}, std::int64_t{99});
     }
+    if (assist_config_.one_hit_kill &&
+        actor_words[combatant_word::side] == 0 &&
+        target_words[combatant_word::side] != 0) {
+        hp_result->hp = 0;
+        hp_result->damage = std::max<std::int64_t>(target_hp_before, 0);
+        overflow_damage = 0;
+    }
     target_role.hp = hp_result->hp;
     target_role.hurt = hp_result->hurt;
     target_role.poison = changed_poison;
+    enforce_ally_assist_locks(target_index);
+    if (assist_config_.invincible &&
+        target_words[combatant_word::side] == 0) {
+        overflow_damage = 0;
+    }
     combatants_[target_index].damage_value = hp_result->damage;
     combatants_[target_index].poison_overflow_damage = overflow_damage;
     random = candidate_random;
@@ -3278,6 +3347,7 @@ std::optional<BattleThrownItemResult> BattleSetup::apply_ai_throwing_weapon_targ
         }
     }
     const auto& item = ranger_.items[static_cast<std::size_t>(payload_item_id)];
+    const auto target_hp_before = target_role.hp;
     auto candidate_random = random;
     auto hp_result = throwing_weapon_hp_result(actor, target_role, item, limits_, candidate_random);
     if (!hp_result.has_value()) {
@@ -3319,9 +3389,21 @@ std::optional<BattleThrownItemResult> BattleSetup::apply_ai_throwing_weapon_targ
         error_ = "battle AI throwing-weapon item consumption failed";
         return std::nullopt;
     }
+    if (assist_config_.one_hit_kill &&
+        actor_words[combatant_word::side] == 0 &&
+        target_words[combatant_word::side] != 0) {
+        hp_result->hp = 0;
+        hp_result->damage = std::max<std::int64_t>(target_hp_before, 0);
+        overflow_damage = 0;
+    }
     target_role.hp = hp_result->hp;
     target_role.hurt = hp_result->hurt;
     target_role.poison = changed_poison;
+    enforce_ally_assist_locks(target_index);
+    if (assist_config_.invincible &&
+        target_words[combatant_word::side] == 0) {
+        overflow_damage = 0;
+    }
     combatants_[target_index].damage_value = hp_result->damage;
     combatants_[target_index].poison_overflow_damage = overflow_damage;
     random = candidate_random;
@@ -3392,6 +3474,11 @@ std::optional<BattleItemEffectResult> BattleSetup::apply_ai_item_effect(
         error_ = "battle item consumption failed";
         return std::nullopt;
     }
+    const auto target_slot_index = static_cast<std::size_t>(choice.target_slot);
+    enforce_ally_assist_locks(target_slot_index);
+    if (assist_config_.invincible && target_words[combatant_word::side] == 0) {
+        result->poison_overflow_damage = 0;
+    }
     clear_attack_effects();
     attack_effects_[static_cast<std::size_t>(y) * kBattleExtent +
                     static_cast<std::size_t>(x)] = 1;
@@ -3453,6 +3540,10 @@ std::optional<BattleRestResult> BattleSetup::rest_actor(
     stored_role->physical_power = result.physical_power;
     stored_role->hp = result.hp;
     stored_role->mp = result.mp;
+    enforce_ally_assist_locks(actor_slot);
+    result.physical_power = stored_role->physical_power;
+    result.hp = stored_role->hp;
+    result.mp = stored_role->mp;
     words[combatant_word::action_done] = 1;
     random = candidate_random;
     return result;
@@ -6402,7 +6493,32 @@ bool BattleSetup::finish_attack(const std::size_t slot) {
         return false;
     }
     role.physical_power = std::max(*physical_power, std::int64_t{0});
+    enforce_ally_assist_locks(slot);
     return true;
+}
+
+void BattleSetup::enforce_ally_assist_locks(const std::size_t slot) noexcept {
+    if (!assist_config_.any_stat_lock_enabled() ||
+        combatant_count_ < 0 ||
+        slot >= static_cast<std::size_t>(combatant_count_) ||
+        slot >= combatants_.size()) {
+        return;
+    }
+    if (combatants_[slot].words[combatant_word::side] != 0) {
+        return;
+    }
+    if (auto* role = combatant_role(slot); role != nullptr) {
+        static_cast<void>(model::enforce_battle_assist_locks(*role, assist_config_));
+    }
+}
+
+void BattleSetup::enforce_all_ally_assist_locks() noexcept {
+    if (!assist_config_.any_stat_lock_enabled() || combatant_count_ <= 0) {
+        return;
+    }
+    for (std::size_t slot = 0U; slot < static_cast<std::size_t>(combatant_count_); ++slot) {
+        enforce_ally_assist_locks(slot);
+    }
 }
 
 PartySelectionResult BattleSetup::apply(const PartySelectionAction action) {

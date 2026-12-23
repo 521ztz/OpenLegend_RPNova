@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "openlegend/attributes.hpp"
+#include "openlegend/model/battle_assist.hpp"
 #include "openlegend/model/cheat_limits.hpp"
 #include "openlegend/model/role_state.hpp"
 
@@ -16,7 +17,8 @@ enum class CheatMenuTab : std::uint8_t {
     silver = 1,
     items = 2,
     magics = 3,
-    count = 4,
+    assist = 4,
+    count = 5,
 };
 
 enum class CheatMenuFocus : std::uint8_t {
@@ -51,6 +53,7 @@ enum class CheatMenuAction : std::uint8_t {
     add_magic,
     replace_magic,
     remove_magic,
+    apply_battle_assist,
 };
 
 enum class CheatMenuCommand : std::uint8_t {
@@ -68,6 +71,7 @@ enum class CheatMenuCommand : std::uint8_t {
     apply_add_magic,
     apply_replace_magic,
     apply_remove_magic,
+    apply_battle_assist,
     confirm_without_backup,
 };
 
@@ -115,6 +119,7 @@ public:
     static constexpr std::size_t kVisibleMagicRows = 8U;
     static constexpr std::size_t kMagicRowCount = 2U + model::role_word::magic_count;  // fill practice + upgrade all 10 + 10 slots
     static constexpr std::size_t kMagicsPerPage = 8U;
+    static constexpr std::size_t kAssistRowCount = 5U;
 
     void open(
         std::vector<CheatPartyMemberEntry> party_members,
@@ -124,7 +129,8 @@ public:
         bool new_game_plus,
         std::vector<CheatItemEntry> items = {},
         std::vector<CheatMagicCatalogItem> magics = {},
-        CheatPracticeStatusView practice_status = {});
+        CheatPracticeStatusView practice_status = {},
+        model::BattleAssistConfig battle_assist = {});
 
     void set_member_role(
         std::size_t selected_member_index,
@@ -136,7 +142,23 @@ public:
         std::int64_t silver,
         std::vector<CheatItemEntry> items = {},
         std::vector<CheatMagicCatalogItem> magics = {},
-        CheatPracticeStatusView practice_status = {});
+        CheatPracticeStatusView practice_status = {},
+        model::BattleAssistConfig battle_assist = {});
+
+    void set_battle_assist(const model::BattleAssistConfig& battle_assist) noexcept {
+        battle_assist_ = battle_assist.normalized();
+        requested_battle_assist_ = battle_assist_;
+    }
+
+    NODISCARD const model::BattleAssistConfig& battle_assist() const noexcept {
+        return battle_assist_;
+    }
+
+    NODISCARD const model::BattleAssistConfig& requested_battle_assist() const noexcept {
+        return requested_battle_assist_;
+    }
+
+    NODISCARD std::size_t assist_cursor() const noexcept { return assist_cursor_; }
 
     void show_notice(std::u8string text, bool is_error = false);
 
@@ -153,7 +175,7 @@ public:
         bool is_repeat = false);
 
     NODISCARD static bool tab_has_sub_bar(CheatMenuTab tab) noexcept {
-        return tab != CheatMenuTab::silver;
+        return tab != CheatMenuTab::silver && tab != CheatMenuTab::assist;
     }
 
     NODISCARD bool has_sub_bar() const noexcept {
@@ -393,6 +415,8 @@ private:
 
     CheatMenuCommand handle_magic_modal_key(std::uint8_t translated_key, bool is_repeat);
 
+    CheatMenuCommand handle_assist_tab_key(std::uint8_t translated_key, bool is_repeat);
+
     CheatMenuTab tab_{CheatMenuTab::attributes};
     CheatMenuFocus focus_{CheatMenuFocus::tab};
     CheatMenuModal modal_{CheatMenuModal::none};
@@ -425,6 +449,9 @@ private:
     std::size_t attr_cursor_{};
     std::size_t attr_scroll_{};
     std::size_t silver_cursor_{};
+    std::size_t assist_cursor_{};
+    model::BattleAssistConfig battle_assist_{};
+    model::BattleAssistConfig requested_battle_assist_{};
 
     std::vector<CheatMagicCatalogItem> all_magics_;
     CheatPracticeStatusView practice_status_{};
