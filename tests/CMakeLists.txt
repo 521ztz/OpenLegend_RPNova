@@ -60,6 +60,18 @@ set_tests_properties(
     PROPERTIES ENVIRONMENT "OPENLEGEND_GAME_DATA_ROOT=${OPENLEGEND_GAME_DATA_ROOT}"
 )
 
+add_executable(openlegend_stick_replay_tests unit/input/stick_replay_test.cpp)
+target_include_directories(openlegend_stick_replay_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(
+    openlegend_stick_replay_tests
+    PRIVATE openlegend_app openlegend_compat openlegend_input openlegend_scene openlegend_world openlegend_ui
+)
+add_test(NAME openlegend.stick_replay COMMAND openlegend_stick_replay_tests)
+set_tests_properties(
+    openlegend.stick_replay
+    PROPERTIES ENVIRONMENT "OPENLEGEND_GAME_DATA_ROOT=${OPENLEGEND_GAME_DATA_ROOT}"
+)
+
 add_executable(openlegend_settings_menu_tests unit/ui/settings_menu_test.cpp)
 target_include_directories(openlegend_settings_menu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(
