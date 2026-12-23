@@ -719,12 +719,12 @@ NODISCARD GamepadConfigurationLoadResult gamepad_configuration_from_document(
     if (const toml::node* wall_slide_node =
             gamepad->get(GamepadConfigurationLoadResult::wall_slide_toml_key);
         wall_slide_node != nullptr) {
-        const auto value = wall_slide_node->value<bool>();
-        if (!value.has_value()) {
+        const auto* value = wall_slide_node->as_boolean();
+        if (value == nullptr) {
             result.status = GamepadConfigurationStatus::invalid_wall_slide;
             return result;
         }
-        result.values.wall_slide_enabled = *value;
+        result.values.wall_slide_enabled = value->get();
     }
     if (const toml::node* dpad_mode_node =
             gamepad->get(GamepadConfigurationLoadResult::dpad_mode_toml_key);
@@ -743,12 +743,12 @@ NODISCARD GamepadConfigurationLoadResult gamepad_configuration_from_document(
     if (const toml::node* swap_ab_node =
             gamepad->get(GamepadConfigurationLoadResult::swap_ab_toml_key);
         swap_ab_node != nullptr) {
-        const auto value = swap_ab_node->value<bool>();
-        if (!value.has_value()) {
+        const auto* value = swap_ab_node->as_boolean();
+        if (value == nullptr) {
             result.status = GamepadConfigurationStatus::invalid_swap_ab;
             return result;
         }
-        result.values.swap_ab = *value;
+        result.values.swap_ab = value->get();
     }
     result.loaded_from_file = true;
     return result;
