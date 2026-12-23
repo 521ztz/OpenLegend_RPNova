@@ -87,6 +87,12 @@ private:
 
     void sync_gamepad_settings() noexcept;
 
+    void consume_cheat_close_movement_reset(
+        std::chrono::steady_clock::time_point now,
+        input::KeyRepeatController* key_repeat = nullptr) noexcept;
+
+    NODISCARD bool movement_neutral() const noexcept;
+
     void sync_gamepad_prompt_state(
         std::chrono::steady_clock::time_point now,
         input::KeyRepeatController* key_repeat = nullptr) noexcept;
@@ -143,6 +149,7 @@ private:
     bool dpad_up_{};
     bool dpad_down_{};
     bool dpad_8way_active_{};
+    bool require_movement_release_{};
     std::optional<std::uint32_t> last_movement_repeat_tick_;
     bool text_input_failure_reported_{};
 };

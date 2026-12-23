@@ -284,6 +284,7 @@ NODISCARD std::string_view view_name(const LegacyGameView view) noexcept {
     case LegacyGameView::battle: return "battle";
     case LegacyGameView::game_menu: return "game_menu";
     case LegacyGameView::settings: return "settings";
+    case LegacyGameView::cheat_menu: return "cheat_menu";
     case LegacyGameView::error: return "error";
     case LegacyGameView::exited: return "exited";
     }
@@ -1413,6 +1414,9 @@ bool LegacyGameRuntime::gamepad_paging_active() const noexcept {
         death_menu_.screen() == ui::DeathMenuScreen::load_slots) {
         return true;
     }
+    if (view_ == LegacyGameView::cheat_menu) {
+        return cheat_menu_.modal() == ui::CheatMenuModal::none;
+    }
     if (view_ == LegacyGameView::game_menu &&
         !pending_menu_item_dispatch_.has_value()) {
         const auto screen = game_menu_.screen();
@@ -1715,6 +1719,217 @@ bool LegacyGameRuntime::toggle_settings_menu() {
     return false;
 }
 
+CheatValidationContext LegacyGameRuntime::cheat_validation_context() const noexcept {
+    return CheatValidationContext{
+        &startup_resources_.ranger(),
+        save_asset_fingerprints_ ? &*save_asset_fingerprints_ : nullptr,
+    };
+}
+
+bool LegacyGameRuntime::can_open_cheat_menu() const noexcept {
+    if (translated_key_input_blocked() || pending_io_ != PendingIo::none ||
+        world_minimap_open_ || awaiting_yes_no() || scene_death_menu_active_ ||
+        world_menu_item_event_active_ || scene_motion_scripted_ ||
+        scene_motion_camera_pan_ || authoritative_motion_.active() ||
+        motion_tick_completed_ || queued_motion_direction_.has_value() ||
+        scene_effect_kind_ != SceneEffectKind::none ||
+        world_menu_event_phase_ != WorldMenuEventPhase::none ||
+        scene_leave_event_phase_ != SceneLeaveEventPhase::none ||
+        !world_or_scene_input_active() || game_state_.snapshot() == nullptr) {
+        return false;
+    }
+    if (view_ == LegacyGameView::world) {
+        return world_session_ != nullptr;
+    }
+    if (view_ == LegacyGameView::scene) {
+        return scene_session_ != nullptr &&
+            !scene_direction_input_.has_value() &&
+            scene_loop_uses_key_states() &&
+            scene_session_->pending().kind == scene::SceneStepKind::stay;
+    }
+    return false;
+}
+
+void LegacyGameRuntime::enter_cheat_menu(const LegacyGameView return_view) {
+    const auto* snapshot = game_state_.snapshot();
+    if (snapshot == nullptr) {
+        return;
+    }
+    std::vector<ui::CheatPartyMemberEntry> members;
+    for (std::size_t slot = 0U; slot < model::kTeamMemberCount; ++slot) {
+        const auto role_id = snapshot->ranger.header.team_member(slot).value;
+        if (role_id < 0 || static_cast<std::size_t>(role_id) >= snapshot->ranger.roles.size()) {
+            continue;
+        }
+        const auto idx = static_cast<std::size_t>(role_id);
+        members.push_back(ui::CheatPartyMemberEntry{
+            idx,
+            snapshot->ranger.roles[idx].name,
+        });
+    }
+    if (members.empty()) {
+        return;
+    }
+    cheat_return_view_ = return_view;
+    cheat_backup_done_this_open_ = false;
+    const auto& first_role = snapshot->ranger.roles[members.front().role_index];
+    cheat_menu_.open(
+        std::move(members),
+        0U,
+        first_role,
+        current_silver(snapshot->ranger.header),
+        snapshot->configuration.enabled);
+    set_view(LegacyGameView::cheat_menu, "open cheat menu");
+}
+
+bool LegacyGameRuntime::open_cheat_menu() {
+    if (view_ == LegacyGameView::cheat_menu) {
+        return false;
+    }
+    if (!can_open_cheat_menu()) {
+        return false;
+    }
+    if (view_ == LegacyGameView::world && world_session_ != nullptr) {
+        world_step_processed_ = true;
+        world_session_->prepare_game_menu_frame();
+        enter_cheat_menu(LegacyGameView::world);
+        return view_ == LegacyGameView::cheat_menu;
+    }
+    if (view_ == LegacyGameView::scene && scene_session_ != nullptr) {
+        opening_cheat_from_scene_ = true;
+        handle_scene_result(scene_session_->tick(
+            std::nullopt, false, true, false));
+        opening_cheat_from_scene_ = false;
+        return view_ == LegacyGameView::cheat_menu;
+    }
+    return false;
+}
+
+void LegacyGameRuntime::close_cheat_menu() {
+    const auto target = cheat_return_view_;
+    clear_cheat_close_movement_states_requested_ = true;
+    queued_motion_direction_.reset();
+    scene_direction_input_.reset();
+    set_view(target, "close cheat menu");
+    if (target == LegacyGameView::scene && scene_session_ != nullptr &&
+        scene_session_->pending().kind == scene::SceneStepKind::open_ui) {
+        handle_scene_result(scene_session_->resume(scene::SceneResponse::acknowledge));
+    }
+}
+
+void LegacyGameRuntime::execute_cheat_action(
+    const ui::CheatMenuAction action,
+    const bool skip_backup) {
+    auto* snapshot = game_state_.snapshot();
+    if (snapshot == nullptr || cheat_menu_.party_members().empty()) {
+        return;
+    }
+    if (!skip_backup && !cheat_backup_done_this_open_) {
+        const auto backup = create_cheat_backup(save_root_path_, cheat_backup_options_);
+        if (backup.status == CheatBackupStatus::no_saves_found) {
+            cheat_menu_.request_no_save_backup_confirmation(action);
+            return;
+        }
+        if (backup.status == CheatBackupStatus::failed) {
+            diagnostics::log_warning("cheat backup failed: " + backup.detail);
+            std::u8string msg = u8"備份失敗，未作任何修改";
+            cheat_menu_.show_notice(std::move(msg), true);
+            return;
+        }
+        cheat_backup_done_this_open_ = true;
+        diagnostics::log_info(
+            "cheat backup created files=" + std::to_string(backup.file_count) +
+            " dir=" + backup.backup_dir.filename().string());
+    } else if (skip_backup) {
+        cheat_backup_done_this_open_ = true;
+    }
+
+    const auto member_idx = cheat_menu_.selected_member_index();
+    const auto role_index = cheat_menu_.party_members()[member_idx].role_index;
+    const auto ctx = cheat_validation_context();
+    CheatApplyResult result{};
+    std::u8string success_message = u8"已套用修改";
+
+    switch (action) {
+    case ui::CheatMenuAction::full_heal:
+        result = apply_party_full_heal(*snapshot, ctx);
+        success_message = u8"全隊已回滿（返回大地圖存檔保留）";
+        break;
+    case ui::CheatMenuAction::fill_silver:
+        result = apply_silver(*snapshot, model::kCheatSilverMax, true, ctx);
+        success_message = result.changed
+            ? u8"已補滿銀兩至 30000"
+            : u8"銀兩已達 30000 以上，未減少";
+        break;
+    case ui::CheatMenuAction::apply_silver_edit:
+        result = apply_silver(*snapshot, cheat_menu_.draft_silver(), false, ctx);
+        success_message = u8"已套用銀兩修改";
+        break;
+    case ui::CheatMenuAction::apply_role_edits: {
+        const auto ui_edits = cheat_menu_.collect_role_edits();
+        std::vector<CheatRoleEdit> service_edits;
+        service_edits.reserve(ui_edits.size());
+        for (const auto& entry : ui_edits) {
+            service_edits.push_back(CheatRoleEdit{entry.attribute, entry.value});
+        }
+        result = apply_role_edits(*snapshot, role_index, service_edits, ctx);
+        success_message = u8"已套用屬性修改";
+        break;
+    }
+    case ui::CheatMenuAction::none:
+        return;
+    }
+
+    if (!result.ok) {
+        diagnostics::log_warning("cheat apply rejected: " + result.error);
+        cheat_menu_.show_notice(
+            std::u8string(reinterpret_cast<const char8_t*>(result.error.data()), result.error.size()),
+            true);
+        return;
+    }
+    update_menu_counts();
+    cheat_menu_.sync_after_apply(
+        snapshot->ranger.roles[role_index],
+        current_silver(snapshot->ranger.header));
+    cheat_menu_.show_notice(std::move(success_message), false);
+}
+
+void LegacyGameRuntime::handle_cheat_menu_command(const ui::CheatMenuCommand command) {
+    const auto* snapshot = game_state_.snapshot();
+    switch (command) {
+    case ui::CheatMenuCommand::close:
+        close_cheat_menu();
+        break;
+    case ui::CheatMenuCommand::select_member:
+        if (snapshot != nullptr &&
+            cheat_menu_.requested_member_index() < cheat_menu_.party_members().size()) {
+            const auto next_idx = cheat_menu_.requested_member_index();
+            const auto role_idx = cheat_menu_.party_members()[next_idx].role_index;
+            if (role_idx < snapshot->ranger.roles.size()) {
+                cheat_menu_.set_member_role(next_idx, snapshot->ranger.roles[role_idx]);
+            }
+        }
+        break;
+    case ui::CheatMenuCommand::apply_full_heal:
+        execute_cheat_action(ui::CheatMenuAction::full_heal, false);
+        break;
+    case ui::CheatMenuCommand::apply_role_edits:
+        execute_cheat_action(ui::CheatMenuAction::apply_role_edits, false);
+        break;
+    case ui::CheatMenuCommand::apply_silver_edit:
+        execute_cheat_action(ui::CheatMenuAction::apply_silver_edit, false);
+        break;
+    case ui::CheatMenuCommand::apply_fill_silver:
+        execute_cheat_action(ui::CheatMenuAction::fill_silver, false);
+        break;
+    case ui::CheatMenuCommand::confirm_without_backup:
+        execute_cheat_action(cheat_menu_.pending_action(), true);
+        break;
+    case ui::CheatMenuCommand::none:
+        break;
+    }
+}
+
 void LegacyGameRuntime::set_yes_no_prompt_style(
     const text::YesNoPromptStyle style) noexcept {
     yes_no_prompt_style_ = style;
@@ -1777,6 +1992,11 @@ LegacyGameRuntime::direction_repeat_context() const noexcept {
     }
     if (view_ == LegacyGameView::settings) {
         return DirectionRepeatContext::menu;
+    }
+    if (view_ == LegacyGameView::cheat_menu) {
+        return cheat_menu_.modal() == ui::CheatMenuModal::none
+            ? DirectionRepeatContext::menu
+            : DirectionRepeatContext::none;
     }
     if (view_ == LegacyGameView::title) {
         const auto screen = title_menu_.screen();
@@ -2373,7 +2593,8 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
     const std::uint8_t translated_key,
     const bool control_down,
     const bool shift_down,
-    const std::optional<std::uint32_t> bios_tick) {
+    const std::optional<std::uint32_t> bios_tick,
+    const bool is_repeat) {
     if (translated_key == 0U || translated_key_input_blocked()) {
         return LegacyKeyStateReset::none;
     }
@@ -2690,6 +2911,12 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
         }
         break;
     }
+    case LegacyGameView::cheat_menu: {
+        key_state_reset = menu_key_state_reset(translated_key);
+        const auto command = cheat_menu_.handle_key(translated_key, is_repeat);
+        handle_cheat_menu_command(command);
+        break;
+    }
     case LegacyGameView::error:
     case LegacyGameView::exited:
         break;
@@ -2991,6 +3218,11 @@ bool LegacyGameRuntime::render() {
             return render_title_view();
         }
         if (settings_return_view_ == LegacyGameView::scene) {
+            return scene_session_ != nullptr && scene_session_->render(framebuffer_);
+        }
+        return world_session_ != nullptr && world_session_->render(framebuffer_);
+    case LegacyGameView::cheat_menu:
+        if (cheat_return_view_ == LegacyGameView::scene) {
             return scene_session_ != nullptr && scene_session_->render(framebuffer_);
         }
         return world_session_ != nullptr && world_session_->render(framebuffer_);
@@ -3410,6 +3642,13 @@ bool LegacyGameRuntime::render_modern_ui_view(
         return settings_menu_renderer_.render(
             settings_menu_,
             build_version_label_,
+            yes_no_prompt_style_,
+            palette,
+            modern_ui_renderer_,
+            framebuffer);
+    case LegacyGameView::cheat_menu:
+        return cheat_menu_renderer_.render(
+            cheat_menu_,
             yes_no_prompt_style_,
             palette,
             modern_ui_renderer_,
@@ -4075,6 +4314,11 @@ void LegacyGameRuntime::handle_scene_result(const scene::SceneStepResult& result
             settings_return_view_ = LegacyGameView::scene;
             settings_menu_.open();
             set_view(LegacyGameView::settings, "open settings from scene");
+            break;
+        }
+        if (opening_cheat_from_scene_) {
+            opening_cheat_from_scene_ = false;
+            enter_cheat_menu(LegacyGameView::scene);
             break;
         }
         update_menu_counts();

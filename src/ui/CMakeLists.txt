@@ -2,6 +2,8 @@ add_library(
     openlegend_ui
     STATIC
         basic_ui_renderer.cpp
+        cheat_menu.cpp
+        cheat_menu_renderer.cpp
         death_menu.cpp
         game_menu.cpp
         location_status_renderer.cpp

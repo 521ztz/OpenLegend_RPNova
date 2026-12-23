@@ -1,0 +1,867 @@
+#include "openlegend/app/cheat_service.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdint>
+#include <ctime>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <sstream>
+#include <system_error>
+#include <utility>
+
+#include "openlegend/model/checked_arithmetic.hpp"
+#include "openlegend/persistence/toml_snapshot.hpp"
+
+namespace openlegend::app {
+namespace {
+
+constexpr std::uint64_t kBackupSpaceMarginBytes = 64U * 1024U;
+constexpr std::size_t kCopyBufferBytes = 64U * 1024U;
+constexpr std::uint64_t kFnv1aOffset = 14695981039346656037ULL;
+constexpr std::uint64_t kFnv1aPrime = 1099511628211ULL;
+
+struct SaveFileEntry {
+    std::filesystem::path source_path;
+    std::filesystem::path relative_path;
+    std::uint64_t size{};
+};
+
+NODISCARD bool is_ascii_digit(const char ch) noexcept {
+    return ch >= '0' && ch <= '9';
+}
+
+NODISCARD char to_lower_ascii(const char ch) noexcept {
+    return static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+}
+
+NODISCARD bool is_legacy_numbered_save_filename(const std::string& filename) {
+    if (filename.size() < 6U || filename.size() > 8U) {
+        return false;
+    }
+    const char prefix = to_lower_ascii(filename[0]);
+    if (prefix != 'r' && prefix != 's' && prefix != 'd') {
+        return false;
+    }
+    const auto dot = filename.rfind('.');
+    if (dot == std::string::npos || dot <= 1U || dot + 4U != filename.size()) {
+        return false;
+    }
+    if (to_lower_ascii(filename[dot + 1U]) != 'g' ||
+        to_lower_ascii(filename[dot + 2U]) != 'r' ||
+        to_lower_ascii(filename[dot + 3U]) != 'p') {
+        return false;
+    }
+    int slot = 0;
+    for (std::size_t i = 1U; i < dot; ++i) {
+        if (!is_ascii_digit(filename[i])) {
+            return false;
+        }
+        slot = slot * 10 + (filename[i] - '0');
+    }
+    return slot >= 1 && slot <= 999;
+}
+
+NODISCARD bool is_toml_save_filename(const std::string& filename) {
+    if (filename.size() != 8U) {
+        return false;
+    }
+    for (std::size_t i = 0U; i < 3U; ++i) {
+        if (!is_ascii_digit(filename[i])) {
+            return false;
+        }
+    }
+    return to_lower_ascii(filename[3]) == '.' &&
+        to_lower_ascii(filename[4]) == 't' &&
+        to_lower_ascii(filename[5]) == 'o' &&
+        to_lower_ascii(filename[6]) == 'm' &&
+        to_lower_ascii(filename[7]) == 'l';
+}
+
+NODISCARD bool is_managed_backup_dir_name(const std::string& name) {
+    // Format: cheat_YYYYMMDD_HHMMSS_NN (24 chars) or _NNN (25 chars).
+    if (name.size() != 24U && name.size() != 25U) {
+        return false;
+    }
+    if (name.compare(0U, 6U, "cheat_") != 0) {
+        return false;
+    }
+    for (std::size_t i = 6U; i < 14U; ++i) {
+        if (!is_ascii_digit(name[i])) {
+            return false;
+        }
+    }
+    if (name[14] != '_') {
+        return false;
+    }
+    for (std::size_t i = 15U; i < 21U; ++i) {
+        if (!is_ascii_digit(name[i])) {
+            return false;
+        }
+    }
+    if (name[21] != '_') {
+        return false;
+    }
+    for (std::size_t i = 22U; i < name.size(); ++i) {
+        if (!is_ascii_digit(name[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+NODISCARD std::string format_timestamp(const std::chrono::system_clock::time_point now) {
+    const std::time_t raw = std::chrono::system_clock::to_time_t(now);
+    std::tm local_tm{};
+#if defined(_WIN32)
+    localtime_s(&local_tm, &raw);
+#else
+    localtime_r(&raw, &local_tm);
+#endif
+    std::ostringstream out;
+    out << std::put_time(&local_tm, "%Y%m%d_%H%M%S");
+    return out.str();
+}
+
+NODISCARD std::string format_hex64(const std::uint64_t value) {
+    std::ostringstream out;
+    out << std::hex << std::setfill('0') << std::setw(16) << value;
+    return out.str();
+}
+
+void collect_toml_subdir(
+    const std::filesystem::path& save_root,
+    const std::string_view subdir,
+    std::vector<SaveFileEntry>& entries,
+    std::string& error) {
+    const auto dir = save_root / subdir;
+    std::error_code ec;
+    if (!std::filesystem::exists(dir, ec)) {
+        return;
+    }
+    if (ec || !std::filesystem::is_directory(dir, ec)) {
+        if (ec) {
+            error = "無法讀取存檔資料夾: " + ec.message();
+        }
+        return;
+    }
+    for (const auto& item : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) {
+            error = "掃描存檔失敗: " + ec.message();
+            return;
+        }
+        std::error_code item_ec;
+        if (!item.is_regular_file(item_ec) || item_ec) {
+            continue;
+        }
+        const auto name = item.path().filename().string();
+        if (!is_toml_save_filename(name)) {
+            continue;
+        }
+        const auto size = item.file_size(item_ec);
+        if (item_ec) {
+            error = "無法取得存檔大小: " + item_ec.message();
+            return;
+        }
+        entries.push_back(SaveFileEntry{
+            .source_path = item.path(),
+            .relative_path = std::filesystem::path{subdir} / name,
+            .size = static_cast<std::uint64_t>(size),
+        });
+    }
+}
+
+NODISCARD bool collect_save_files(
+    const std::filesystem::path& save_root,
+    std::vector<SaveFileEntry>& entries,
+    std::string& error) {
+    entries.clear();
+    if (save_root.empty()) {
+        return true;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(save_root, ec)) {
+        if (ec) {
+            error = "無法存取存檔目錄: " + ec.message();
+            return false;
+        }
+        return true;
+    }
+    if (!std::filesystem::is_directory(save_root, ec)) {
+        error = ec ? ("無法存取存檔目錄: " + ec.message()) : "存檔路徑不是資料夾";
+        return false;
+    }
+    for (const auto& item : std::filesystem::directory_iterator(save_root, ec)) {
+        if (ec) {
+            error = "掃描存檔失敗: " + ec.message();
+            return false;
+        }
+        std::error_code item_ec;
+        if (!item.is_regular_file(item_ec) || item_ec) {
+            continue;
+        }
+        const auto name = item.path().filename().string();
+        if (!is_legacy_numbered_save_filename(name)) {
+            continue;
+        }
+        const auto size = item.file_size(item_ec);
+        if (item_ec) {
+            error = "無法取得存檔大小: " + item_ec.message();
+            return false;
+        }
+        entries.push_back(SaveFileEntry{
+            .source_path = item.path(),
+            .relative_path = std::filesystem::path{name},
+            .size = static_cast<std::uint64_t>(size),
+        });
+    }
+    collect_toml_subdir(save_root, "ngplus", entries, error);
+    if (!error.empty()) {
+        return false;
+    }
+    collect_toml_subdir(save_root, "completed", entries, error);
+    if (!error.empty()) {
+        return false;
+    }
+    std::ranges::sort(entries, [](const SaveFileEntry& a, const SaveFileEntry& b) {
+        return a.relative_path.generic_string() < b.relative_path.generic_string();
+    });
+    return true;
+}
+
+NODISCARD bool copy_file_streaming(
+    const std::filesystem::path& source,
+    const std::filesystem::path& destination,
+    std::string& error) {
+    std::ifstream in(source, std::ios::binary);
+    if (!in) {
+        error = "無法開啟來源存檔: " + source.filename().string();
+        return false;
+    }
+    std::ofstream out(destination, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        error = "無法建立備份檔案: " + destination.filename().string();
+        return false;
+    }
+    std::vector<char> buffer(kCopyBufferBytes);
+    while (in) {
+        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const auto read_count = in.gcount();
+        if (read_count > 0) {
+            out.write(buffer.data(), read_count);
+            if (!out) {
+                error = "寫入備份檔案失敗: " + destination.filename().string();
+                return false;
+            }
+        }
+    }
+    if (!in.eof()) {
+        error = "讀取來源存檔失敗: " + source.filename().string();
+        return false;
+    }
+    out.flush();
+    if (!out) {
+        error = "更新備份檔案失敗: " + destination.filename().string();
+        return false;
+    }
+    return true;
+}
+
+NODISCARD bool verify_file_identical_and_hash(
+    const std::filesystem::path& source,
+    const std::filesystem::path& staged,
+    const std::uint64_t expected_size,
+    std::uint64_t& digest_out,
+    std::string& error) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(staged, ec) || ec) {
+        error = "備份檔案不完整: " + staged.filename().string();
+        return false;
+    }
+    const auto staged_size = std::filesystem::file_size(staged, ec);
+    if (ec || static_cast<std::uint64_t>(staged_size) != expected_size) {
+        error = "備份檔案大小不符: " + staged.filename().string();
+        return false;
+    }
+    std::ifstream in_src(source, std::ios::binary);
+    std::ifstream in_dst(staged, std::ios::binary);
+    if (!in_src || !in_dst) {
+        error = "無法核對備份檔案: " + staged.filename().string();
+        return false;
+    }
+    std::vector<char> buf_src(kCopyBufferBytes);
+    std::vector<char> buf_dst(kCopyBufferBytes);
+    std::uint64_t hash = kFnv1aOffset;
+    std::uint64_t total_read = 0U;
+    while (true) {
+        in_src.read(buf_src.data(), static_cast<std::streamsize>(buf_src.size()));
+        in_dst.read(buf_dst.data(), static_cast<std::streamsize>(buf_dst.size()));
+        const auto n_src = in_src.gcount();
+        const auto n_dst = in_dst.gcount();
+        if (n_src != n_dst) {
+            error = "備份內容長度不符: " + staged.filename().string();
+            return false;
+        }
+        if (n_src > 0) {
+            if (!std::equal(buf_src.data(), buf_src.data() + n_src, buf_dst.data())) {
+                error = "備份內容核對失敗: " + staged.filename().string();
+                return false;
+            }
+            for (std::streamsize i = 0; i < n_src; ++i) {
+                hash ^= static_cast<std::uint8_t>(buf_dst[static_cast<std::size_t>(i)]);
+                hash *= kFnv1aPrime;
+            }
+            total_read += static_cast<std::uint64_t>(n_src);
+        }
+        if (in_src.eof() && in_dst.eof()) {
+            break;
+        }
+        if (!in_src || !in_dst) {
+            error = "核對備份讀取失敗: " + staged.filename().string();
+            return false;
+        }
+    }
+    if (total_read != expected_size) {
+        error = "備份讀回長度不符: " + staged.filename().string();
+        return false;
+    }
+    digest_out = hash;
+    return true;
+}
+
+void prune_old_backups(
+    const std::filesystem::path& backup_root,
+    const std::size_t retention_count) {
+    if (retention_count == 0U) {
+        return;
+    }
+    std::vector<std::filesystem::path> managed_dirs;
+    std::error_code ec;
+    for (const auto& item : std::filesystem::directory_iterator(backup_root, ec)) {
+        if (ec) {
+            return;
+        }
+        std::error_code item_ec;
+        if (!item.is_directory(item_ec) || item_ec) {
+            continue;
+        }
+        const auto name = item.path().filename().string();
+        if (!is_managed_backup_dir_name(name)) {
+            continue;
+        }
+        const auto manifest = item.path() / kCheatBackupManifestFileName;
+        if (!std::filesystem::is_regular_file(manifest, item_ec) || item_ec) {
+            continue;
+        }
+        managed_dirs.push_back(item.path());
+    }
+    std::ranges::sort(managed_dirs, [](const auto& a, const auto& b) {
+        return a.filename().string() < b.filename().string();
+    });
+    if (managed_dirs.size() <= retention_count) {
+        return;
+    }
+    const auto remove_count = managed_dirs.size() - retention_count;
+    for (std::size_t i = 0U; i < remove_count; ++i) {
+        std::error_code rm_ec;
+        std::filesystem::remove_all(managed_dirs[i], rm_ec);
+    }
+}
+
+void remove_staging_quietly(const std::filesystem::path& staging_dir) {
+    if (staging_dir.empty()) {
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(staging_dir, ec);
+}
+
+NODISCARD bool has_inventory_slot_for(
+    const model::RuntimeRangerHeader& header,
+    const model::ItemId item_id) noexcept {
+    for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
+        if (header.inventory_item(slot) == item_id ||
+            header.inventory_item(slot).value == -1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::filesystem::path default_cheat_backup_root(
+    const std::filesystem::path& save_root) {
+    auto normalized = save_root;
+    while (normalized.has_filename() && normalized.filename() == ".") {
+        normalized = normalized.parent_path();
+    }
+    if (!normalized.has_filename() && normalized.has_parent_path()) {
+        normalized = normalized.parent_path();
+    }
+    const auto parent = normalized.parent_path();
+    if (parent.empty()) {
+        return std::filesystem::path{"save_backup"};
+    }
+    return parent / "save_backup";
+}
+
+CheatBackupResult create_cheat_backup(
+    const std::filesystem::path& save_root,
+    const CheatBackupOptions& options) {
+    CheatBackupResult result;
+    std::vector<SaveFileEntry> entries;
+    std::string error;
+    if (!collect_save_files(save_root, entries, error)) {
+        result.status = CheatBackupStatus::failed;
+        result.detail = std::move(error);
+        return result;
+    }
+    if (entries.empty()) {
+        result.status = CheatBackupStatus::no_saves_found;
+        result.detail = "no existing saves";
+        return result;
+    }
+
+    const auto backup_root = options.backup_root.empty()
+        ? default_cheat_backup_root(save_root)
+        : options.backup_root;
+    std::error_code ec;
+    std::filesystem::create_directories(backup_root, ec);
+    if (ec || !std::filesystem::is_directory(backup_root, ec)) {
+        result.status = CheatBackupStatus::failed;
+        result.detail = ec ? ("無法建立備份資料夾: " + ec.message()) : "備份路徑不是資料夾";
+        return result;
+    }
+
+    std::uint64_t total_bytes = kBackupSpaceMarginBytes;
+    for (const auto& entry : entries) {
+        if (entry.size > std::numeric_limits<std::uint64_t>::max() - total_bytes) {
+            result.status = CheatBackupStatus::failed;
+            result.detail = "存檔總大小溢位";
+            return result;
+        }
+        total_bytes += entry.size;
+    }
+
+    if (options.space_check_override) {
+        if (!options.space_check_override(backup_root, total_bytes, error)) {
+            result.status = CheatBackupStatus::failed;
+            result.detail = error.empty() ? "儲存空間不足，無法備份" : std::move(error);
+            return result;
+        }
+    } else {
+        const auto space = std::filesystem::space(backup_root, ec);
+        if (!ec && space.available < total_bytes) {
+            result.status = CheatBackupStatus::failed;
+            result.detail = "儲存空間不足，無法備份";
+            return result;
+        }
+    }
+
+    const auto now = options.clock ? options.clock() : std::chrono::system_clock::now();
+    const auto stamp = format_timestamp(now);
+    std::string dir_name;
+    std::filesystem::path target_dir;
+    std::filesystem::path staging_dir;
+    for (int seq = 0; seq < 1000; ++seq) {
+        std::ostringstream name;
+        name << "cheat_" << stamp << '_' << std::setfill('0') << std::setw(2) << seq;
+        const auto candidate_name = name.str();
+        const auto candidate_target = backup_root / candidate_name;
+        const auto candidate_staging = backup_root / (".staging_" + candidate_name);
+        std::error_code exists_ec;
+        if (!std::filesystem::exists(candidate_target, exists_ec) &&
+            !std::filesystem::exists(candidate_staging, exists_ec)) {
+            dir_name = candidate_name;
+            target_dir = candidate_target;
+            staging_dir = candidate_staging;
+            break;
+        }
+    }
+    if (dir_name.empty()) {
+        result.status = CheatBackupStatus::failed;
+        result.detail = "同一秒內備份次數過多";
+        return result;
+    }
+
+    std::filesystem::create_directory(staging_dir, ec);
+    if (ec) {
+        result.status = CheatBackupStatus::failed;
+        result.detail = "無法建立暫存備份資料夾: " + ec.message();
+        return result;
+    }
+
+    std::ostringstream manifest;
+    manifest << "# OpenLegend Cheat Backup\n";
+    manifest << "timestamp=" << stamp << '\n';
+    manifest << "file_count=" << entries.size() << '\n';
+
+    std::size_t copied_count = 0U;
+    for (const auto& entry : entries) {
+        const auto dest = staging_dir / entry.relative_path;
+        std::filesystem::create_directories(dest.parent_path(), ec);
+        if (ec) {
+            remove_staging_quietly(staging_dir);
+            result.status = CheatBackupStatus::failed;
+            result.detail = "無法建立備份子資料夾: " + ec.message();
+            return result;
+        }
+        const bool copied = options.copy_file_override
+            ? options.copy_file_override(entry.source_path, dest, error)
+            : copy_file_streaming(entry.source_path, dest, error);
+        if (!copied) {
+            remove_staging_quietly(staging_dir);
+            result.status = CheatBackupStatus::failed;
+            result.detail = error.empty() ? "複製存檔失敗" : std::move(error);
+            return result;
+        }
+        std::uint64_t digest = 0U;
+        if (!verify_file_identical_and_hash(entry.source_path, dest, entry.size, digest, error)) {
+            remove_staging_quietly(staging_dir);
+            result.status = CheatBackupStatus::failed;
+            result.detail = std::move(error);
+            return result;
+        }
+        manifest << entry.relative_path.generic_string() << '\t'
+                 << entry.size << '\t'
+                 << format_hex64(digest) << '\n';
+        ++copied_count;
+    }
+
+    if (copied_count != entries.size()) {
+        remove_staging_quietly(staging_dir);
+        result.status = CheatBackupStatus::failed;
+        result.detail = "備份檔案數量不符";
+        return result;
+    }
+
+    const auto manifest_text = manifest.str();
+    const auto manifest_path = staging_dir / kCheatBackupManifestFileName;
+    {
+        std::ofstream manifest_out(manifest_path, std::ios::binary | std::ios::trunc);
+        if (!manifest_out) {
+            remove_staging_quietly(staging_dir);
+            result.status = CheatBackupStatus::failed;
+            result.detail = "無法寫入備份清單";
+            return result;
+        }
+        manifest_out.write(manifest_text.data(), static_cast<std::streamsize>(manifest_text.size()));
+        manifest_out.flush();
+        if (!manifest_out) {
+            remove_staging_quietly(staging_dir);
+            result.status = CheatBackupStatus::failed;
+            result.detail = "寫入備份清單失敗";
+            return result;
+        }
+    }
+    const auto manifest_size = std::filesystem::file_size(manifest_path, ec);
+    if (ec || manifest_size != manifest_text.size()) {
+        remove_staging_quietly(staging_dir);
+        result.status = CheatBackupStatus::failed;
+        result.detail = "備份清單核對失敗";
+        return result;
+    }
+
+    std::filesystem::rename(staging_dir, target_dir, ec);
+    if (ec) {
+        remove_staging_quietly(staging_dir);
+        result.status = CheatBackupStatus::failed;
+        result.detail = "完成備份重新命名失敗: " + ec.message();
+        return result;
+    }
+
+    // Prune old managed backups ONLY after the new backup is fully verified and renamed.
+    prune_old_backups(backup_root, options.retention_count);
+
+    result.status = CheatBackupStatus::created;
+    result.backup_dir = std::move(target_dir);
+    result.file_count = copied_count;
+    return result;
+}
+
+std::int64_t current_silver(const model::RuntimeRangerHeader& header) noexcept {
+    std::int64_t total = 0;
+    for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
+        if (header.inventory_item(slot).value == model::kCheatSilverItemId) {
+            const auto sum = model::checked_add(total, header.inventory_count(slot));
+            if (!sum.has_value()) {
+                return std::numeric_limits<std::int64_t>::max();
+            }
+            total = *sum;
+        }
+    }
+    return total;
+}
+
+bool is_party_member(
+    const model::RuntimeRangerHeader& header,
+    const std::size_t role_index) noexcept {
+    for (std::size_t slot = 0U; slot < model::kTeamMemberCount; ++slot) {
+        const auto role_id = header.team_member(slot).value;
+        if (role_id >= 0 && static_cast<std::size_t>(role_id) == role_index) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool validate_snapshot_for_current_format(
+    const model::RuntimeGameSnapshot& candidate,
+    const CheatValidationContext& context,
+    std::string& error) {
+    if (!candidate.valid_for_persistence()) {
+        error = "數值不符合存檔規則，已拒絕套用";
+        return false;
+    }
+    for (std::size_t slot = 0U; slot < model::kTeamMemberCount; ++slot) {
+        const auto role_id = candidate.ranger.header.team_member(slot).value;
+        if (role_id < 0) {
+            continue;
+        }
+        const auto idx = static_cast<std::size_t>(role_id);
+        if (idx >= candidate.ranger.roles.size()) {
+            error = "隊員索引無效";
+            return false;
+        }
+        const auto& role = candidate.ranger.roles[idx];
+        if (role.physical_power < model::kCheatPhysicalPowerMin ||
+            role.physical_power > model::kCheatPhysicalPowerMax ||
+            role.iq < 0 || role.iq > 100 ||
+            role.mp_type < model::kCheatMpTypeMin ||
+            role.mp_type > model::kCheatMpTypeMax ||
+            role.attack_twice < model::kCheatAttackTwiceMin ||
+            role.attack_twice > model::kCheatAttackTwiceMax ||
+            role.hp < 0 || role.hp > role.maximum_hp ||
+            role.mp < 0 || role.mp > role.maximum_mp) {
+            error = "隊員屬性超出允許範圍";
+            return false;
+        }
+    }
+    if (!candidate.configuration.enabled) {
+        std::string problem;
+        if (!model::encode_legacy_snapshot(candidate, &problem).has_value()) {
+            error = problem.empty() ? "無法編碼為原版存檔格式" : problem;
+            return false;
+        }
+        return true;
+    }
+    if (context.baseline == nullptr || context.fingerprints == nullptr) {
+        error = "多周目存檔驗證資料不足";
+        return false;
+    }
+    const persistence::TomlSnapshotContext toml_context{
+        *context.baseline,
+        *context.fingerprints,
+        candidate.configuration,
+    };
+    const auto encoded = persistence::encode_toml_snapshot(
+        candidate,
+        {persistence::TomlSaveKind::ordinary,
+         persistence::SaveSlot::one,
+         "2026-01-01T00:00:00Z"},
+        toml_context);
+    if (!encoded) {
+        error = encoded.detail.empty() ? "無法編碼為多周目存檔格式" : encoded.detail;
+        return false;
+    }
+    return true;
+}
+
+CheatApplyResult apply_party_full_heal(
+    model::RuntimeGameSnapshot& snapshot,
+    const CheatValidationContext& context) {
+    auto candidate = snapshot;
+    bool changed = false;
+    for (std::size_t slot = 0U; slot < model::kTeamMemberCount; ++slot) {
+        const auto role_id = candidate.ranger.header.team_member(slot).value;
+        if (role_id < 0 || static_cast<std::size_t>(role_id) >= candidate.ranger.roles.size()) {
+            continue;
+        }
+        auto& role = candidate.ranger.roles[static_cast<std::size_t>(role_id)];
+        if (role.hp != role.maximum_hp ||
+            role.mp != role.maximum_mp ||
+            role.physical_power != model::kCheatPhysicalPowerMax ||
+            role.hurt != 0 ||
+            role.poison != 0) {
+            role.hp = role.maximum_hp;
+            role.mp = role.maximum_mp;
+            role.physical_power = model::kCheatPhysicalPowerMax;
+            role.hurt = 0;
+            role.poison = 0;
+            changed = true;
+        }
+    }
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    // Commit in-place so WorldSession/SceneSession references remain valid.
+    snapshot = std::move(candidate);
+    return {true, changed, {}};
+}
+
+CheatApplyResult apply_silver(
+    model::RuntimeGameSnapshot& snapshot,
+    std::int64_t target_amount,
+    const bool fill_to_max_mode,
+    const CheatValidationContext& context) {
+    auto candidate = snapshot;
+    const auto existing = current_silver(candidate.ranger.header);
+    if (fill_to_max_mode) {
+        if (existing >= model::kCheatSilverMax) {
+            return {true, false, {}};
+        }
+        target_amount = model::kCheatSilverMax;
+    } else {
+        if (target_amount == existing) {
+            return {true, false, {}};
+        }
+        if (target_amount < model::kCheatSilverMin ||
+            target_amount > model::kCheatSilverMax) {
+            return {false, false, "銀兩數值超出 0 至 30000 範圍"};
+        }
+    }
+
+    const model::ItemId silver_id{model::kCheatSilverItemId};
+    if (target_amount == 0) {
+        for (std::size_t guard = 0U; guard < model::kInventoryCount; ++guard) {
+            const auto remaining = current_silver(candidate.ranger.header);
+            if (remaining <= 0) {
+                break;
+            }
+            if (!candidate.ranger.header.change_first_inventory(silver_id, -remaining)) {
+                return {false, false, "扣除銀兩時發生溢位"};
+            }
+        }
+    } else if (existing > 0) {
+        const auto delta = model::checked_subtract(target_amount, existing);
+        if (!delta.has_value() ||
+            !candidate.ranger.header.change_first_inventory(silver_id, *delta)) {
+            return {false, false, "調整銀兩時發生溢位"};
+        }
+    } else {
+        if (!has_inventory_slot_for(candidate.ranger.header, silver_id)) {
+            return {false, false, "物品欄已滿，無法新增銀兩"};
+        }
+        if (!candidate.ranger.header.add_inventory(silver_id, target_amount)) {
+            return {false, false, "新增銀兩時發生溢位"};
+        }
+    }
+
+    // Do NOT trust RuntimeRangerHeader::add_inventory() return value alone:
+    // verify the actual resulting silver count matches the requested target.
+    const auto actual = current_silver(candidate.ranger.header);
+    if (actual != target_amount) {
+        return {false, false, "物品欄已滿或數量不符，未作任何修改"};
+    }
+
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, true, {}};
+}
+
+CheatApplyResult apply_role_edits(
+    model::RuntimeGameSnapshot& snapshot,
+    const std::size_t role_index,
+    const std::span<const CheatRoleEdit> edits,
+    const CheatValidationContext& context) {
+    if (role_index >= snapshot.ranger.roles.size() ||
+        !is_party_member(snapshot.ranger.header, role_index)) {
+        return {false, false, "目標角色不在目前隊伍中"};
+    }
+    auto candidate = snapshot;
+    auto& role = candidate.ranger.roles[role_index];
+    const auto original_role = role;
+    const bool new_game_plus = candidate.configuration.enabled;
+
+    bool changed = false;
+    bool max_hp_edited = false;
+    bool max_mp_edited = false;
+    bool hp_explicitly_edited = false;
+    bool mp_explicitly_edited = false;
+
+    // Phase 1: apply maximum_hp / maximum_mp first so dynamic hp/mp bounds use updated caps.
+    for (const auto& edit : edits) {
+        if (edit.attribute != model::CheatAttribute::maximum_hp &&
+            edit.attribute != model::CheatAttribute::maximum_mp) {
+            continue;
+        }
+        const auto current_val = model::role_attribute_value(original_role, edit.attribute);
+        if (edit.value == current_val) {
+            continue;
+        }
+        const auto bounds = model::cheat_attribute_bounds(
+            edit.attribute, new_game_plus, role.maximum_hp, role.maximum_mp);
+        if (!bounds.contains(edit.value)) {
+            return {false, false, "上限屬性數值超出允許範圍"};
+        }
+        model::set_role_attribute_value(role, edit.attribute, edit.value);
+        if (edit.attribute == model::CheatAttribute::maximum_hp) {
+            max_hp_edited = true;
+        } else {
+            max_mp_edited = true;
+        }
+        changed = true;
+    }
+
+    if (max_hp_edited && role.hp > role.maximum_hp) {
+        role.hp = role.maximum_hp;
+    }
+    if (max_mp_edited && role.mp > role.maximum_mp) {
+        role.mp = role.maximum_mp;
+    }
+
+    // Phase 2: apply remaining edited attributes; leave untouched attributes as-is
+    // even if they already exceed menu maximums.
+    for (const auto& edit : edits) {
+        if (edit.attribute == model::CheatAttribute::maximum_hp ||
+            edit.attribute == model::CheatAttribute::maximum_mp) {
+            continue;
+        }
+        if (edit.attribute == model::CheatAttribute::count) {
+            return {false, false, "無效的屬性欄位"};
+        }
+        const auto original_val = model::role_attribute_value(original_role, edit.attribute);
+        if (edit.value == original_val) {
+            continue;
+        }
+        const auto bounds = model::cheat_attribute_bounds(
+            edit.attribute, new_game_plus, role.maximum_hp, role.maximum_mp);
+        if (!bounds.contains(edit.value)) {
+            return {false, false, "屬性數值超出允許範圍"};
+        }
+        model::set_role_attribute_value(role, edit.attribute, edit.value);
+        if (edit.attribute == model::CheatAttribute::hp) {
+            hp_explicitly_edited = true;
+        } else if (edit.attribute == model::CheatAttribute::mp) {
+            mp_explicitly_edited = true;
+        }
+        changed = true;
+    }
+
+    if (!hp_explicitly_edited && role.hp > role.maximum_hp && max_hp_edited) {
+        role.hp = role.maximum_hp;
+    }
+    if (!mp_explicitly_edited && role.mp > role.maximum_mp && max_mp_edited) {
+        role.mp = role.maximum_mp;
+    }
+
+    if (!changed) {
+        return {true, false, {}};
+    }
+
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, true, {}};
+}
+
+}  // namespace openlegend::app

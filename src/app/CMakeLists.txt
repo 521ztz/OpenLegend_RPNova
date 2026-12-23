@@ -5,6 +5,7 @@ add_library(
         battle_hud.cpp
         battle_merge_rules.cpp
         character_status_page.cpp
+        cheat_service.cpp
         display_resolution.cpp
         item_list_page.cpp
         legacy_game_runtime.cpp

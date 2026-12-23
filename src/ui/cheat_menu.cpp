@@ -1,0 +1,505 @@
+#include "openlegend/ui/cheat_menu.hpp"
+
+#include <algorithm>
+#include <string>
+
+#include "openlegend/input/legacy_key.hpp"
+
+namespace openlegend::ui {
+namespace {
+
+NODISCARD std::u8string to_utf8_decimal(const std::int64_t value) {
+    const auto text = std::to_string(value);
+    return std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size());
+}
+
+NODISCARD bool is_confirm_key(const std::uint8_t key) noexcept {
+    return key == input::legacy_key::enter ||
+        key == input::legacy_key::space ||
+        key == input::legacy_key::keypad_insert;
+}
+
+}  // namespace
+
+std::int64_t CheatMenuController::repeat_step_for_span(
+    const std::int64_t span,
+    const bool is_repeat,
+    const std::uint32_t repeat_count) noexcept {
+    if (!is_repeat) {
+        return 1;
+    }
+    if (span <= 2) {
+        return 0;
+    }
+    if (span <= 100) {
+        if (repeat_count >= 10U) return 10;
+        if (repeat_count >= 4U) return 5;
+        return 1;
+    }
+    if (span <= 1'000) {
+        if (repeat_count >= 18U) return 100;
+        if (repeat_count >= 10U) return 50;
+        if (repeat_count >= 4U) return 10;
+        return 1;
+    }
+    if (span <= 70'000) {
+        if (repeat_count >= 24U) return 5'000;
+        if (repeat_count >= 16U) return 2'000;
+        if (repeat_count >= 10U) return 500;
+        if (repeat_count >= 4U) return 100;
+        return 10;
+    }
+    if (repeat_count >= 24U) return 500'000;
+    if (repeat_count >= 16U) return 100'000;
+    if (repeat_count >= 10U) return 10'000;
+    if (repeat_count >= 4U) return 1'000;
+    return 100;
+}
+
+void CheatMenuController::open(
+    std::vector<CheatPartyMemberEntry> party_members,
+    const std::size_t selected_member_index,
+    const model::RoleState& role,
+    const std::int64_t silver,
+    const bool new_game_plus) {
+    tab_ = CheatMenuTab::attributes;
+    modal_ = CheatMenuModal::none;
+    pending_action_ = CheatMenuAction::none;
+    discard_target_ = DiscardTarget::none;
+    party_members_ = std::move(party_members);
+    selected_member_index_ = party_members_.empty()
+        ? 0U
+        : std::min(selected_member_index, party_members_.size() - 1U);
+    requested_member_index_ = selected_member_index_;
+    original_role_ = role;
+    draft_role_ = role;
+    original_silver_ = silver;
+    draft_silver_ = silver;
+    new_game_plus_ = new_game_plus;
+    attr_cursor_ = 0U;
+    attr_scroll_ = 0U;
+    silver_cursor_ = 0U;
+    reset_repeat();
+    clear_notice();
+    modal_title_.clear();
+    modal_line1_.clear();
+    modal_line2_.clear();
+}
+
+void CheatMenuController::set_member_role(
+    const std::size_t selected_member_index,
+    const model::RoleState& role) {
+    selected_member_index_ = party_members_.empty()
+        ? 0U
+        : std::min(selected_member_index, party_members_.size() - 1U);
+    requested_member_index_ = selected_member_index_;
+    original_role_ = role;
+    draft_role_ = role;
+    reset_repeat();
+}
+
+void CheatMenuController::sync_after_apply(
+    const model::RoleState& role,
+    const std::int64_t silver) {
+    original_role_ = role;
+    draft_role_ = role;
+    original_silver_ = silver;
+    draft_silver_ = silver;
+    reset_repeat();
+}
+
+void CheatMenuController::show_notice(std::u8string text, const bool is_error) {
+    status_notice_ = std::move(text);
+    status_is_error_ = is_error;
+}
+
+void CheatMenuController::clear_notice() noexcept {
+    status_notice_.clear();
+    status_is_error_ = false;
+}
+
+void CheatMenuController::request_no_save_backup_confirmation(
+    const CheatMenuAction pending_action) {
+    modal_ = CheatMenuModal::confirm_no_save_backup;
+    pending_action_ = pending_action;
+    modal_title_ = u8"未有存檔可備份";
+    modal_line1_ = u8"目前未有任何存檔可供自動備份。";
+    modal_line2_ = u8"仍要套用此次修改嗎？";
+    reset_repeat();
+}
+
+void CheatMenuController::reset_repeat() noexcept {
+    last_adjust_key_ = 0U;
+    hold_repeat_count_ = 0U;
+}
+
+bool CheatMenuController::has_role_changes() const noexcept {
+    for (const auto attr : model::kCheatAttributes) {
+        if (model::role_attribute_value(draft_role_, attr) !=
+            model::role_attribute_value(original_role_, attr)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool CheatMenuController::has_pending_changes() const noexcept {
+    return has_role_changes() || has_silver_changes();
+}
+
+std::vector<CheatRoleEditEntry> CheatMenuController::collect_role_edits() const {
+    std::vector<CheatRoleEditEntry> edits;
+    for (const auto attr : model::kCheatAttributes) {
+        const auto after = model::role_attribute_value(draft_role_, attr);
+        const auto before = model::role_attribute_value(original_role_, attr);
+        if (after != before) {
+            edits.push_back(CheatRoleEditEntry{attr, after});
+        }
+    }
+    return edits;
+}
+
+void CheatMenuController::ensure_attr_scroll_visible() noexcept {
+    if (attr_cursor_ == 0U) {
+        attr_scroll_ = 0U;
+        return;
+    }
+    const auto list_index = attr_cursor_ - 1U;
+    if (list_index < attr_scroll_) {
+        attr_scroll_ = list_index;
+    } else if (list_index >= attr_scroll_ + kVisibleAttributeRows) {
+        attr_scroll_ = list_index - kVisibleAttributeRows + 1U;
+    }
+    const auto max_scroll = kAttributeRowCount > kVisibleAttributeRows
+        ? kAttributeRowCount - kVisibleAttributeRows
+        : 0U;
+    attr_scroll_ = std::min(attr_scroll_, max_scroll);
+}
+
+void CheatMenuController::discard_draft() noexcept {
+    draft_role_ = original_role_;
+    draft_silver_ = original_silver_;
+    reset_repeat();
+}
+
+void CheatMenuController::begin_discard_confirmation(
+    const DiscardTarget target,
+    const CheatMenuTab target_tab,
+    const std::size_t target_member) {
+    modal_ = CheatMenuModal::confirm_discard;
+    discard_target_ = target;
+    discard_tab_ = target_tab;
+    discard_member_ = target_member;
+    modal_title_ = u8"尚有未套用修改";
+    modal_line1_ = u8"目前尚有未套用的修改。";
+    modal_line2_ = u8"是否放棄這些修改？";
+    reset_repeat();
+}
+
+void CheatMenuController::begin_action_confirmation(
+    const CheatMenuAction action,
+    std::u8string title,
+    std::u8string line1,
+    std::u8string line2) {
+    modal_ = CheatMenuModal::confirm_action;
+    pending_action_ = action;
+    modal_title_ = std::move(title);
+    modal_line1_ = std::move(line1);
+    modal_line2_ = std::move(line2);
+    reset_repeat();
+}
+
+CheatMenuCommand CheatMenuController::execute_discard_target() {
+    const auto target = discard_target_;
+    const auto next_tab = discard_tab_;
+    const auto next_member = discard_member_;
+    discard_target_ = DiscardTarget::none;
+    modal_ = CheatMenuModal::none;
+    discard_draft();
+    clear_notice();
+    switch (target) {
+    case DiscardTarget::close:
+        return CheatMenuCommand::close;
+    case DiscardTarget::switch_tab:
+        tab_ = next_tab;
+        return CheatMenuCommand::none;
+    case DiscardTarget::switch_member:
+        requested_member_index_ = next_member;
+        return CheatMenuCommand::select_member;
+    case DiscardTarget::full_heal_action:
+        begin_action_confirmation(
+            CheatMenuAction::full_heal,
+            u8"確認全隊回滿",
+            u8"僅處理現時隊員：生命、內力、體力回滿，",
+            u8"內傷及中毒清零。");
+        return CheatMenuCommand::none;
+    case DiscardTarget::none:
+        return CheatMenuCommand::none;
+    }
+    return CheatMenuCommand::none;
+}
+
+void CheatMenuController::adjust_current_attribute(
+    const std::uint8_t translated_key,
+    const bool is_repeat) noexcept {
+    if (attr_cursor_ < 2U) {
+        return;
+    }
+    const auto attr = model::kCheatAttributes[attr_cursor_ - 2U];
+    const auto bounds = model::cheat_attribute_bounds(
+        attr, new_game_plus_, draft_role_.maximum_hp, draft_role_.maximum_mp);
+    if (is_repeat && last_adjust_key_ == translated_key) {
+        ++hold_repeat_count_;
+    } else {
+        last_adjust_key_ = translated_key;
+        hold_repeat_count_ = 0U;
+    }
+    const auto step = repeat_step_for_span(bounds.span(), is_repeat, hold_repeat_count_);
+    if (step <= 0) {
+        return;
+    }
+    const auto current = model::role_attribute_value(draft_role_, attr);
+    const bool increase = translated_key == input::legacy_key::right;
+    std::int64_t next = current;
+    if (increase) {
+        if (current >= bounds.maximum) {
+            // Preserve untouched values above menu maximum; never push further up.
+            return;
+        }
+        if (current < bounds.minimum) {
+            next = bounds.minimum;
+        } else {
+            const auto room = bounds.maximum - current;
+            next = step >= room ? bounds.maximum : current + step;
+        }
+    } else {
+        if (current <= bounds.minimum) {
+            return;
+        }
+        if (current > bounds.maximum) {
+            next = bounds.maximum;
+        } else {
+            const auto room = current - bounds.minimum;
+            next = step >= room ? bounds.minimum : current - step;
+        }
+    }
+    model::set_role_attribute_value(draft_role_, attr, next);
+    if (attr == model::CheatAttribute::maximum_hp && draft_role_.hp > draft_role_.maximum_hp) {
+        draft_role_.hp = draft_role_.maximum_hp;
+    } else if (attr == model::CheatAttribute::maximum_mp && draft_role_.mp > draft_role_.maximum_mp) {
+        draft_role_.mp = draft_role_.maximum_mp;
+    }
+    clear_notice();
+}
+
+void CheatMenuController::adjust_silver(
+    const std::uint8_t translated_key,
+    const bool is_repeat) noexcept {
+    const model::CheatValueBounds bounds{model::kCheatSilverMin, model::kCheatSilverMax};
+    if (is_repeat && last_adjust_key_ == translated_key) {
+        ++hold_repeat_count_;
+    } else {
+        last_adjust_key_ = translated_key;
+        hold_repeat_count_ = 0U;
+    }
+    const auto step = repeat_step_for_span(bounds.span(), is_repeat, hold_repeat_count_);
+    if (step <= 0) {
+        return;
+    }
+    const bool increase = translated_key == input::legacy_key::right;
+    if (increase) {
+        if (draft_silver_ >= bounds.maximum) {
+            return;
+        }
+        if (draft_silver_ < bounds.minimum) {
+            draft_silver_ = bounds.minimum;
+        } else {
+            const auto room = bounds.maximum - draft_silver_;
+            draft_silver_ = step >= room ? bounds.maximum : draft_silver_ + step;
+        }
+    } else {
+        if (draft_silver_ <= bounds.minimum) {
+            return;
+        }
+        if (draft_silver_ > bounds.maximum) {
+            draft_silver_ = bounds.maximum;
+        } else {
+            const auto room = draft_silver_ - bounds.minimum;
+            draft_silver_ = step >= room ? bounds.minimum : draft_silver_ - step;
+        }
+    }
+    clear_notice();
+}
+
+CheatMenuCommand CheatMenuController::handle_key(
+    const std::uint8_t translated_key,
+    const bool is_repeat) {
+    using namespace input::legacy_key;
+
+    if (modal_ != CheatMenuModal::none) {
+        if (is_repeat) {
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == escape) {
+            modal_ = CheatMenuModal::none;
+            pending_action_ = CheatMenuAction::none;
+            discard_target_ = DiscardTarget::none;
+            return CheatMenuCommand::none;
+        }
+        if (is_confirm_key(translated_key)) {
+            if (modal_ == CheatMenuModal::confirm_discard) {
+                return execute_discard_target();
+            }
+            if (modal_ == CheatMenuModal::confirm_action) {
+                const auto action = pending_action_;
+                modal_ = CheatMenuModal::none;
+                pending_action_ = CheatMenuAction::none;
+                switch (action) {
+                case CheatMenuAction::full_heal:
+                    return CheatMenuCommand::apply_full_heal;
+                case CheatMenuAction::fill_silver:
+                    return CheatMenuCommand::apply_fill_silver;
+                case CheatMenuAction::apply_role_edits:
+                    return CheatMenuCommand::apply_role_edits;
+                case CheatMenuAction::apply_silver_edit:
+                    return CheatMenuCommand::apply_silver_edit;
+                case CheatMenuAction::none:
+                    return CheatMenuCommand::none;
+                }
+            }
+            if (modal_ == CheatMenuModal::confirm_no_save_backup) {
+                modal_ = CheatMenuModal::none;
+                return CheatMenuCommand::confirm_without_backup;
+            }
+        }
+        return CheatMenuCommand::none;
+    }
+
+    if (translated_key == page_up || translated_key == page_down) {
+        if (is_repeat) {
+            return CheatMenuCommand::none;
+        }
+        const auto next_tab = tab_ == CheatMenuTab::attributes
+            ? CheatMenuTab::silver
+            : CheatMenuTab::attributes;
+        if (has_pending_changes()) {
+            begin_discard_confirmation(DiscardTarget::switch_tab, next_tab);
+            return CheatMenuCommand::none;
+        }
+        tab_ = next_tab;
+        reset_repeat();
+        clear_notice();
+        return CheatMenuCommand::none;
+    }
+
+    if (translated_key == escape) {
+        if (is_repeat) {
+            return CheatMenuCommand::none;
+        }
+        if (has_pending_changes()) {
+            begin_discard_confirmation(DiscardTarget::close);
+            return CheatMenuCommand::none;
+        }
+        return CheatMenuCommand::close;
+    }
+
+    if (tab_ == CheatMenuTab::attributes) {
+        constexpr std::size_t kTotalRows = 1U + kAttributeRowCount;  // row 0 + full heal + 23 attrs
+        if (translated_key == up) {
+            attr_cursor_ = attr_cursor_ == 0U ? (kTotalRows - 1U) : (attr_cursor_ - 1U);
+            ensure_attr_scroll_visible();
+            reset_repeat();
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == down) {
+            attr_cursor_ = (attr_cursor_ + 1U) % kTotalRows;
+            ensure_attr_scroll_visible();
+            reset_repeat();
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == left || translated_key == right) {
+            if (attr_cursor_ == 0U) {
+                if (is_repeat || party_members_.size() <= 1U) {
+                    return CheatMenuCommand::none;
+                }
+                const auto next_member = translated_key == left
+                    ? (selected_member_index_ == 0U
+                           ? party_members_.size() - 1U
+                           : selected_member_index_ - 1U)
+                    : ((selected_member_index_ + 1U) % party_members_.size());
+                if (has_pending_changes()) {
+                    begin_discard_confirmation(
+                        DiscardTarget::switch_member, tab_, next_member);
+                    return CheatMenuCommand::none;
+                }
+                requested_member_index_ = next_member;
+                clear_notice();
+                return CheatMenuCommand::select_member;
+            }
+            if (attr_cursor_ >= 2U) {
+                adjust_current_attribute(translated_key, is_repeat);
+            }
+            return CheatMenuCommand::none;
+        }
+        if (is_confirm_key(translated_key) && !is_repeat) {
+            if (attr_cursor_ == 1U) {
+                if (has_role_changes()) {
+                    begin_discard_confirmation(DiscardTarget::full_heal_action);
+                    return CheatMenuCommand::none;
+                }
+                begin_action_confirmation(
+                    CheatMenuAction::full_heal,
+                    u8"確認全隊回滿",
+                    u8"僅處理現時隊員：生命、內力、體力回滿，",
+                    u8"內傷及中毒清零。");
+                return CheatMenuCommand::none;
+            }
+            if (attr_cursor_ >= 2U && has_role_changes()) {
+                return CheatMenuCommand::apply_role_edits;
+            }
+            if (attr_cursor_ == 0U) {
+                attr_cursor_ = 1U;
+                ensure_attr_scroll_visible();
+            }
+            return CheatMenuCommand::none;
+        }
+        return CheatMenuCommand::none;
+    }
+
+    // Silver tab
+    if (translated_key == up || translated_key == down) {
+        silver_cursor_ = silver_cursor_ == 0U ? 1U : 0U;
+        reset_repeat();
+        return CheatMenuCommand::none;
+    }
+    if (translated_key == left || translated_key == right) {
+        if (silver_cursor_ == 0U) {
+            adjust_silver(translated_key, is_repeat);
+        }
+        return CheatMenuCommand::none;
+    }
+    if (is_confirm_key(translated_key) && !is_repeat) {
+        if (silver_cursor_ == 1U) {
+            if (original_silver_ >= model::kCheatSilverMax) {
+                show_notice(u8"目前銀兩已達30000以上，不會減少", false);
+                return CheatMenuCommand::none;
+            }
+            std::u8string preview = u8"銀兩：";
+            preview.append(to_utf8_decimal(original_silver_));
+            preview.append(u8" -> ");
+            preview.append(to_utf8_decimal(model::kCheatSilverMax));
+            begin_action_confirmation(
+                CheatMenuAction::fill_silver,
+                u8"確認一鍵補滿銀兩",
+                std::move(preview),
+                u8"按確認後套用至目前遊戲。");
+            return CheatMenuCommand::none;
+        }
+        if (has_silver_changes()) {
+            return CheatMenuCommand::apply_silver_edit;
+        }
+    }
+    return CheatMenuCommand::none;
+}
+
+}  // namespace openlegend::ui

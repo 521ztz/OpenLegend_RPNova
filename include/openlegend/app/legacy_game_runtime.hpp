@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "openlegend/attributes.hpp"
+#include "openlegend/app/cheat_service.hpp"
 #include "openlegend/app/runtime_configuration.hpp"
 #include "openlegend/battle/battle_session.hpp"
 #include "openlegend/input/gamepad_settings.hpp"
@@ -34,6 +35,8 @@
 #include "openlegend/scene/scene.hpp"
 #include "openlegend/text/game_strings.hpp"
 #include "openlegend/ui/basic_ui_renderer.hpp"
+#include "openlegend/ui/cheat_menu.hpp"
+#include "openlegend/ui/cheat_menu_renderer.hpp"
 #include "openlegend/ui/death_menu.hpp"
 #include "openlegend/ui/game_menu.hpp"
 #include "openlegend/ui/location_status_renderer.hpp"
@@ -120,6 +123,7 @@ enum class LegacyGameView {
     battle,
     game_menu,
     settings,
+    cheat_menu,
     error,
     exited,
 };
@@ -240,7 +244,8 @@ public:
         std::uint8_t translated_key,
         bool control_down,
         bool shift_down,
-        std::optional<std::uint32_t> bios_tick = std::nullopt);
+        std::optional<std::uint32_t> bios_tick = std::nullopt,
+        bool is_repeat = false);
 
     void handle_text_input(std::u8string_view utf8_text);
 
@@ -386,6 +391,28 @@ public:
     NODISCARD bool can_open_settings_menu() const noexcept;
 
     bool toggle_settings_menu();
+
+    NODISCARD bool can_open_cheat_menu() const noexcept;
+
+    bool open_cheat_menu();
+
+    void close_cheat_menu();
+
+    void reset_cheat_menu_repeat() noexcept { cheat_menu_.reset_repeat(); }
+
+    void set_cheat_backup_options(CheatBackupOptions options) {
+        cheat_backup_options_ = std::move(options);
+    }
+
+    NODISCARD const ui::CheatMenuController& cheat_menu() const noexcept {
+        return cheat_menu_;
+    }
+
+    bool take_clear_cheat_close_movement_states_request() noexcept {
+        const auto requested = clear_cheat_close_movement_states_requested_;
+        clear_cheat_close_movement_states_requested_ = false;
+        return requested;
+    }
 
     void set_yes_no_prompt_style(text::YesNoPromptStyle style) noexcept;
 
@@ -571,6 +598,14 @@ private:
 
     void close_settings_menu();
 
+    void enter_cheat_menu(LegacyGameView return_view);
+
+    void handle_cheat_menu_command(ui::CheatMenuCommand command);
+
+    void execute_cheat_action(ui::CheatMenuAction action, bool skip_backup);
+
+    NODISCARD CheatValidationContext cheat_validation_context() const noexcept;
+
     NODISCARD bool apply_game_resolution(GameResolution target) noexcept;
 
     NODISCARD bool can_open_settings_menu_from_current_state() const noexcept;
@@ -722,6 +757,10 @@ private:
     ui::GameMenuController game_menu_;
     ui::SettingsMenuController settings_menu_;
     ui::SettingsMenuRenderer settings_menu_renderer_;
+    ui::CheatMenuController cheat_menu_;
+    ui::CheatMenuRenderer cheat_menu_renderer_;
+    CheatBackupOptions cheat_backup_options_;
+    bool cheat_backup_done_this_open_{};
     ui::DeathMenuController death_menu_;
     std::array<ui::SaveListEntry, ui::kSaveListPageSize> save_list_entries_{};
     std::unique_ptr<battle::BattleRenderer> game_menu_status_renderer_;
@@ -758,6 +797,7 @@ private:
     LegacyGameView view_{LegacyGameView::title};
     LegacyGameView menu_return_view_{LegacyGameView::world};
     LegacyGameView settings_return_view_{LegacyGameView::title};
+    LegacyGameView cheat_return_view_{LegacyGameView::world};
     LegacyGameView error_return_view_{LegacyGameView::title};
     PendingIo pending_io_{PendingIo::none};
     bool pending_io_wait_presented_{};
@@ -809,6 +849,7 @@ private:
     bool leave_protagonist_notice_pending_{};
     bool world_menu_item_event_active_{};
     bool opening_settings_from_scene_{};
+    bool opening_cheat_from_scene_{};
     bool scene_interact_requested_{};
     bool scene_ui_requested_{};
     bool scene_idle_skip_requested_{};
@@ -819,6 +860,7 @@ private:
     text::YesNoPromptStyle yes_no_prompt_style_{text::YesNoPromptStyle::keyboard};
     scene::SceneInputReset scene_input_reset_request_{scene::SceneInputReset::none};
     bool clear_scene_exit_key_states_requested_{};
+    bool clear_cheat_close_movement_states_requested_{};
     std::optional<std::uint16_t> last_save_slot_;
     std::filesystem::path save_slot_configuration_path_;
     std::filesystem::path settings_configuration_path_;

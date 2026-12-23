@@ -1,0 +1,602 @@
+#include "openlegend/ui/cheat_menu_renderer.hpp"
+
+#include <algorithm>
+#include <array>
+#include <string>
+#include <string_view>
+
+#include "openlegend/model/cheat_limits.hpp"
+#include "openlegend/render/legacy_color.hpp"
+#include "openlegend/render/reference_layout.hpp"
+#include "openlegend/ui/modern_ui_renderer.hpp"
+
+namespace openlegend::ui {
+namespace {
+
+namespace text_colors = render::legacy_color::text;
+
+NODISCARD int measure_utf8_width(
+    const std::u8string_view text,
+    const render::rgba::FontMetrics metrics) noexcept {
+    int width = 0;
+    for (std::size_t index = 0U; index < text.size();) {
+        const auto byte = static_cast<std::uint8_t>(text[index]);
+        if (byte < 0x80U) {
+            width += static_cast<int>(metrics.ascii_width);
+            ++index;
+        } else if ((byte & 0xE0U) == 0xC0U) {
+            width += static_cast<int>(metrics.big5_width);
+            index += 2U;
+        } else if ((byte & 0xF0U) == 0xE0U) {
+            width += static_cast<int>(metrics.big5_width);
+            index += 3U;
+        } else {
+            width += static_cast<int>(metrics.big5_width);
+            index += 4U;
+        }
+    }
+    return width;
+}
+
+NODISCARD std::u8string to_utf8_decimal(const std::int64_t value) {
+    const auto text = std::to_string(value);
+    return std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size());
+}
+
+NODISCARD std::u8string_view attribute_label(const model::CheatAttribute attr) noexcept {
+    using model::CheatAttribute;
+    switch (attr) {
+    case CheatAttribute::level: return u8"等級";
+    case CheatAttribute::experience: return u8"經驗";
+    case CheatAttribute::hp: return u8"生命";
+    case CheatAttribute::maximum_hp: return u8"生命上限";
+    case CheatAttribute::mp: return u8"內力";
+    case CheatAttribute::maximum_mp: return u8"內力上限";
+    case CheatAttribute::mp_type: return u8"內力性質";
+    case CheatAttribute::attack: return u8"攻擊";
+    case CheatAttribute::defence: return u8"防禦";
+    case CheatAttribute::speed: return u8"輕功";
+    case CheatAttribute::fist: return u8"拳掌";
+    case CheatAttribute::sword: return u8"御劍";
+    case CheatAttribute::knife: return u8"耍刀";
+    case CheatAttribute::unusual: return u8"特殊兵器";
+    case CheatAttribute::hidden_weapon: return u8"暗器";
+    case CheatAttribute::medicine: return u8"醫療";
+    case CheatAttribute::use_poison: return u8"用毒";
+    case CheatAttribute::detoxification: return u8"解毒";
+    case CheatAttribute::anti_poison: return u8"抗毒";
+    case CheatAttribute::iq: return u8"資質";
+    case CheatAttribute::morality: return u8"品德";
+    case CheatAttribute::fame: return u8"聲望";
+    case CheatAttribute::attack_twice: return u8"左右互搏";
+    case CheatAttribute::count: return {};
+    }
+    return {};
+}
+
+NODISCARD std::u8string format_attribute_value(
+    const model::CheatAttribute attr,
+    const std::int64_t value) {
+    if (attr == model::CheatAttribute::mp_type) {
+        if (value == 0) return u8"陰(0)";
+        if (value == 1) return u8"陽(1)";
+        if (value == 2) return u8"調和(2)";
+    }
+    if (attr == model::CheatAttribute::attack_twice) {
+        if (value == 0) return u8"無(0)";
+        if (value == 1) return u8"有(1)";
+    }
+    return to_utf8_decimal(value);
+}
+
+NODISCARD render::rgba::FontSize fit_font(
+    const std::u8string_view text,
+    const int available_width,
+    const ModernUiRenderer& ui_renderer,
+    const render::RgbaFramebuffer& framebuffer,
+    const std::uint16_t max_height) noexcept {
+    constexpr std::array<std::uint16_t, 6U> kCandidates{12U, 10U, 9U, 8U, 7U, 6U};
+    for (const auto candidate : kCandidates) {
+        if (candidate > max_height) {
+            continue;
+        }
+        const render::rgba::FontSize size{candidate};
+        if (measure_utf8_width(text, ui_renderer.font_metrics(framebuffer, size)) <=
+            available_width) {
+            return size;
+        }
+    }
+    return render::rgba::FontSize{6U};
+}
+
+}  // namespace
+
+bool CheatMenuRenderer::render(
+    const CheatMenuController& menu,
+    const text::YesNoPromptStyle prompt_style,
+    const compat::LegacyPalette& palette,
+    ModernUiRenderer& ui_renderer,
+    render::RgbaFramebuffer& framebuffer) const {
+    if (!ui_renderer.valid()) {
+        return false;
+    }
+
+    const int fb_width = framebuffer.logical_width();
+    const int fb_height = framebuffer.logical_height();
+    const auto scale = [fb_width, fb_height](const int value) {
+        return render::scale_legacy_reference_length(value, fb_width, fb_height);
+    };
+
+    const int box_width = std::min(fb_width - 2, scale(312));
+    const int box_height = std::min(fb_height - 2, scale(194));
+    const int box_x = (fb_width - box_width) / 2;
+    const int box_y = (fb_height - box_height) / 2;
+
+    if (!framebuffer.blend_rectangle(
+            0,
+            0,
+            static_cast<std::uint16_t>(fb_width),
+            static_cast<std::uint16_t>(fb_height),
+            compat::Rgba8{0U, 0U, 0U, 215U})) {
+        return false;
+    }
+    if (!ui_renderer.draw_box(
+            framebuffer,
+            box_x,
+            box_y,
+            static_cast<std::uint16_t>(box_width),
+            static_cast<std::uint16_t>(box_height),
+            palette)) {
+        return false;
+    }
+
+    const int pad_x = scale(8);
+    const int inner_right = box_x + box_width - pad_x;
+    const int inner_width = std::max(1, inner_right - (box_x + pad_x));
+    const bool swapped = prompt_style == text::YesNoPromptStyle::gamepad_ba;
+
+    // Header row: title + two tabs + compact hint.
+    const int header_y = box_y + scale(6);
+    constexpr render::rgba::FontSize kHeaderFont{10U};
+    if (!ui_renderer.draw_text_utf8(
+            framebuffer,
+            box_x + pad_x,
+            header_y,
+            u8"金手指",
+            text_colors::notice,
+            palette,
+            kHeaderFont)) {
+        return false;
+    }
+
+    const int tabs_x = box_x + pad_x + scale(40);
+    const auto tab_attr_color = menu.tab() == CheatMenuTab::attributes
+        ? text_colors::selected
+        : text_colors::menu_normal;
+    const auto tab_silver_color = menu.tab() == CheatMenuTab::silver
+        ? text_colors::selected
+        : text_colors::menu_normal;
+    const std::u8string tab_attr_text = menu.tab() == CheatMenuTab::attributes
+        ? u8"[人物屬性]"
+        : u8" 人物屬性 ";
+    const std::u8string tab_silver_text = menu.tab() == CheatMenuTab::silver
+        ? u8"[銀兩]"
+        : u8" 銀兩 ";
+    const auto header_metrics = ui_renderer.font_metrics(framebuffer, kHeaderFont);
+    if (!ui_renderer.draw_text_utf8(
+            framebuffer, tabs_x, header_y, tab_attr_text, tab_attr_color, palette, kHeaderFont)) {
+        return false;
+    }
+    const int tab_silver_x = tabs_x + measure_utf8_width(tab_attr_text, header_metrics) + scale(4);
+    if (!ui_renderer.draw_text_utf8(
+            framebuffer, tab_silver_x, header_y, tab_silver_text, tab_silver_color, palette, kHeaderFont)) {
+        return false;
+    }
+
+    const std::u8string_view top_hint = swapped
+        ? u8"L1/R1切頁 B確認 A返回"
+        : u8"L1/R1切頁 A確認 B返回";
+    const int hint_space = std::max(
+        1, inner_right - (tab_silver_x + measure_utf8_width(tab_silver_text, header_metrics) + scale(4)));
+    const auto hint_font = fit_font(top_hint, hint_space, ui_renderer, framebuffer, 8U);
+    const int hint_width = measure_utf8_width(top_hint, ui_renderer.font_metrics(framebuffer, hint_font));
+    const int hint_x = std::max(box_x + pad_x, inner_right - hint_width);
+    const int hint_y = header_y + scale(1);
+    if (!ui_renderer.draw_text_utf8(
+            framebuffer, hint_x, hint_y, top_hint, text_colors::menu_normal, palette, hint_font)) {
+        return false;
+    }
+
+    // Divider line under header.
+    const int header_sep_y = box_y + scale(21);
+    static_cast<void>(framebuffer.blend_rectangle(
+        box_x + pad_x,
+        header_sep_y,
+        static_cast<std::uint16_t>(inner_width),
+        1U,
+        compat::Rgba8{180U, 180U, 150U, 120U}));
+
+    // Body area.
+    const int row_font_h = 9;
+    const render::rgba::FontSize kRowFont{static_cast<std::uint16_t>(row_font_h)};
+    const int row_step = scale(14);
+    const int cursor_x = box_x + pad_x;
+    const int label_x = cursor_x + scale(10);
+    const int value_right_x = inner_right - scale(2);
+
+    if (menu.tab() == CheatMenuTab::attributes) {
+        // Party member top row (row 0).
+        const int party_y = box_y + scale(25);
+        const bool party_focused = menu.attr_cursor() == 0U;
+        if (party_focused &&
+            !ui_renderer.draw_text_utf8(
+                framebuffer, cursor_x, party_y, u8">", text_colors::selected, palette, kRowFont)) {
+            return false;
+        }
+        std::u8string party_line = u8"隊員:";
+        for (std::size_t i = 0U; i < menu.party_members().size(); ++i) {
+            party_line.push_back(u8' ');
+            const bool active = i == menu.selected_member_index();
+            if (active) {
+                party_line.push_back(u8'[');
+            }
+            party_line.append(menu.party_members()[i].name);
+            if (active) {
+                party_line.push_back(u8']');
+            }
+        }
+        const auto party_font = fit_font(
+            party_line, std::max(1, inner_right - label_x), ui_renderer, framebuffer, 9U);
+        if (!ui_renderer.draw_text_utf8(
+                framebuffer,
+                label_x,
+                party_y,
+                party_line,
+                party_focused ? text_colors::selected : text_colors::notice,
+                palette,
+                party_font)) {
+            return false;
+        }
+
+        // Subtle separator below party row.
+        const int party_sep_y = box_y + scale(39);
+        static_cast<void>(framebuffer.blend_rectangle(
+            box_x + pad_x,
+            party_sep_y,
+            static_cast<std::uint16_t>(inner_width),
+            1U,
+            compat::Rgba8{150U, 150U, 130U, 90U}));
+
+        // Scrollable list (8 rows: full heal + 23 attributes).
+        const int list_top_y = box_y + scale(43);
+        const auto scroll = menu.attr_scroll();
+        for (std::size_t vis = 0U; vis < CheatMenuController::kVisibleAttributeRows; ++vis) {
+            const auto list_index = scroll + vis;
+            if (list_index >= CheatMenuController::kAttributeRowCount) {
+                break;
+            }
+            const auto row_id = list_index + 1U;
+            const bool selected = menu.attr_cursor() == row_id;
+            const int row_y = list_top_y + static_cast<int>(vis) * row_step;
+
+            if (selected &&
+                !ui_renderer.draw_text_utf8(
+                    framebuffer, cursor_x, row_y, u8">", text_colors::selected, palette, kRowFont)) {
+                return false;
+            }
+
+            if (list_index == 0U) {
+                const auto color = selected ? text_colors::selected : text_colors::notice;
+                if (!ui_renderer.draw_text_utf8(
+                        framebuffer, label_x, row_y, u8"全隊回滿", color, palette, kRowFont)) {
+                    return false;
+                }
+                const std::u8string_view summary = u8"生命內力體力滿 內傷中毒清零";
+                const int sum_max_w = std::max(1, value_right_x - (box_x + scale(78)));
+                const auto sum_font = fit_font(summary, sum_max_w, ui_renderer, framebuffer, 8U);
+                const int sum_w = measure_utf8_width(
+                    summary, ui_renderer.font_metrics(framebuffer, sum_font));
+                if (!ui_renderer.draw_text_utf8(
+                        framebuffer,
+                        std::max(box_x + scale(78), value_right_x - sum_w),
+                        row_y + scale(1),
+                        summary,
+                        selected ? text_colors::selected : text_colors::menu_normal,
+                        palette,
+                        sum_font)) {
+                    return false;
+                }
+                continue;
+            }
+
+            const auto attr = model::kCheatAttributes[list_index - 1U];
+            const auto before = model::role_attribute_value(menu.original_role(), attr);
+            const auto after = model::role_attribute_value(menu.draft_role(), attr);
+            const auto bounds = model::cheat_attribute_bounds(
+                attr, menu.new_game_plus(), menu.draft_role().maximum_hp, menu.draft_role().maximum_mp);
+            const bool modified = after != before;
+            const bool over_max = !modified && before > bounds.maximum;
+
+            const auto label_color = selected ? text_colors::selected : text_colors::menu_normal;
+            std::u8string label_text{attribute_label(attr)};
+            if (!ui_renderer.draw_text_utf8(
+                    framebuffer, label_x, row_y, label_text, label_color, palette, kRowFont)) {
+                return false;
+            }
+
+            // Bounds tag in middle column.
+            std::u8string range_text = u8"(";
+            range_text.append(to_utf8_decimal(bounds.minimum));
+            range_text.push_back(u8'-');
+            range_text.append(to_utf8_decimal(bounds.maximum));
+            range_text.push_back(u8')');
+            const int range_x = box_x + scale(72);
+            const render::rgba::FontSize kRangeFont{7U};
+            static_cast<void>(ui_renderer.draw_text_utf8(
+                framebuffer, range_x, row_y + scale(1), range_text, text_colors::disabled, palette, kRangeFont));
+
+            // Value text right-aligned: "before" or "before -> after" or "before(超過上限)"
+            std::u8string value_text = format_attribute_value(attr, before);
+            if (modified) {
+                value_text.append(u8" -> ");
+                value_text.append(format_attribute_value(attr, after));
+            } else if (over_max) {
+                value_text.append(u8"(超上限)");
+            }
+            const auto val_color = modified
+                ? text_colors::selected
+                : (over_max ? text_colors::moderate_injury
+                            : (selected ? text_colors::selected : text_colors::notice));
+            const int val_space = std::max(1, value_right_x - (box_x + scale(142)));
+            const auto val_font = fit_font(value_text, val_space, ui_renderer, framebuffer, 9U);
+            const int val_w = measure_utf8_width(
+                value_text, ui_renderer.font_metrics(framebuffer, val_font));
+            if (!ui_renderer.draw_text_utf8(
+                    framebuffer,
+                    std::max(box_x + scale(142), value_right_x - val_w),
+                    row_y,
+                    value_text,
+                    val_color,
+                    palette,
+                    val_font)) {
+                return false;
+            }
+        }
+
+        // Scroll indicator right above footer.
+        std::u8string mode_text = menu.new_game_plus() ? u8"多周目" : u8"原版存檔";
+        mode_text.append(u8"  ");
+        mode_text.append(to_utf8_decimal(static_cast<std::int64_t>(menu.attr_cursor())));
+        mode_text.push_back(u8'/');
+        mode_text.append(to_utf8_decimal(static_cast<std::int64_t>(CheatMenuController::kAttributeRowCount)));
+        if (scroll > 0U) {
+            mode_text.append(u8" ↑");
+        }
+        if (scroll + CheatMenuController::kVisibleAttributeRows < CheatMenuController::kAttributeRowCount) {
+            mode_text.append(u8" ↓");
+        }
+        const render::rgba::FontSize kSmallFont{7U};
+        const int mode_w = measure_utf8_width(
+            mode_text, ui_renderer.font_metrics(framebuffer, kSmallFont));
+        static_cast<void>(ui_renderer.draw_text_utf8(
+            framebuffer,
+            std::max(box_x + pad_x, inner_right - mode_w),
+            box_y + scale(156),
+            mode_text,
+            text_colors::menu_normal,
+            palette,
+            kSmallFont));
+    } else {
+        // Silver tab.
+        const int top_y = box_y + scale(32);
+        std::u8string current_line = u8"目前銀兩（物品174）：";
+        current_line.append(to_utf8_decimal(menu.original_silver()));
+        if (menu.original_silver() > model::kCheatSilverMax) {
+            current_line.append(u8"（超過30000上限）");
+        }
+        const auto cur_font = fit_font(current_line, inner_width, ui_renderer, framebuffer, 10U);
+        if (!ui_renderer.draw_text_utf8(
+                framebuffer,
+                box_x + pad_x,
+                top_y,
+                current_line,
+                menu.original_silver() > model::kCheatSilverMax
+                    ? text_colors::moderate_injury
+                    : text_colors::notice,
+                palette,
+                cur_font)) {
+            return false;
+        }
+
+        // Row 0: adjust silver.
+        const int row0_y = box_y + scale(62);
+        const bool sel0 = menu.silver_cursor() == 0U;
+        if (sel0 &&
+            !ui_renderer.draw_text_utf8(
+                framebuffer, cursor_x, row0_y, u8">", text_colors::selected, palette, kRowFont)) {
+            return false;
+        }
+        if (!ui_renderer.draw_text_utf8(
+                framebuffer,
+                label_x,
+                row0_y,
+                u8"調整銀兩 (0-30000)",
+                sel0 ? text_colors::selected : text_colors::menu_normal,
+                palette,
+                kRowFont)) {
+            return false;
+        }
+        std::u8string silver_val = to_utf8_decimal(menu.original_silver());
+        if (menu.has_silver_changes()) {
+            silver_val.append(u8" -> ");
+            silver_val.append(to_utf8_decimal(menu.draft_silver()));
+        }
+        const auto sv_font = fit_font(
+            silver_val, std::max(1, value_right_x - (box_x + scale(150))), ui_renderer, framebuffer, 10U);
+        const int sv_w = measure_utf8_width(
+            silver_val, ui_renderer.font_metrics(framebuffer, sv_font));
+        if (!ui_renderer.draw_text_utf8(
+                framebuffer,
+                std::max(box_x + scale(150), value_right_x - sv_w),
+                row0_y,
+                silver_val,
+                menu.has_silver_changes()
+                    ? text_colors::selected
+                    : (sel0 ? text_colors::selected : text_colors::notice),
+                palette,
+                sv_font)) {
+            return false;
+        }
+
+        // Row 1: fill silver to 30000.
+        const int row1_y = box_y + scale(88);
+        const bool sel1 = menu.silver_cursor() == 1U;
+        if (sel1 &&
+            !ui_renderer.draw_text_utf8(
+                framebuffer, cursor_x, row1_y, u8">", text_colors::selected, palette, kRowFont)) {
+            return false;
+        }
+        if (!ui_renderer.draw_text_utf8(
+                framebuffer,
+                label_x,
+                row1_y,
+                u8"一鍵補滿至 30000",
+                sel1 ? text_colors::selected : text_colors::menu_normal,
+                palette,
+                kRowFont)) {
+            return false;
+        }
+        std::u8string fill_preview = menu.original_silver() >= model::kCheatSilverMax
+            ? u8"已達30000以上(不減少)"
+            : (to_utf8_decimal(menu.original_silver()) + u8" -> 30000");
+        const auto fp_font = fit_font(
+            fill_preview, std::max(1, value_right_x - (box_x + scale(150))), ui_renderer, framebuffer, 9U);
+        const int fp_w = measure_utf8_width(
+            fill_preview, ui_renderer.font_metrics(framebuffer, fp_font));
+        if (!ui_renderer.draw_text_utf8(
+                framebuffer,
+                std::max(box_x + scale(150), value_right_x - fp_w),
+                row1_y,
+                fill_preview,
+                sel1 ? text_colors::selected : text_colors::menu_normal,
+                palette,
+                fp_font)) {
+            return false;
+        }
+    }
+
+    // Footer separator + 2 compact lines.
+    const int footer_sep_y = box_y + scale(165);
+    static_cast<void>(framebuffer.blend_rectangle(
+        box_x + pad_x,
+        footer_sep_y,
+        static_cast<std::uint16_t>(inner_width),
+        1U,
+        compat::Rgba8{180U, 180U, 150U, 120U}));
+
+    std::u8string line1;
+    auto line1_color = text_colors::menu_normal;
+    if (!menu.status_notice().empty()) {
+        line1 = menu.status_notice();
+        line1_color = menu.status_is_error()
+            ? text_colors::severe_injury
+            : text_colors::selected;
+    } else if (menu.tab() == CheatMenuTab::attributes && menu.attr_cursor() == 2U) {
+        line1 = u8"調整等級只改數字，不自動增加其他屬性";
+        line1_color = text_colors::moderate_injury;
+    } else if (menu.tab() == CheatMenuTab::attributes && menu.attr_cursor() == 0U) {
+        line1 = u8"左右切換隊員，下鍵編輯屬性";
+    } else if (menu.has_pending_changes()) {
+        line1 = swapped ? u8"尚有未套用修改，按 B 套用，按 A 放棄詢問"
+                        : u8"尚有未套用修改，按 A 套用，按 B 放棄詢問";
+        line1_color = text_colors::selected;
+    } else {
+        line1 = swapped ? u8"左右調整數值，按住加快，按 B 套用或執行"
+                        : u8"左右調整數值，按住加快，按 A 套用或執行";
+    }
+    const auto l1_font = fit_font(line1, inner_width, ui_renderer, framebuffer, 8U);
+    if (!ui_renderer.draw_text_utf8(
+            framebuffer, box_x + pad_x, box_y + scale(168), line1, line1_color, palette, l1_font)) {
+        return false;
+    }
+
+    const std::u8string_view line2 = u8"僅改目前遊戲，返回大地圖存檔後才會永久保留";
+    const auto l2_font = fit_font(line2, inner_width, ui_renderer, framebuffer, 8U);
+    if (!ui_renderer.draw_text_utf8(
+            framebuffer,
+            box_x + pad_x,
+            box_y + scale(180),
+            line2,
+            text_colors::menu_normal,
+            palette,
+            l2_font)) {
+        return false;
+    }
+
+    // Modal overlay confirmation box with opaque interior so underlying text never bleeds through.
+    if (menu.modal() != CheatMenuModal::none) {
+        const int mw = std::min(fb_width - 8, scale(256));
+        const int mh = std::min(fb_height - 8, scale(86));
+        const int mx = (fb_width - mw) / 2;
+        const int my = (fb_height - mh) / 2;
+        if (!framebuffer.blend_rectangle(
+                0,
+                0,
+                static_cast<std::uint16_t>(fb_width),
+                static_cast<std::uint16_t>(fb_height),
+                compat::Rgba8{0U, 0U, 0U, 200U}) ||
+            !framebuffer.blend_rectangle(
+                mx,
+                my,
+                static_cast<std::uint16_t>(mw),
+                static_cast<std::uint16_t>(mh),
+                compat::Rgba8{12U, 14U, 22U, 250U})) {
+            return false;
+        }
+        if (!ui_renderer.draw_box(
+                framebuffer,
+                mx,
+                my,
+                static_cast<std::uint16_t>(mw),
+                static_cast<std::uint16_t>(mh),
+                palette)) {
+            return false;
+        }
+        const int m_pad = scale(10);
+        const int m_inner = std::max(1, mw - 2 * m_pad);
+        const auto title_font = fit_font(menu.modal_title(), m_inner, ui_renderer, framebuffer, 10U);
+        const auto body1_font = fit_font(menu.modal_line1(), m_inner, ui_renderer, framebuffer, 9U);
+        const auto body2_font = fit_font(menu.modal_line2(), m_inner, ui_renderer, framebuffer, 9U);
+
+        std::u8string_view modal_hint;
+        if (menu.modal() == CheatMenuModal::confirm_discard) {
+            modal_hint = swapped ? u8"B放棄  A繼續" : u8"A放棄  B繼續";
+        } else {
+            modal_hint = swapped ? u8"B確認  A取消" : u8"A確認  B取消";
+        }
+        const auto mhint_font = fit_font(modal_hint, m_inner, ui_renderer, framebuffer, 9U);
+        const int mhint_w = measure_utf8_width(
+            modal_hint, ui_renderer.font_metrics(framebuffer, mhint_font));
+
+        if (!ui_renderer.draw_text_utf8(
+                framebuffer, mx + m_pad, my + scale(10), menu.modal_title(), text_colors::selected, palette, title_font) ||
+            !ui_renderer.draw_text_utf8(
+                framebuffer, mx + m_pad, my + scale(29), menu.modal_line1(), text_colors::notice, palette, body1_font) ||
+            !ui_renderer.draw_text_utf8(
+                framebuffer, mx + m_pad, my + scale(44), menu.modal_line2(), text_colors::notice, palette, body2_font) ||
+            !ui_renderer.draw_text_utf8(
+                framebuffer,
+                mx + (mw - mhint_w) / 2,
+                my + scale(64),
+                modal_hint,
+                text_colors::selected,
+                palette,
+                mhint_font)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+}  // namespace openlegend::ui
