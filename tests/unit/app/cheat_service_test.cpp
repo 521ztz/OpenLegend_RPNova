@@ -126,6 +126,19 @@ struct LegacyGameRuntimeTestAccess {
         return runtime.save_asset_fingerprints_;
     }
 
+    static void begin_attributes(LegacyGameRuntime& runtime) {
+        auto* ranger = runtime.game_state_.ranger();
+        OL_CHECK(ranger != nullptr);
+        if (ranger == nullptr) {
+            return;
+        }
+        runtime.name_editor_.emplace(runtime.data_root_, input::NameInputMethod::modern);
+        runtime.name_editor_->handle_text_input(u8"張無忌");
+        runtime.attribute_controller_ =
+            std::make_unique<ui::NewGameAttributeController>(ranger->roles[0], runtime.random_);
+        runtime.view_ = LegacyGameView::attributes;
+    }
+
     static random::LegacyRandom random_copy(const LegacyGameRuntime& runtime) noexcept {
         return runtime.random_;
     }
@@ -2500,6 +2513,93 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
     }
 }
 
+void capture_phase4b2_screenshots_if_requested(const std::filesystem::path& data_root) {
+    const char* out_env = std::getenv("OPENLEGEND_PHASE4B2_SCREENSHOT_DIR");
+    if (out_env == nullptr || out_env[0] == '\0') {
+        return;
+    }
+    const std::filesystem::path out_dir{out_env};
+    std::filesystem::create_directories(out_dir);
+    TempDir tmp("openlegend_cheat_4b2_shots");
+    const auto save_dir = tmp.path / "save";
+    std::filesystem::create_directories(save_dir);
+
+    for (const auto& preset : render::display_resolution_presets()) {
+        const app::GameResolution res{preset.width, preset.height};
+        const std::string tag = std::to_string(res.width) + "x" + std::to_string(res.height);
+        app::LegacyGameRuntime runtime{data_root, save_dir, 12345U, res};
+        OL_CHECK(runtime.valid());
+        runtime.set_gamepad_prompt_mode(true, false);
+        Access::load_new_game_snapshot(runtime);
+
+        // 1. New game attributes screen (gamepad normal + BABERUTH).
+        Access::begin_attributes(runtime);
+        write_composited_ppm(out_dir / (tag + "_attrs_gamepad_normal.ppm"), runtime, res);
+        OL_CHECK(runtime.apply_new_game_baberuth_cheat());
+        write_composited_ppm(out_dir / (tag + "_attrs_gamepad_baberuth.ppm"), runtime, res);
+
+        // 2. Magics tab & modals.
+        OL_CHECK(Access::start_world(runtime));
+        auto* snap = Access::mutable_snapshot(runtime);
+        snap->ranger.header.set_team_member(1U, model::CharacterId{1});
+        snap->ranger.header.set_team_member(2U, model::CharacterId{2});
+        auto& role0 = snap->ranger.roles[0];
+        for (std::size_t s = 0U; s < model::role_word::magic_count; ++s) {
+            role0.magic_ids[s] = model::MagicId{0};
+            role0.magic_levels[s] = 0;
+        }
+        for (std::size_t s = 0U; s < 9U; ++s) {
+            role0.magic_ids[s] = model::MagicId{static_cast<std::int16_t>(s + 1U)};
+            role0.magic_levels[s] = static_cast<std::int64_t>(s * 100U);
+        }
+        for (std::size_t idx = 0U; idx < snap->ranger.items.size(); ++idx) {
+            const auto& item = snap->ranger.items[idx];
+            if (item.word(model::item_word::item_type) == 2 &&
+                item.word(model::item_word::magic_id) > 0 &&
+                item.word(model::item_word::need_experience) > 0) {
+                role0.practice_item = model::ItemId{static_cast<std::int16_t>(idx)};
+                role0.item_experience = 12;
+                break;
+            }
+        }
+
+        OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+        OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
+        // Move to slot 1 so rows show actions + learned magics cleanly.
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_magics_tab.ppm"), runtime, res);
+
+        // Slot actions modal.
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_magics_actions.ppm"), runtime, res);
+
+        // Edit magic level modal.
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_magics_level_modal.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+
+        // Magic picker list (from empty slot 10).
+        for (int i = 0; i < 9; ++i) {
+            static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        }
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_magics_picker.ppm"), runtime, res);
+
+        // 10-slot full warning modal.
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_magics_full_warn.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -2517,5 +2617,6 @@ int main() {
     test_magic_menu_ui_flows_and_picker_rules(data_root);
     test_magic_save_roundtrip_legacy_and_ngplus(data_root);
     capture_screenshots_if_requested(data_root);
+    capture_phase4b2_screenshots_if_requested(data_root);
     return openlegend::test::failures == 0 ? 0 : 1;
 }

@@ -751,6 +751,168 @@ void test_gamepad_delete_save_trigger() {
     OL_CHECK(title.screen() == openlegend::ui::TitleScreen::load_slots);
 }
 
+void test_attributes_baberuth_gamepad_and_keyboard(const std::filesystem::path& data_root) {
+    const auto save_root = std::filesystem::temp_directory_path() / "openlegend_baberuth_saves";
+    const auto backup_root = std::filesystem::temp_directory_path() / "openlegend_baberuth_backup";
+    std::filesystem::remove_all(save_root);
+    std::filesystem::remove_all(backup_root);
+
+    auto game = make_runtime(data_root, save_root);
+    OL_CHECK(game->valid());
+    LegacyGameRuntimeTestAccess::load_new_game_snapshot(*game);
+    // Outside attributes screen, apply_new_game_baberuth_cheat() must return false.
+    OL_CHECK(!game->awaiting_new_game_attributes());
+    OL_CHECK(!game->apply_new_game_baberuth_cheat());
+
+    LegacyGameRuntimeTestAccess::begin_attributes(*game);
+    OL_CHECK(game->awaiting_new_game_attributes());
+
+    const auto t0 = Clock::time_point{};
+    GamepadYesNoController pad;
+
+    // 1. X held BEFORE entering attributes screen must NOT trigger until released + pressed again.
+    pad.sync_prompt_mode(YesNoPromptMode::none, t0);
+    pad.set_attributes_roll_active(false);
+    OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t0).empty());
+    static_cast<void>(pad.take_special_actions());
+
+    pad.sync_prompt_mode(YesNoPromptMode::standard, t0 + std::chrono::milliseconds{10});
+    pad.set_attributes_roll_active(true);
+    OL_CHECK(pad.handle_button(GamepadButton::west, true, true, t0 + std::chrono::milliseconds{400}).empty());
+    OL_CHECK(pad.take_special_actions().empty());
+    OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t0 + std::chrono::milliseconds{420}).empty());
+
+    // 2. X pressed inside 300ms guard window is ignored and requires release + fresh press.
+    const auto t_enter = t0 + std::chrono::milliseconds{1000};
+    pad.sync_prompt_mode(YesNoPromptMode::none, t_enter - std::chrono::milliseconds{10});
+    pad.set_attributes_roll_active(false);
+    pad.sync_prompt_mode(YesNoPromptMode::standard, t_enter);
+    pad.set_attributes_roll_active(true);
+    OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t_enter + std::chrono::milliseconds{150}).empty());
+    OL_CHECK(pad.take_special_actions().empty());
+    // Still held past 300ms -> ignored.
+    OL_CHECK(pad.handle_button(GamepadButton::west, true, true, t_enter + std::chrono::milliseconds{400}).empty());
+    OL_CHECK(pad.take_special_actions().empty());
+    OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t_enter + std::chrono::milliseconds{420}).empty());
+
+    // 3. Fresh X press after 300ms emits apply_baberuth_attributes (and zero key actions -> no reroll).
+    const auto x_keys = pad.handle_button(GamepadButton::west, true, false, t_enter + std::chrono::milliseconds{500});
+    OL_CHECK(x_keys.empty());
+    const auto x_special = pad.take_special_actions();
+    OL_CHECK(x_special.size() == 1U &&
+             x_special[0] == openlegend::input::GamepadSpecialAction::apply_baberuth_attributes);
+    // Repeat while held must NOT re-emit.
+    OL_CHECK(pad.handle_button(GamepadButton::west, true, true, t_enter + std::chrono::milliseconds{600}).empty());
+    OL_CHECK(pad.take_special_actions().empty());
+    OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t_enter + std::chrono::milliseconds{650}).empty());
+
+    // Apply via runtime and verify exact BABERUTH stats + no backup created.
+    OL_CHECK(game->apply_new_game_baberuth_cheat());
+    const auto* ranger = game->game_state().ranger();
+    OL_CHECK(ranger != nullptr);
+    const auto& p = ranger->roles[0];
+    OL_CHECK(p.mp_type == 2);
+    OL_CHECK(p.maximum_mp == 40);
+    OL_CHECK(p.maximum_hp == 50);
+    OL_CHECK(p.iq == 100);
+    OL_CHECK(p.increased_life == 10);
+    OL_CHECK(p.attack == 30 && p.defence == 30 && p.speed == 30);
+    OL_CHECK(LegacyGameRuntimeTestAccess::attribute_controller(*game)->cheat_active());
+    OL_CHECK(!std::filesystem::exists(backup_root));
+
+    // 4. B rerolls and clears cheat_active_; A accepts.
+    const auto b_keys = pad.handle_button(GamepadButton::east, true, false, t_enter + std::chrono::milliseconds{700});
+    OL_CHECK(has_pulse(b_keys, HostKey::n));
+    static_cast<void>(game->handle_key(host_key_to_legacy_key(b_keys[0].key), false, false));
+    OL_CHECK(!LegacyGameRuntimeTestAccess::attribute_controller(*game)->cheat_active());
+    OL_CHECK(pad.handle_button(GamepadButton::east, false, false, t_enter + std::chrono::milliseconds{720}).empty());
+
+    // 5. swap_ab = true: B (east) accepts, A (south) rerolls, X (west) STILL applies BABERUTH!
+    pad.set_swap_ab(true);
+    const auto x_swapped = pad.handle_button(GamepadButton::west, true, false, t_enter + std::chrono::milliseconds{800});
+    OL_CHECK(x_swapped.empty());
+    const auto x_swapped_special = pad.take_special_actions();
+    OL_CHECK(x_swapped_special.size() == 1U &&
+             x_swapped_special[0] == openlegend::input::GamepadSpecialAction::apply_baberuth_attributes);
+    OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t_enter + std::chrono::milliseconds{820}).empty());
+    OL_CHECK(game->apply_new_game_baberuth_cheat());
+    OL_CHECK(LegacyGameRuntimeTestAccess::attribute_controller(*game)->cheat_active());
+
+    const auto swapped_reroll = pad.handle_button(GamepadButton::south, true, false, t_enter + std::chrono::milliseconds{850});
+    OL_CHECK(has_pulse(swapped_reroll, HostKey::n));
+    static_cast<void>(game->handle_key(host_key_to_legacy_key(swapped_reroll[0].key), false, false));
+    OL_CHECK(!LegacyGameRuntimeTestAccess::attribute_controller(*game)->cheat_active());
+    OL_CHECK(pad.handle_button(GamepadButton::south, false, false, t_enter + std::chrono::milliseconds{870}).empty());
+
+    // 6. Keyboard BABERUTH typing sequence still works identically.
+    for (const char ch : std::string_view{"BABERUTH"}) {
+        static_cast<void>(game->handle_key(static_cast<std::uint8_t>(ch), false, false));
+    }
+    OL_CHECK(LegacyGameRuntimeTestAccess::attribute_controller(*game)->cheat_active());
+
+    // 7. Other screens: X on scene Y/N question must NOT emit apply_baberuth_attributes;
+    //    X on world/scene emits toggle_status_items; X on save list sends 'D'.
+    pad.sync_prompt_mode(YesNoPromptMode::none, t_enter + std::chrono::milliseconds{900});
+    pad.set_attributes_roll_active(false);
+    pad.set_save_list_active(true);
+    OL_CHECK(has_pulse(pad.handle_button(GamepadButton::west, true, false, t_enter + std::chrono::milliseconds{920}), HostKey::d));
+    OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t_enter + std::chrono::milliseconds{940}).empty());
+    pad.set_save_list_active(false);
+    OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t_enter + std::chrono::milliseconds{960}).empty());
+    const auto world_x = pad.take_special_actions();
+    OL_CHECK(world_x.size() == 1U &&
+             world_x[0] == openlegend::input::GamepadSpecialAction::toggle_status_items);
+    OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t_enter + std::chrono::milliseconds{980}).empty());
+    pad.sync_prompt_mode(YesNoPromptMode::standard, t_enter + std::chrono::milliseconds{1000});
+    OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t_enter + std::chrono::milliseconds{1400}).empty());
+    OL_CHECK(pad.take_special_actions().empty());
+
+    // 8. Accept via swapped B (east).
+    pad.set_attributes_roll_active(true);
+    const auto swapped_accept = pad.handle_button(GamepadButton::east, true, false, t_enter + std::chrono::milliseconds{1500});
+    OL_CHECK(has_pulse(swapped_accept, HostKey::y));
+    static_cast<void>(game->handle_key(host_key_to_legacy_key(swapped_accept[0].key), false, false));
+
+    // 9. Verify "X：密技屬性" hint is rendered ONLY in gamepad modes (diff in y >= 176).
+    auto& basic_ui = LegacyGameRuntimeTestAccess::basic_ui_renderer(*game);
+    const auto& palette = LegacyGameRuntimeTestAccess::palette(*game);
+    const auto name_big5 = openlegend::text::encode_big5(u8"張無忌");
+    OL_CHECK(name_big5.has_value());
+    openlegend::render::IndexedFramebuffer fb_kb;
+    openlegend::render::IndexedFramebuffer fb_ab;
+    openlegend::render::IndexedFramebuffer fb_ba;
+    fb_kb.set_palette(palette);
+    fb_ab.set_palette(palette);
+    fb_ba.set_palette(palette);
+    basic_ui.set_yes_no_prompt_style(YesNoPromptStyle::keyboard);
+    OL_CHECK(basic_ui.render_attributes(p, *name_big5, fb_kb));
+    basic_ui.set_yes_no_prompt_style(YesNoPromptStyle::gamepad_ab);
+    OL_CHECK(basic_ui.render_attributes(p, *name_big5, fb_ab));
+    basic_ui.set_yes_no_prompt_style(YesNoPromptStyle::gamepad_ba);
+    OL_CHECK(basic_ui.render_attributes(p, *name_big5, fb_ba));
+    bool ab_has_hint_pixels = false;
+    bool ba_matches_ab_hint = true;
+    const auto kb_px = fb_kb.pixels();
+    const auto ab_px = fb_ab.pixels();
+    const auto ba_px = fb_ba.pixels();
+    for (int y = 176; y < 200; ++y) {
+        for (int x = 0; x < 320; ++x) {
+            const auto idx = static_cast<std::size_t>(y * 320 + x);
+            if (ab_px[idx] != kb_px[idx]) {
+                ab_has_hint_pixels = true;
+            }
+            if (ba_px[idx] != ab_px[idx]) {
+                ba_matches_ab_hint = false;
+            }
+        }
+    }
+    OL_CHECK(ab_has_hint_pixels);
+    OL_CHECK(ba_matches_ab_hint);
+
+    std::filesystem::remove_all(save_root);
+    std::filesystem::remove_all(backup_root);
+}
+
 }  // namespace
 
 int main() {
@@ -761,5 +923,6 @@ int main() {
     const auto data_root = openlegend::test::game_data_root();
     test_all_nine_yes_no_locations(data_root);
     test_prompt_text_and_rendering(data_root);
+    test_attributes_baberuth_gamepad_and_keyboard(data_root);
     return openlegend::test::failures == 0 ? 0 : 1;
 }
