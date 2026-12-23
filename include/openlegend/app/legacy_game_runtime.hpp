@@ -325,6 +325,10 @@ public:
 
     NODISCARD bool awaiting_yes_no() const noexcept;
 
+    NODISCARD bool awaiting_new_game_attributes() const noexcept;
+
+    bool apply_new_game_baberuth_cheat();
+
     NODISCARD input::MoveProbeResult probe_movement_step(
         input::GridDirection direction) const noexcept;
 

@@ -60,6 +60,13 @@ compat::HostKey GamepadYesNoController::normal_key_for_button(
     }
 }
 
+void GamepadYesNoController::set_attributes_roll_active(const bool active) noexcept {
+    if (active && !attributes_roll_active_) {
+        require_release_mask_ |= held_buttons_mask_;
+    }
+    attributes_roll_active_ = active;
+}
+
 void GamepadYesNoController::sync_prompt_mode(
     const YesNoPromptMode mode,
     const std::chrono::steady_clock::time_point now) noexcept {
@@ -175,6 +182,10 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
     }
 
     if (mode_ == YesNoPromptMode::standard) {
+        if (attributes_roll_active_ && button == compat::GamepadButton::west) {
+            special_actions_.push_back(GamepadSpecialAction::apply_baberuth_attributes);
+            return actions;
+        }
         if (button == confirm_button()) {
             actions.push_back(GamepadKeyAction{compat::HostKey::y, true, false});
             actions.push_back(GamepadKeyAction{compat::HostKey::y, false, false});
@@ -254,6 +265,7 @@ std::optional<std::chrono::nanoseconds> GamepadYesNoController::time_until_hold_
 
 void GamepadYesNoController::reset() noexcept {
     save_list_active_ = false;
+    attributes_roll_active_ = false;
     paging_active_ = false;
     minimap_open_ = false;
     dpad_8way_walking_ = false;

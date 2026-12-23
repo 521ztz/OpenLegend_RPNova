@@ -22,6 +22,8 @@ public:
 
     NODISCARD AttributeRollStatus handle_key(std::uint8_t translated_key);
 
+    void apply_baberuth_cheat();
+
     NODISCARD bool cheat_active() const noexcept { return cheat_active_; }
 
 private:

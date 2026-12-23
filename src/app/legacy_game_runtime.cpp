@@ -1311,6 +1311,20 @@ bool LegacyGameRuntime::awaiting_yes_no() const noexcept {
     return false;
 }
 
+bool LegacyGameRuntime::awaiting_new_game_attributes() const noexcept {
+    return !translated_key_input_blocked() &&
+        view_ == LegacyGameView::attributes &&
+        attribute_controller_ != nullptr;
+}
+
+bool LegacyGameRuntime::apply_new_game_baberuth_cheat() {
+    if (!awaiting_new_game_attributes()) {
+        return false;
+    }
+    attribute_controller_->apply_baberuth_cheat();
+    return true;
+}
+
 input::MoveProbeResult LegacyGameRuntime::probe_movement_step(
     const input::GridDirection direction) const noexcept {
     if (view_ == LegacyGameView::scene && scene_session_ != nullptr) {

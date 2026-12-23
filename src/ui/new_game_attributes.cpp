@@ -33,6 +33,12 @@ AttributeRollStatus NewGameAttributeController::handle_key(
     return AttributeRollStatus::choosing;
 }
 
+void NewGameAttributeController::apply_baberuth_cheat() {
+    model::apply_baberuth_attributes(protagonist_);
+    cheat_active_ = true;
+    key_history_.fill(0U);
+}
+
 void NewGameAttributeController::reroll() {
     model::roll_protagonist_attributes(protagonist_, random_);
     cheat_active_ = false;

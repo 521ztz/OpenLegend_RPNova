@@ -334,12 +334,23 @@ bool BasicUiRenderer::render_attributes(
     constexpr auto kCombinedMpTypeOffset = -13;
     const auto combined_mp_type =
         protagonist.word(model::role_word::mp_type) == 2;
-    return draw_text_utf8(
-        framebuffer,
-        kSexualColumnX + (combined_mp_type ? kCombinedMpTypeOffset : 0),
-        kSexualRowY,
-        sexual_line,
-        text_colors::attribute_normal);
+    if (!draw_text_utf8(
+            framebuffer,
+            kSexualColumnX + (combined_mp_type ? kCombinedMpTypeOffset : 0),
+            kSexualRowY,
+            sexual_line,
+            text_colors::attribute_normal)) {
+        return false;
+    }
+    if (gamepad_prompt) {
+        return draw_text_utf8(
+            framebuffer,
+            116,
+            178,
+            u8"X：密技屬性",
+            text_colors::attribute_question);
+    }
+    return true;
 }
 
 bool BasicUiRenderer::render_game_menu_main(

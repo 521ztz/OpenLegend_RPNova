@@ -102,6 +102,7 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
     dpad_8way_active_ = next_dpad_8way;
 
     gamepad_yes_no_.set_save_list_active(game_.save_list_active());
+    gamepad_yes_no_.set_attributes_roll_active(game_.awaiting_new_game_attributes());
     gamepad_yes_no_.set_paging_active(game_.gamepad_paging_active());
     gamepad_yes_no_.set_minimap_open(game_.world_minimap_open());
     gamepad_yes_no_.set_dpad_8way_walking(dpad_8way_active_);
@@ -253,6 +254,11 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
                 "gamepad select long-press view=" +
                 std::to_string(static_cast<int>(game_.view())) +
                 " opened=" + (game_.open_cheat_menu() ? "true" : "false"));
+            break;
+        case input::GamepadSpecialAction::apply_baberuth_attributes:
+            diagnostics::log_info(
+                "gamepad X baberuth attributes applied=" +
+                std::string{game_.apply_new_game_baberuth_cheat() ? "true" : "false"});
             break;
         case input::GamepadSpecialAction::none:
             break;
