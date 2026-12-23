@@ -281,6 +281,14 @@ target_include_directories(openlegend_battle_enemy_roles_tests PRIVATE ${CMAKE_C
 target_link_libraries(openlegend_battle_enemy_roles_tests PRIVATE openlegend_battle openlegend_persistence)
 add_test(NAME openlegend.battle.enemy_roles COMMAND openlegend_battle_enemy_roles_tests)
 
+add_executable(openlegend_battle_assist_tests unit/battle/battle_assist_test.cpp)
+target_include_directories(openlegend_battle_assist_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(
+    openlegend_battle_assist_tests
+    PRIVATE openlegend_app openlegend_battle openlegend_compat openlegend_input openlegend_model openlegend_persistence openlegend_render openlegend_scene openlegend_world openlegend_ui
+)
+add_test(NAME openlegend.battle.assist COMMAND openlegend_battle_assist_tests)
+
 add_executable(openlegend_ngplus_session_tests unit/battle/ngplus_session_test.cpp)
 target_compile_definitions(
     openlegend_ngplus_session_tests
@@ -351,6 +359,7 @@ set_tests_properties(
     openlegend.persistence.toml_snapshots
     openlegend.persistence.toml_slots
     openlegend.battle.enemy_roles
+    openlegend.battle.assist
     openlegend.battle.ngplus_session
     PROPERTIES ENVIRONMENT "OPENLEGEND_GAME_DATA_ROOT=${OPENLEGEND_GAME_DATA_ROOT}"
 )

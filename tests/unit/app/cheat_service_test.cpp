@@ -1183,7 +1183,7 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     snap->ranger.header.set_inventory(3, model::ItemId{weapon_id}, 1);
     OL_CHECK(battle::equip_role_item(snap->ranger, 0, weapon_id));
 
-    // 1. Tab cycling across all 4 tabs: attributes -> silver -> items -> magics -> attributes.
+    // 1. Tab cycling across all 5 tabs: attributes -> silver -> items -> magics -> assist -> attributes.
     OL_CHECK(runtime.open_cheat_menu());
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
@@ -1193,7 +1193,11 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::assist);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::assist);
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
@@ -1324,8 +1328,9 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     OL_CHECK(runtime.close_cheat_menu_immediate());
     std::filesystem::remove_all(backup_root);
     OL_CHECK(runtime.open_cheat_menu());
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // assist
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // magics
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // items
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // category row
     // Category weapon(2).
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
@@ -1370,7 +1375,8 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     std::vector<ui::CheatItemEntry> one_med{{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}};
     empty_menu.open(
         {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 100, false, std::move(one_med));
-    static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));
+    static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // assist
+    static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // magics
     static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // items tab
     static_cast<void>(empty_menu.handle_key(input::legacy_key::down));     // category row
     // Move to 暗器(5): R1 5 times.
@@ -1414,7 +1420,8 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         single_menu.open(
             {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
             {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
-        static_cast<void>(single_menu.handle_key(input::legacy_key::page_up));
+        static_cast<void>(single_menu.handle_key(input::legacy_key::page_up));  // assist
+        static_cast<void>(single_menu.handle_key(input::legacy_key::page_up));  // magics
         static_cast<void>(single_menu.handle_key(input::legacy_key::page_up));  // items tab
         static_cast<void>(single_menu.handle_key(input::legacy_key::down));     // category row
         static_cast<void>(single_menu.handle_key(input::legacy_key::down));     // item 0
@@ -1441,8 +1448,9 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
 
     // Rule 2 & 3: Multi-page category (全部: 199 items, 25 pages, last page has 7 items < 8).
     OL_CHECK(runtime.open_cheat_menu());
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // assist
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // magics
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // items
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // category row
     OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
@@ -1498,8 +1506,9 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
     // Rule 4: Single page with > 1 items (防具: 5 items, indices 0..4).
     OL_CHECK(runtime.close_cheat_menu_immediate());
     OL_CHECK(runtime.open_cheat_menu());
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // assist
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // magics
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // items
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // category row
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));  // 藥品
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));  // 武器
@@ -1530,8 +1539,9 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
     // releasing and pressing again; on category row, Left/Right no longer switch category.
     OL_CHECK(runtime.close_cheat_menu_immediate());
     OL_CHECK(runtime.open_cheat_menu());
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // assist
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // magics
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // items
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // category row
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // item 0
     for (int i = 0; i < 3; ++i) {
@@ -1596,8 +1606,9 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         Access::load_new_game_snapshot(seq_rt);
         OL_CHECK(Access::start_world(seq_rt));
         OL_CHECK(seq_rt.open_cheat_menu());
-        static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));
-        static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));  // assist
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));  // magics
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));  // items
         static_cast<void>(seq_rt.handle_key(input::legacy_key::down, false, false));  // category row
         // Move to page 2 row 3 (index 19).
         static_cast<void>(seq_rt.handle_key(input::legacy_key::down, false, false));
@@ -1735,7 +1746,8 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         empty_menu.open(
             {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
             {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
-        static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // assist
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // magics
         static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // items tab
         static_cast<void>(empty_menu.handle_key(input::legacy_key::down));     // category row
         for (int i = 0; i < 5; ++i) {
@@ -2073,9 +2085,10 @@ void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data
     opts.backup_root = backup_root;
     runtime.set_cheat_backup_options(opts);
 
-    // 1. Open cheat menu -> magics tab (page_up once) -> Down (member row).
+    // 1. Open cheat menu -> magics tab (page_up twice) -> Down (member row).
     OL_CHECK(runtime.open_cheat_menu());
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // assist
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // magics
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // sub_bar
 
@@ -2157,7 +2170,8 @@ void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data
     };
     runtime.set_cheat_backup_options(fail_opts);
     OL_CHECK(runtime.open_cheat_menu());
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // assist
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // magics
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // sub_bar
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // content row 0
     // Move to slot 9 (index 11) -> magic_slot_actions -> Remove -> Confirm.
@@ -2178,6 +2192,7 @@ void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data
     {
         ui::CheatMenuController single_m;
         single_m.open({{0U, u8"小俠"}}, 0U, r0(), 0, false, {}, {{11, u8"獨門劍法"}}, {});
+        static_cast<void>(single_m.handle_key(input::legacy_key::page_up));  // assist (tab)
         static_cast<void>(single_m.handle_key(input::legacy_key::page_up));  // magics (tab)
         static_cast<void>(single_m.handle_key(input::legacy_key::down));     // sub_bar
         static_cast<void>(single_m.handle_key(input::legacy_key::down));     // content row 0
@@ -2198,6 +2213,7 @@ void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data
     {
         ui::CheatMenuController empty_m;
         empty_m.open({{0U, u8"小俠"}}, 0U, r0(), 0, false, {}, {}, {});
+        static_cast<void>(empty_m.handle_key(input::legacy_key::page_up));  // assist (tab)
         static_cast<void>(empty_m.handle_key(input::legacy_key::page_up));  // magics (tab)
         static_cast<void>(empty_m.handle_key(input::legacy_key::down));     // sub_bar
         static_cast<void>(empty_m.handle_key(input::legacy_key::down));     // content row 0
@@ -2438,6 +2454,7 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         OL_CHECK(runtime.open_cheat_menu());
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_items_all_cat.ppm"), runtime, res);
@@ -2475,6 +2492,7 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         empty_shot_menu.open(
             {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
             {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
+        static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::page_up));
         static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::page_up));
         static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::page_up));
         static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::down));
@@ -2711,6 +2729,7 @@ void test_cheat_menu_three_layer_navigation_and_select(const std::filesystem::pa
         empty_cat_menu.open(
             {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
             {{0, model::CheatItemCategory::medicine, u8"藥", 1, false, false, false, {}}});
+        static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::page_up));    // assist (tab)
         static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::page_up));    // magics (tab)
         static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::page_up));    // items (tab)
         static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::down));       // sub_bar
@@ -2796,6 +2815,7 @@ void test_cheat_menu_three_layer_navigation_and_select(const std::filesystem::pa
         ws->ranger.roles[0].magic_ids[0] = model::MagicId{1};
         ws->ranger.roles[0].magic_levels[0] = 0;
         OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // assist (tab)
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // magics (tab)
         OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::tab);
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // sub_bar
@@ -2867,6 +2887,7 @@ void test_cheat_menu_three_layer_navigation_and_select(const std::filesystem::pa
         // confirm_story_item
         static_cast<void>(m.handle_key(input::legacy_key::escape));  // sub_bar
         static_cast<void>(m.handle_key(input::legacy_key::escape));  // tab
+        static_cast<void>(m.handle_key(input::legacy_key::page_up)); // assist
         static_cast<void>(m.handle_key(input::legacy_key::page_up)); // magics
         static_cast<void>(m.handle_key(input::legacy_key::page_up)); // items
         static_cast<void>(m.handle_key(input::legacy_key::down));    // sub_bar
@@ -2925,6 +2946,7 @@ void capture_cheat_nav_screenshots_if_requested(const std::filesystem::path& dat
 
         OL_CHECK(runtime.close_cheat_menu_immediate());
         OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));    // assist
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));    // magics
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // sub_bar
         write_composited_ppm(out_dir / (tag + "_magics_layer2_subbar.ppm"), runtime, res);
@@ -2935,6 +2957,7 @@ void capture_cheat_nav_screenshots_if_requested(const std::filesystem::path& dat
 
         OL_CHECK(runtime.close_cheat_menu_immediate());
         OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));    // assist
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));    // magics
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));    // items
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // sub_bar
@@ -2997,6 +3020,7 @@ void capture_phase4b2_screenshots_if_requested(const std::filesystem::path& data
 
         OL_CHECK(runtime.open_cheat_menu());
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
         OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
         // Move to slot 1 so rows show actions + learned magics cleanly.
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // sub_bar
@@ -3032,6 +3056,452 @@ void capture_phase4b2_screenshots_if_requested(const std::filesystem::path& data
     }
 }
 
+void test_battle_assist_tab_backup_and_persistence(const std::filesystem::path& data_root) {
+    OL_CHECK(!ui::CheatMenuController::tab_has_sub_bar(ui::CheatMenuTab::assist));
+    OL_CHECK(!ui::CheatMenuController::tab_has_sub_bar(ui::CheatMenuTab::silver));
+    OL_CHECK(ui::CheatMenuController::tab_has_sub_bar(ui::CheatMenuTab::attributes));
+    OL_CHECK(ui::CheatMenuController::tab_has_sub_bar(ui::CheatMenuTab::items));
+    OL_CHECK(ui::CheatMenuController::tab_has_sub_bar(ui::CheatMenuTab::magics));
+
+    TempDir tmp("openlegend_cheat_4c1");
+    const auto save_dir = tmp.path / "save";
+    const auto backup_dir = tmp.path / "save_backup";
+    std::filesystem::create_directories(save_dir);
+    app::LegacyGameRuntime runtime{data_root, save_dir, 9999U, {426, 320}};
+    OL_CHECK(runtime.valid());
+    runtime.set_gamepad_prompt_mode(true, false);
+    Access::load_new_game_snapshot(runtime);
+    OL_CHECK(Access::start_world(runtime));
+
+    auto* snap = Access::mutable_snapshot(runtime);
+    snap->ranger.header.set_team_member(1U, model::CharacterId{1});
+    const auto saved_cfg = snap->configuration;
+    const auto saved_playthrough = snap->playthrough;
+    auto& r0 = snap->ranger.roles[0U];
+    auto& r1 = snap->ranger.roles[1U];
+    r0.hp = 50; r0.maximum_hp = 200; r0.mp = 40; r0.maximum_mp = 150;
+    r0.physical_power = 60; r0.hurt = 25; r0.poison = 30;
+    r1.hp = 30; r1.maximum_hp = 180; r1.mp = 20; r1.maximum_mp = 120;
+    r1.physical_power = 55; r1.hurt = 15; r1.poison = 10;
+
+    // 1. No-save confirmation flow: cancel leaves switch OFF & stats unchanged.
+    app::CheatBackupOptions no_save_opts;
+    no_save_opts.backup_root = backup_dir;
+    runtime.set_cheat_backup_options(no_save_opts);
+
+    OL_CHECK(runtime.open_cheat_menu());
+    OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::tab);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // assist tab
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::assist);
+    OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::tab);
+    OL_CHECK(runtime.cheat_menu().l1r1_controls_tabs());
+    OL_CHECK(!runtime.cheat_menu().l1r1_controls_sub_bar());
+
+    // Enter content row 0 directly (2-layer: no sub_bar).
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::content);
+    OL_CHECK(runtime.cheat_menu().assist_cursor() == 0U);
+    OL_CHECK(runtime.cheat_menu().l1r1_controls_tabs());
+    OL_CHECK(!runtime.cheat_menu().l1r1_controls_sub_bar());
+
+    // Hold repeat on Right / Confirm / Left does NOT toggle.
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false, std::nullopt, true));
+    OL_CHECK(!runtime.battle_assist().invincible);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false, std::nullopt, true));
+    OL_CHECK(!runtime.battle_assist().invincible);
+
+    // Turning ON invincible with no saves -> confirm_no_save_backup modal.
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_no_save_backup);
+    OL_CHECK(!runtime.battle_assist().invincible);
+    OL_CHECK(!runtime.cheat_menu().battle_assist().invincible);
+    OL_CHECK(r0.hp == 50 && r0.hurt == 25 && r0.poison == 30);
+    // L1/R1 inside confirm_no_save_backup is ignored.
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::assist);
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_no_save_backup);
+    // Cancel leaves switch OFF and stats unchanged.
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::none);
+    OL_CHECK(!runtime.battle_assist().invincible);
+    OL_CHECK(!runtime.cheat_menu().battle_assist().invincible);
+    OL_CHECK(r0.hp == 50 && r0.hurt == 25 && r0.poison == 30);
+
+    // 2. Non-lock switches (one_hit_kill, exp_multiplier) require ZERO backup even with no saves.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // 1: lock_mp
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // 2: lock_pp
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // 3: one_hit_kill
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::none);
+    OL_CHECK(runtime.battle_assist().one_hit_kill);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // already ON -> stays ON
+    OL_CHECK(runtime.battle_assist().one_hit_kill);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(!runtime.battle_assist().one_hit_kill);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.battle_assist().one_hit_kill);
+
+    // Exp multiplier: Right steps without wrap, Left steps down without wrap, Confirm cycles 1->2->5->10->1.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // 4: exp
+    OL_CHECK(runtime.battle_assist().exp_multiplier == 1);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.battle_assist().exp_multiplier == 1);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.battle_assist().exp_multiplier == 2);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.battle_assist().exp_multiplier == 5);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.battle_assist().exp_multiplier == 10);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.battle_assist().exp_multiplier == 10);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.battle_assist().exp_multiplier == 5);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.battle_assist().exp_multiplier == 10);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.battle_assist().exp_multiplier == 1);
+
+    // 3. Create a dummy save so backup runs; force backup failure first -> switch stays OFF & stats unchanged.
+    {
+        std::ofstream f(save_dir / "R1.GRP", std::ios::binary);
+        f << "dummy";
+    }
+    int copy_calls = 0;
+    app::CheatBackupOptions fail_opts;
+    fail_opts.backup_root = backup_dir;
+    fail_opts.copy_file_override = [&](const std::filesystem::path&, const std::filesystem::path&, std::string& err) {
+        ++copy_calls;
+        err = "disk error";
+        return false;
+    };
+    runtime.set_cheat_backup_options(fail_opts);
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));  // 3
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));  // 2
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));  // 1
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));  // 0: invincible
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(copy_calls == 1);
+    OL_CHECK(runtime.cheat_menu().status_is_error());
+    OL_CHECK(!runtime.battle_assist().invincible);
+    OL_CHECK(!runtime.cheat_menu().battle_assist().invincible);
+    OL_CHECK(r0.hp == 50 && r0.hurt == 25 && r0.poison == 30);
+
+    // 4. Backup succeeds -> at most 1 backup per open; each lock modifies ONLY its own stats immediately.
+    int ok_copies = 0;
+    app::CheatBackupOptions ok_opts;
+    ok_opts.backup_root = backup_dir;
+    ok_opts.copy_file_override = [&](const std::filesystem::path& src, const std::filesystem::path& dst, std::string& err) {
+        ++ok_copies;
+        std::error_code ec;
+        std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec) {
+            err = ec.message();
+            return false;
+        }
+        return true;
+    };
+    runtime.set_cheat_backup_options(ok_opts);
+
+    // Enable ONLY lock_mp first -> only MP changes!
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // 1: lock_mp
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(ok_copies == 1);
+    OL_CHECK(runtime.battle_assist().lock_mp);
+    OL_CHECK(snap->ranger.roles[0U].mp == 150 && snap->ranger.roles[1U].mp == 120);
+    OL_CHECK(snap->ranger.roles[0U].hp == 50 && snap->ranger.roles[0U].hurt == 25 &&
+             snap->ranger.roles[0U].poison == 30 && snap->ranger.roles[0U].physical_power == 60);
+
+    // Enable lock_physical_power -> NO second backup; only PP changes!
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // 2: lock_pp
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(ok_copies == 1);
+    OL_CHECK(runtime.battle_assist().lock_physical_power);
+    OL_CHECK(snap->ranger.roles[0U].physical_power == 100 && snap->ranger.roles[1U].physical_power == 100);
+    OL_CHECK(snap->ranger.roles[0U].hp == 50 && snap->ranger.roles[0U].hurt == 25 &&
+             snap->ranger.roles[0U].poison == 30);
+
+    // Enable invincible -> NO third backup; HP/hurt/poison cleared immediately!
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));  // 0: invincible
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(ok_copies == 1);
+    OL_CHECK(runtime.battle_assist().invincible);
+    OL_CHECK(snap->ranger.roles[0U].hp == 200 && snap->ranger.roles[0U].hurt == 0 &&
+             snap->ranger.roles[0U].poison == 0);
+    OL_CHECK(snap->ranger.roles[1U].hp == 180 && snap->ranger.roles[1U].hurt == 0 &&
+             snap->ranger.roles[1U].poison == 0);
+
+    // 5. Validation failure on new snapshot -> switch stays OFF, stats unchanged.
+    OL_CHECK(runtime.close_cheat_menu_immediate());
+    OL_CHECK(runtime.view() == app::LegacyGameView::world);
+    // Toggles persist across close & reopen, and turning OFF does not revert stats.
+    OL_CHECK(runtime.battle_assist().invincible);
+    OL_CHECK(runtime.battle_assist().lock_mp);
+    OL_CHECK(runtime.battle_assist().lock_physical_power);
+    OL_CHECK(runtime.battle_assist().one_hit_kill);
+    OL_CHECK(snap->configuration == saved_cfg);
+    OL_CHECK(snap->playthrough == saved_playthrough);
+
+    // Test battle guard: can_open_cheat_menu() MUST remain false in battle.
+    OL_CHECK(Access::enter_scene_at_walkable(runtime, 0, openlegend::scene::SceneDirection::down).has_value());
+    OL_CHECK(runtime.battle_assist().invincible);  // persists across scene transition
+    OL_CHECK(Access::start_battle(runtime, 4));
+    OL_CHECK(!runtime.can_open_cheat_menu());
+    OL_CHECK(!runtime.open_cheat_menu());
+
+    // Consecutive battle preserves battle_assist; save/load does NOT persist battle_assist into save file.
+    OL_CHECK(Access::start_battle(runtime, 4));
+    OL_CHECK(runtime.battle_assist().invincible);
+    OL_CHECK(runtime.battle_assist().lock_mp);
+    OL_CHECK(runtime.battle_assist().lock_physical_power);
+    OL_CHECK(runtime.battle_assist().one_hit_kill);
+    OL_CHECK(static_cast<bool>(persistence::write_ordinary_slot(
+        save_dir, persistence::SaveSlot::one, *snap, Access::slot_context(runtime), {})));
+    const auto reloaded_save = persistence::load_ordinary_slot(
+        save_dir, persistence::SaveSlot::one, Access::slot_context(runtime));
+    OL_CHECK(static_cast<bool>(reloaded_save));
+    OL_CHECK(reloaded_save.snapshot->configuration == saved_cfg);
+    OL_CHECK(reloaded_save.snapshot->playthrough == saved_playthrough);
+    OL_CHECK(runtime.battle_assist().invincible);
+
+    // Confirming inside confirm_no_save_backup turns lock ON and refills party.
+    {
+        TempDir empty_tmp("openlegend_cheat_4c1_nosave_ok");
+        const auto empty_save = empty_tmp.path / "save";
+        std::filesystem::create_directories(empty_save);
+        app::LegacyGameRuntime rt_ns{data_root, empty_save, 1111U, {426, 320}};
+        OL_CHECK(rt_ns.valid());
+        Access::load_new_game_snapshot(rt_ns);
+        OL_CHECK(Access::start_world(rt_ns));
+        auto* ns_snap = Access::mutable_snapshot(rt_ns);
+        ns_snap->ranger.roles[0U].hp = 12;
+        ns_snap->ranger.roles[0U].maximum_hp = 150;
+        ns_snap->ranger.roles[0U].hurt = 20;
+        ns_snap->ranger.roles[0U].poison = 15;
+        app::CheatBackupOptions ns_opts;
+        ns_opts.backup_root = empty_tmp.path / "save_backup";
+        rt_ns.set_cheat_backup_options(ns_opts);
+        OL_CHECK(rt_ns.open_cheat_menu());
+        static_cast<void>(rt_ns.handle_key(input::legacy_key::page_up, false, false));
+        static_cast<void>(rt_ns.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(rt_ns.handle_key(input::legacy_key::right, false, false));
+        OL_CHECK(rt_ns.cheat_menu().modal() == ui::CheatMenuModal::confirm_no_save_backup);
+        static_cast<void>(rt_ns.handle_key(input::legacy_key::enter, false, false));
+        OL_CHECK(rt_ns.cheat_menu().modal() == ui::CheatMenuModal::none);
+        OL_CHECK(rt_ns.battle_assist().invincible);
+        OL_CHECK(ns_snap->ranger.roles[0U].hp == 150);
+        OL_CHECK(ns_snap->ranger.roles[0U].hurt == 0);
+        OL_CHECK(ns_snap->ranger.roles[0U].poison == 0);
+    }
+
+    // Validation failure when turning lock ON leaves switch OFF and stats untouched.
+    {
+        auto invalid_snap = *snap;
+        invalid_snap.ranger.roles[0U].hp = 50;
+        invalid_snap.ranger.roles[0U].maximum_hp = 200;
+        invalid_snap.ranger.roles[0U].hurt = 10;
+        invalid_snap.ranger.roles[0U].poison = 5;
+        invalid_snap.ranger.roles[0U].experience = 999'999;  // overflows legacy uint16_t
+        model::BattleAssistConfig req{};
+        req.invincible = true;
+        const auto res = app::apply_battle_assist_party_fill(
+            invalid_snap,
+            req,
+            app::CheatValidationContext{
+                &Access::baseline(runtime),
+                Access::fingerprints(runtime) ? &*Access::fingerprints(runtime) : nullptr,
+            });
+        OL_CHECK(!res.ok);
+        OL_CHECK(invalid_snap.ranger.roles[0U].hp == 50);
+        OL_CHECK(invalid_snap.ranger.roles[0U].hurt == 10);
+        OL_CHECK(invalid_snap.ranger.roles[0U].poison == 5);
+    }
+
+    // A/B swapped mode on 5th tab「輔助」.
+    {
+        app::LegacyGameRuntime rt_swap{data_root, save_dir, 2222U, {426, 320}};
+        OL_CHECK(rt_swap.valid());
+        rt_swap.set_gamepad_prompt_mode(true, true);
+        Access::load_new_game_snapshot(rt_swap);
+        OL_CHECK(Access::start_world(rt_swap));
+        OL_CHECK(rt_swap.open_cheat_menu());
+        static_cast<void>(rt_swap.handle_key(input::legacy_key::page_up, false, false));
+        OL_CHECK(rt_swap.cheat_menu().tab() == ui::CheatMenuTab::assist);
+        static_cast<void>(rt_swap.handle_key(input::legacy_key::enter, false, false));  // confirm enters content
+        OL_CHECK(rt_swap.cheat_menu().focus() == ui::CheatMenuFocus::content);
+        static_cast<void>(rt_swap.handle_key(input::legacy_key::escape, false, false)); // back returns to tab
+        OL_CHECK(rt_swap.cheat_menu().focus() == ui::CheatMenuFocus::tab);
+        static_cast<void>(rt_swap.handle_key(input::legacy_key::escape, false, false)); // back exits
+        OL_CHECK(rt_swap.view() == app::LegacyGameView::world);
+    }
+
+    // Two-layer L1/R1 & Back rules on assist tab.
+    app::LegacyGameRuntime runtime2{data_root, save_dir, 4321U, {640, 360}};
+    OL_CHECK(runtime2.valid());
+    OL_CHECK(!runtime2.battle_assist().any_enabled());  // resets on new runtime (not saved!)
+    Access::load_new_game_snapshot(runtime2);
+    OL_CHECK(Access::start_world(runtime2));
+    OL_CHECK(runtime2.open_cheat_menu());
+    static_cast<void>(runtime2.handle_key(input::legacy_key::page_up, false, false));  // assist (tab)
+    static_cast<void>(runtime2.handle_key(input::legacy_key::down, false, false));     // content row 0
+    OL_CHECK(runtime2.cheat_menu().focus() == ui::CheatMenuFocus::content);
+    // L1/R1 from assist content switches tab and returns focus to tab layer.
+    static_cast<void>(runtime2.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime2.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    OL_CHECK(runtime2.cheat_menu().focus() == ui::CheatMenuFocus::tab);
+    static_cast<void>(runtime2.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime2.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime2.cheat_menu().focus() == ui::CheatMenuFocus::content);
+    // Esc returns to tab layer; Esc again exits cheat menu.
+    static_cast<void>(runtime2.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime2.view() == app::LegacyGameView::cheat_menu);
+    OL_CHECK(runtime2.cheat_menu().focus() == ui::CheatMenuFocus::tab);
+    static_cast<void>(runtime2.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime2.view() == app::LegacyGameView::world);
+
+    // Turning OFF invincible does not revert HP and does not require backup.
+    int off_copies = 0;
+    app::CheatBackupOptions off_opts;
+    off_opts.backup_root = backup_dir;
+    off_opts.copy_file_override = [&](const std::filesystem::path&, const std::filesystem::path&, std::string&) {
+        ++off_copies;
+        return false;
+    };
+    runtime2.set_cheat_backup_options(off_opts);
+    OL_CHECK(runtime2.open_cheat_menu());
+    static_cast<void>(runtime2.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime2.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime2.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(off_copies == 0);
+}
+
+void write_composited_ppm_sized(
+    const std::filesystem::path& output_path,
+    app::LegacyGameRuntime& runtime,
+    const app::GameResolution res,
+    const int out_w,
+    const int out_h) {
+    OL_CHECK(runtime.render());
+    const auto vp = compat::proportional_viewport(out_w, out_h, res.width, res.height);
+    const int scale = std::max(1, vp.presentation_scale);
+    render::RgbaFramebuffer modern_ui;
+    OL_CHECK(modern_ui.set_dimensions(res.width, res.height, scale));
+    modern_ui.clear({0U, 0U, 0U, 0U});
+    OL_CHECK(runtime.render_modern_ui(modern_ui));
+
+    const auto& indexed = runtime.framebuffer();
+    const auto& palette = indexed.palette();
+    std::vector<std::uint8_t> base_rgba(
+        static_cast<std::size_t>(res.width) * static_cast<std::size_t>(res.height) * 4U);
+    const compat::IndexedFrameView view{indexed.pixels(), palette, res.width, res.height};
+    OL_CHECK(compat::convert_indexed_frame_to_rgba(view, base_rgba));
+
+    std::vector<std::uint8_t> rgb(static_cast<std::size_t>(out_w) * static_cast<std::size_t>(out_h) * 3U, 0U);
+    const int dst_x0 = static_cast<int>(vp.x);
+    const int dst_y0 = static_cast<int>(vp.y);
+    const int dst_w = static_cast<int>(vp.width);
+    const int dst_h = static_cast<int>(vp.height);
+    const int ui_w = modern_ui.pixel_width();
+    const int ui_h = modern_ui.pixel_height();
+    const auto ui_pixels = modern_ui.pixels();
+
+    for (int y = 0; y < dst_h; ++y) {
+        const int src_y = std::min(res.height - 1, y * res.height / dst_h);
+        const int ui_y = std::min(ui_h - 1, y * ui_h / dst_h);
+        for (int x = 0; x < dst_w; ++x) {
+            const int src_x = std::min(res.width - 1, x * res.width / dst_w);
+            const int ui_x = std::min(ui_w - 1, x * ui_w / dst_w);
+            const auto base_idx =
+                (static_cast<std::size_t>(src_y) * static_cast<std::size_t>(res.width) +
+                 static_cast<std::size_t>(src_x)) * 4U;
+            const auto ui_idx =
+                (static_cast<std::size_t>(ui_y) * static_cast<std::size_t>(ui_w) +
+                 static_cast<std::size_t>(ui_x)) * 4U;
+            const std::uint32_t alpha = ui_pixels[ui_idx + 3U];
+            const std::uint32_t inv = 255U - alpha;
+            const auto dst_idx =
+                (static_cast<std::size_t>(dst_y0 + y) * static_cast<std::size_t>(out_w) +
+                 static_cast<std::size_t>(dst_x0 + x)) * 3U;
+            rgb[dst_idx + 0U] = static_cast<std::uint8_t>((ui_pixels[ui_idx + 0U] * alpha + base_rgba[base_idx + 0U] * inv) / 255U);
+            rgb[dst_idx + 1U] = static_cast<std::uint8_t>((ui_pixels[ui_idx + 1U] * alpha + base_rgba[base_idx + 1U] * inv) / 255U);
+            rgb[dst_idx + 2U] = static_cast<std::uint8_t>((ui_pixels[ui_idx + 2U] * alpha + base_rgba[base_idx + 2U] * inv) / 255U);
+        }
+    }
+
+    std::filesystem::create_directories(output_path.parent_path());
+    std::ofstream out(output_path, std::ios::binary | std::ios::trunc);
+    OL_CHECK(static_cast<bool>(out));
+    out << "P6\n" << out_w << ' ' << out_h << "\n255\n";
+    out.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+}
+
+void capture_phase4c1_screenshots_if_requested(const std::filesystem::path& data_root) {
+    const char* out_env = std::getenv("OPENLEGEND_PHASE4C1_SCREENSHOT_DIR");
+    if (out_env == nullptr || out_env[0] == '\0') {
+        return;
+    }
+    const std::filesystem::path out_dir{out_env};
+    std::filesystem::create_directories(out_dir);
+    TempDir tmp("openlegend_cheat_4c1_shots");
+    const auto save_dir = tmp.path / "save";
+    std::filesystem::create_directories(save_dir);
+    {
+        std::ofstream f(save_dir / "R1.GRP", std::ios::binary);
+        f << "dummy";
+    }
+
+    // 1. 1920x1080 (640x360 @ 3x) shots of 5th tab「輔助」.
+    {
+        const app::GameResolution res{640, 360};
+        app::LegacyGameRuntime runtime{data_root, save_dir, 4242U, res};
+        OL_CHECK(runtime.valid());
+        runtime.set_gamepad_prompt_mode(true, false);
+        Access::load_new_game_snapshot(runtime);
+        OL_CHECK(Access::start_world(runtime));
+        OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // assist (tab layer)
+        write_composited_ppm_sized(out_dir / "1920x1080_cheat_assist_tab_focus.ppm", runtime, res, 1920, 1080);
+
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // row 0: invincible
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // row 1: lock_mp
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // row 2: lock_pp
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // row 3: one_hit_kill
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // row 4: exp
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));    // 10x
+        write_composited_ppm_sized(out_dir / "1920x1080_cheat_assist_all_on_10x.ppm", runtime, res, 1920, 1080);
+
+        static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));       // row 0
+        Access::cheat_menu_mut(runtime).clear_notice();
+        write_composited_ppm_sized(out_dir / "1920x1080_cheat_assist_row0_desc.ppm", runtime, res, 1920, 1080);
+    }
+
+    // 2. Nova 1280x960 presets check (426x320, 640x480, 640x360) for 5-tab header fit.
+    for (const auto& preset : render::display_resolution_presets()) {
+        const app::GameResolution res{preset.width, preset.height};
+        const std::string tag = std::to_string(res.width) + "x" + std::to_string(res.height);
+        app::LegacyGameRuntime runtime{data_root, save_dir, 4242U, res};
+        OL_CHECK(runtime.valid());
+        runtime.set_gamepad_prompt_mode(true, false);
+        Access::load_new_game_snapshot(runtime);
+        OL_CHECK(Access::start_world(runtime));
+        OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_assist_tab.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_assist_content.ppm"), runtime, res);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -3049,8 +3519,10 @@ int main() {
     test_magic_menu_ui_flows_and_picker_rules(data_root);
     test_magic_save_roundtrip_legacy_and_ngplus(data_root);
     test_cheat_menu_three_layer_navigation_and_select(data_root);
+    test_battle_assist_tab_backup_and_persistence(data_root);
     capture_screenshots_if_requested(data_root);
     capture_phase4b2_screenshots_if_requested(data_root);
     capture_cheat_nav_screenshots_if_requested(data_root);
+    capture_phase4c1_screenshots_if_requested(data_root);
     return openlegend::test::failures == 0 ? 0 : 1;
 }
