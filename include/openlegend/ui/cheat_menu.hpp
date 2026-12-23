@@ -19,6 +19,12 @@ enum class CheatMenuTab : std::uint8_t {
     count = 4,
 };
 
+enum class CheatMenuFocus : std::uint8_t {
+    tab = 0,
+    sub_bar = 1,
+    content = 2,
+};
+
 enum class CheatMenuModal : std::uint8_t {
     none = 0,
     confirm_discard,
@@ -140,11 +146,32 @@ public:
 
     void reset_repeat() noexcept;
 
+    void discard_for_immediate_close() noexcept;
+
     NODISCARD CheatMenuCommand handle_key(
         std::uint8_t translated_key,
         bool is_repeat = false);
 
+    NODISCARD static bool tab_has_sub_bar(CheatMenuTab tab) noexcept {
+        return tab != CheatMenuTab::silver;
+    }
+
+    NODISCARD bool has_sub_bar() const noexcept {
+        return tab_has_sub_bar(tab_);
+    }
+
     NODISCARD CheatMenuTab tab() const noexcept { return tab_; }
+
+    NODISCARD CheatMenuFocus focus() const noexcept { return focus_; }
+
+    NODISCARD bool l1r1_controls_tabs() const noexcept {
+        return focus_ == CheatMenuFocus::tab ||
+            (!tab_has_sub_bar(tab_) && focus_ == CheatMenuFocus::content);
+    }
+
+    NODISCARD bool l1r1_controls_sub_bar() const noexcept {
+        return tab_has_sub_bar(tab_) && focus_ != CheatMenuFocus::tab;
+    }
 
     NODISCARD CheatMenuModal modal() const noexcept { return modal_; }
 
@@ -172,7 +199,7 @@ public:
 
     NODISCARD std::int64_t draft_silver() const noexcept { return draft_silver_; }
 
-    // 0 = party selector row at top, 1 = full heal, 2..24 = attributes
+    // 0 = full heal, 1..23 = attributes (0-based content row index)
     NODISCARD std::size_t attr_cursor() const noexcept { return attr_cursor_; }
 
     NODISCARD std::size_t attr_scroll() const noexcept { return attr_scroll_; }
@@ -182,7 +209,9 @@ public:
 
     NODISCARD model::CheatItemCategory item_category() const noexcept { return item_category_; }
 
-    NODISCARD bool item_on_category_row() const noexcept { return item_on_category_row_; }
+    NODISCARD bool item_on_category_row() const noexcept {
+        return tab_ == CheatMenuTab::items && focus_ == CheatMenuFocus::sub_bar;
+    }
 
     NODISCARD std::size_t item_index() const noexcept { return item_index_; }
 
@@ -219,7 +248,7 @@ public:
         return editing_item_in_use_reason_;
     }
 
-    // 0 = party selector row, 1 = fill practice exp, 2 = upgrade all to 10, 3..12 = magic slots 0..9
+    // 0 = fill practice exp, 1 = upgrade all to 10, 2..11 = magic slots 0..9 (0-based content row index)
     NODISCARD std::size_t magic_cursor() const noexcept { return magic_cursor_; }
 
     NODISCARD std::size_t magic_scroll() const noexcept { return magic_scroll_; }
@@ -312,6 +341,8 @@ private:
     enum class DiscardTarget : std::uint8_t {
         none = 0,
         close,
+        focus_tab,
+        focus_sub_bar,
         switch_tab,
         switch_member,
         full_heal_action,
@@ -322,6 +353,16 @@ private:
     void ensure_magic_scroll_visible() noexcept;
 
     void discard_draft() noexcept;
+
+    bool enter_content_first_row() noexcept;
+
+    CheatMenuCommand handle_l1_r1(bool is_next);
+
+    CheatMenuCommand handle_back();
+
+    CheatMenuCommand handle_tab_layer_key(std::uint8_t translated_key, bool is_repeat);
+
+    CheatMenuCommand handle_sub_bar_layer_key(std::uint8_t translated_key, bool is_repeat);
 
     void begin_discard_confirmation(
         DiscardTarget target,
@@ -353,6 +394,7 @@ private:
     CheatMenuCommand handle_magic_modal_key(std::uint8_t translated_key, bool is_repeat);
 
     CheatMenuTab tab_{CheatMenuTab::attributes};
+    CheatMenuFocus focus_{CheatMenuFocus::tab};
     CheatMenuModal modal_{CheatMenuModal::none};
     CheatMenuAction pending_action_{CheatMenuAction::none};
     DiscardTarget discard_target_{DiscardTarget::none};
@@ -371,7 +413,6 @@ private:
     std::vector<CheatItemEntry> all_items_;
     std::vector<std::size_t> filtered_item_indices_;
     model::CheatItemCategory item_category_{model::CheatItemCategory::all};
-    bool item_on_category_row_{true};
     std::size_t item_index_{};
 
     std::int16_t editing_item_id_{};

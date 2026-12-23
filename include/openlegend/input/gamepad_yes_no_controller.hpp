@@ -23,6 +23,7 @@ enum class GamepadSpecialAction : std::uint8_t {
     toggle_status_items,
     open_settings_menu,
     open_cheat_menu,
+    close_cheat_menu,
     apply_baberuth_attributes,
 };
 
@@ -65,6 +66,10 @@ public:
     void set_minimap_open(bool open) noexcept { minimap_open_ = open; }
 
     NODISCARD bool minimap_open() const noexcept { return minimap_open_; }
+
+    void set_cheat_menu_open(bool open) noexcept;
+
+    NODISCARD bool cheat_menu_open() const noexcept { return cheat_menu_open_; }
 
     void set_dpad_8way_walking(bool active) noexcept { dpad_8way_walking_ = active; }
 
@@ -115,6 +120,7 @@ private:
     bool attributes_roll_active_{};
     bool paging_active_{};
     bool minimap_open_{};
+    bool cheat_menu_open_{};
     bool dpad_8way_walking_{};
     YesNoPromptMode mode_{YesNoPromptMode::none};
     std::chrono::steady_clock::time_point prompt_started_at_{};

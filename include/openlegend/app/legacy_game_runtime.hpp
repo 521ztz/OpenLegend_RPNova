@@ -407,6 +407,8 @@ public:
 
     void close_cheat_menu();
 
+    bool close_cheat_menu_immediate();
+
     void reset_cheat_menu_repeat() noexcept { cheat_menu_.reset_repeat(); }
 
     void set_cheat_backup_options(CheatBackupOptions options) {

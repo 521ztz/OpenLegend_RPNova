@@ -1881,6 +1881,9 @@ bool LegacyGameRuntime::open_cheat_menu() {
 }
 
 void LegacyGameRuntime::close_cheat_menu() {
+    if (view_ != LegacyGameView::cheat_menu) {
+        return;
+    }
     const auto target = cheat_return_view_;
     clear_cheat_close_movement_states_requested_ = true;
     queued_motion_direction_.reset();
@@ -1890,6 +1893,15 @@ void LegacyGameRuntime::close_cheat_menu() {
         scene_session_->pending().kind == scene::SceneStepKind::open_ui) {
         handle_scene_result(scene_session_->resume(scene::SceneResponse::acknowledge));
     }
+}
+
+bool LegacyGameRuntime::close_cheat_menu_immediate() {
+    if (view_ != LegacyGameView::cheat_menu) {
+        return false;
+    }
+    cheat_menu_.discard_for_immediate_close();
+    close_cheat_menu();
+    return true;
 }
 
 void LegacyGameRuntime::execute_cheat_action(

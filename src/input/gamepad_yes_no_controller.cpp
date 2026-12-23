@@ -67,6 +67,18 @@ void GamepadYesNoController::set_attributes_roll_active(const bool active) noexc
     attributes_roll_active_ = active;
 }
 
+void GamepadYesNoController::set_cheat_menu_open(const bool open) noexcept {
+    if (cheat_menu_open_ == open) {
+        return;
+    }
+    cheat_menu_open_ = open;
+    select_hold_active_ = false;
+    const auto back_bit = button_bit(compat::GamepadButton::back);
+    if ((held_buttons_mask_ & back_bit) != 0U) {
+        require_release_mask_ |= back_bit;
+    }
+}
+
 void GamepadYesNoController::sync_prompt_mode(
     const YesNoPromptMode mode,
     const std::chrono::steady_clock::time_point now) noexcept {
@@ -158,8 +170,14 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
         }
         if (button == compat::GamepadButton::back) {
             if (!was_held && (require_release_mask_ & bit) == 0U) {
-                select_hold_active_ = true;
-                select_hold_started_at_ = now;
+                if (cheat_menu_open_) {
+                    select_hold_active_ = false;
+                    require_release_mask_ |= bit;
+                    special_actions_.push_back(GamepadSpecialAction::close_cheat_menu);
+                } else {
+                    select_hold_active_ = true;
+                    select_hold_started_at_ = now;
+                }
             }
             return actions;
         }
@@ -213,7 +231,7 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
 std::vector<GamepadKeyAction> GamepadYesNoController::poll_hold(
     const std::chrono::steady_clock::time_point now) {
     std::vector<GamepadKeyAction> actions;
-    if (mode_ == YesNoPromptMode::none && select_hold_active_) {
+    if (mode_ == YesNoPromptMode::none && !cheat_menu_open_ && select_hold_active_) {
         const auto back_bit = button_bit(compat::GamepadButton::back);
         if ((held_buttons_mask_ & back_bit) == 0U) {
             select_hold_active_ = false;
@@ -257,7 +275,7 @@ std::optional<std::chrono::nanoseconds> GamepadYesNoController::time_until_hold_
     if (mode_ == YesNoPromptMode::delete_confirmation && delete_hold_active_) {
         consider(delete_hold_started_at_, kDeleteConfirmHoldDuration);
     }
-    if (mode_ == YesNoPromptMode::none && select_hold_active_) {
+    if (mode_ == YesNoPromptMode::none && !cheat_menu_open_ && select_hold_active_) {
         consider(select_hold_started_at_, kSelectHoldDuration);
     }
     return soonest;
@@ -268,6 +286,7 @@ void GamepadYesNoController::reset() noexcept {
     attributes_roll_active_ = false;
     paging_active_ = false;
     minimap_open_ = false;
+    cheat_menu_open_ = false;
     dpad_8way_walking_ = false;
     mode_ = YesNoPromptMode::none;
     prompt_started_at_ = {};

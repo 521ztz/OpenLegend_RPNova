@@ -66,6 +66,7 @@ void CheatMenuController::open(
     std::vector<CheatMagicCatalogItem> magics,
     CheatPracticeStatusView practice_status) {
     tab_ = CheatMenuTab::attributes;
+    focus_ = CheatMenuFocus::tab;
     modal_ = CheatMenuModal::none;
     pending_action_ = CheatMenuAction::none;
     discard_target_ = DiscardTarget::none;
@@ -81,7 +82,6 @@ void CheatMenuController::open(
     new_game_plus_ = new_game_plus;
     all_items_ = std::move(items);
     item_category_ = model::CheatItemCategory::all;
-    item_on_category_row_ = true;
     item_index_ = 0U;
     rebuild_filtered_items(true);
     editing_item_id_ = 0;
@@ -228,15 +228,10 @@ std::size_t CheatMenuController::role_learned_magic_count() const noexcept {
 }
 
 void CheatMenuController::ensure_magic_scroll_visible() noexcept {
-    if (magic_cursor_ == 0U) {
-        magic_scroll_ = 0U;
-        return;
-    }
-    const auto list_index = magic_cursor_ - 1U;
-    if (list_index < magic_scroll_) {
-        magic_scroll_ = list_index;
-    } else if (list_index >= magic_scroll_ + kVisibleMagicRows) {
-        magic_scroll_ = list_index - kVisibleMagicRows + 1U;
+    if (magic_cursor_ < magic_scroll_) {
+        magic_scroll_ = magic_cursor_;
+    } else if (magic_cursor_ >= magic_scroll_ + kVisibleMagicRows) {
+        magic_scroll_ = magic_cursor_ - kVisibleMagicRows + 1U;
     }
     const auto max_scroll = kMagicRowCount > kVisibleMagicRows
         ? kMagicRowCount - kVisibleMagicRows
@@ -462,39 +457,26 @@ CheatMenuCommand CheatMenuController::handle_magic_tab_key(
     const std::uint8_t translated_key,
     const bool is_repeat) {
     using namespace input::legacy_key;
-    constexpr std::size_t kTotalRows = 1U + kMagicRowCount;  // row 0 + 2 actions + 10 slots
     if (translated_key == up) {
-        magic_cursor_ = magic_cursor_ == 0U ? (kTotalRows - 1U) : (magic_cursor_ - 1U);
-        ensure_magic_scroll_visible();
+        if (magic_cursor_ > 0U) {
+            --magic_cursor_;
+            ensure_magic_scroll_visible();
+        } else if (!is_repeat) {
+            focus_ = CheatMenuFocus::sub_bar;
+        }
         reset_repeat();
         return CheatMenuCommand::none;
     }
     if (translated_key == down) {
-        magic_cursor_ = (magic_cursor_ + 1U) % kTotalRows;
-        ensure_magic_scroll_visible();
-        reset_repeat();
-        return CheatMenuCommand::none;
-    }
-    if (translated_key == left || translated_key == right) {
-        if (magic_cursor_ == 0U && !is_repeat && party_members_.size() > 1U) {
-            const auto next_member = translated_key == left
-                ? (selected_member_index_ == 0U
-                       ? party_members_.size() - 1U
-                       : selected_member_index_ - 1U)
-                : ((selected_member_index_ + 1U) % party_members_.size());
-            requested_member_index_ = next_member;
-            clear_notice();
-            return CheatMenuCommand::select_member;
+        if (magic_cursor_ + 1U < kMagicRowCount) {
+            ++magic_cursor_;
+            ensure_magic_scroll_visible();
         }
+        reset_repeat();
         return CheatMenuCommand::none;
     }
     if (is_confirm_key(translated_key) && !is_repeat) {
         if (magic_cursor_ == 0U) {
-            magic_cursor_ = 1U;
-            ensure_magic_scroll_visible();
-            return CheatMenuCommand::none;
-        }
-        if (magic_cursor_ == 1U) {
             if (!practice_status_.ready) {
                 show_notice(
                     practice_status_.reason.empty()
@@ -515,7 +497,7 @@ CheatMenuCommand CheatMenuController::handle_magic_tab_key(
                 u8"只補滿修煉經驗，不會直接升級。");
             return CheatMenuCommand::none;
         }
-        if (magic_cursor_ == 2U) {
+        if (magic_cursor_ == 1U) {
             bool any_below_10 = false;
             for (std::size_t slot = 0U; slot < original_role_.magic_ids.size(); ++slot) {
                 if (original_role_.magic_ids[slot].value > 0 &&
@@ -536,7 +518,7 @@ CheatMenuCommand CheatMenuController::handle_magic_tab_key(
                 u8"（高於10級者不會降低）。");
             return CheatMenuCommand::none;
         }
-        const auto slot = magic_cursor_ - 3U;
+        const auto slot = magic_cursor_ - 2U;
         if (slot < model::role_word::magic_count) {
             const auto magic_id = original_role_.magic_ids[slot].value;
             if (magic_id > 0) {
@@ -572,7 +554,9 @@ void CheatMenuController::rebuild_filtered_items(const bool reset_cursor) noexce
     }
     if (filtered_item_indices_.empty()) {
         item_index_ = 0U;
-        item_on_category_row_ = true;
+        if (tab_ == CheatMenuTab::items && focus_ == CheatMenuFocus::content) {
+            focus_ = CheatMenuFocus::sub_bar;
+        }
     } else if (reset_cursor) {
         item_index_ = 0U;
     } else {
@@ -645,6 +629,17 @@ void CheatMenuController::reset_repeat() noexcept {
     hold_repeat_count_ = 0U;
 }
 
+void CheatMenuController::discard_for_immediate_close() noexcept {
+    modal_ = CheatMenuModal::none;
+    pending_action_ = CheatMenuAction::none;
+    discard_target_ = DiscardTarget::none;
+    editing_item_draft_ = editing_item_original_;
+    editing_magic_draft_level_ = editing_magic_original_level_;
+    magic_picker_error_.clear();
+    discard_draft();
+    clear_notice();
+}
+
 bool CheatMenuController::has_role_changes() const noexcept {
     for (const auto attr : model::kCheatAttributes) {
         if (model::role_attribute_value(draft_role_, attr) !=
@@ -672,15 +667,10 @@ std::vector<CheatRoleEditEntry> CheatMenuController::collect_role_edits() const 
 }
 
 void CheatMenuController::ensure_attr_scroll_visible() noexcept {
-    if (attr_cursor_ == 0U) {
-        attr_scroll_ = 0U;
-        return;
-    }
-    const auto list_index = attr_cursor_ - 1U;
-    if (list_index < attr_scroll_) {
-        attr_scroll_ = list_index;
-    } else if (list_index >= attr_scroll_ + kVisibleAttributeRows) {
-        attr_scroll_ = list_index - kVisibleAttributeRows + 1U;
+    if (attr_cursor_ < attr_scroll_) {
+        attr_scroll_ = attr_cursor_;
+    } else if (attr_cursor_ >= attr_scroll_ + kVisibleAttributeRows) {
+        attr_scroll_ = attr_cursor_ - kVisibleAttributeRows + 1U;
     }
     const auto max_scroll = kAttributeRowCount > kVisibleAttributeRows
         ? kAttributeRowCount - kVisibleAttributeRows
@@ -692,6 +682,160 @@ void CheatMenuController::discard_draft() noexcept {
     draft_role_ = original_role_;
     draft_silver_ = original_silver_;
     reset_repeat();
+}
+
+bool CheatMenuController::enter_content_first_row() noexcept {
+    clear_notice();
+    reset_repeat();
+    if (tab_ == CheatMenuTab::attributes) {
+        attr_cursor_ = 0U;
+        attr_scroll_ = 0U;
+        focus_ = CheatMenuFocus::content;
+        return true;
+    }
+    if (tab_ == CheatMenuTab::silver) {
+        silver_cursor_ = 0U;
+        focus_ = CheatMenuFocus::content;
+        return true;
+    }
+    if (tab_ == CheatMenuTab::items) {
+        if (filtered_item_indices_.empty()) {
+            item_index_ = 0U;
+            focus_ = CheatMenuFocus::sub_bar;
+            return false;
+        }
+        item_index_ = 0U;
+        focus_ = CheatMenuFocus::content;
+        return true;
+    }
+    if (tab_ == CheatMenuTab::magics) {
+        magic_cursor_ = 0U;
+        magic_scroll_ = 0U;
+        focus_ = CheatMenuFocus::content;
+        return true;
+    }
+    return false;
+}
+
+CheatMenuCommand CheatMenuController::handle_l1_r1(const bool is_next) {
+    if (l1r1_controls_tabs()) {
+        constexpr std::size_t kTabCount = static_cast<std::size_t>(CheatMenuTab::count);
+        const auto current = static_cast<std::size_t>(tab_);
+        const auto next_idx = is_next
+            ? ((current + 1U) % kTabCount)
+            : ((current + kTabCount - 1U) % kTabCount);
+        const auto next_tab = static_cast<CheatMenuTab>(next_idx);
+        if (has_pending_changes()) {
+            begin_discard_confirmation(DiscardTarget::switch_tab, next_tab);
+            return CheatMenuCommand::none;
+        }
+        tab_ = next_tab;
+        focus_ = CheatMenuFocus::tab;
+        reset_repeat();
+        clear_notice();
+        return CheatMenuCommand::none;
+    }
+
+    if (tab_ == CheatMenuTab::items) {
+        const auto current = static_cast<std::size_t>(item_category_);
+        const auto next_cat = is_next
+            ? ((current + 1U) % model::kCheatItemCategoryCount)
+            : ((current + model::kCheatItemCategoryCount - 1U) %
+               model::kCheatItemCategoryCount);
+        item_category_ = static_cast<model::CheatItemCategory>(next_cat);
+        rebuild_filtered_items(true);
+        reset_repeat();
+        clear_notice();
+        return CheatMenuCommand::none;
+    }
+
+    if (party_members_.size() <= 1U) {
+        return CheatMenuCommand::none;
+    }
+    const auto next_member = is_next
+        ? ((selected_member_index_ + 1U) % party_members_.size())
+        : (selected_member_index_ == 0U
+               ? party_members_.size() - 1U
+               : selected_member_index_ - 1U);
+    if (has_pending_changes()) {
+        begin_discard_confirmation(DiscardTarget::switch_member, tab_, next_member);
+        return CheatMenuCommand::none;
+    }
+    requested_member_index_ = next_member;
+    reset_repeat();
+    clear_notice();
+    return CheatMenuCommand::select_member;
+}
+
+CheatMenuCommand CheatMenuController::handle_back() {
+    if (focus_ == CheatMenuFocus::content) {
+        const auto target = tab_has_sub_bar(tab_)
+            ? DiscardTarget::focus_sub_bar
+            : DiscardTarget::focus_tab;
+        if (has_pending_changes()) {
+            begin_discard_confirmation(target);
+            return CheatMenuCommand::none;
+        }
+        focus_ = tab_has_sub_bar(tab_) ? CheatMenuFocus::sub_bar : CheatMenuFocus::tab;
+        reset_repeat();
+        clear_notice();
+        return CheatMenuCommand::none;
+    }
+    if (focus_ == CheatMenuFocus::sub_bar) {
+        if (has_pending_changes()) {
+            begin_discard_confirmation(DiscardTarget::focus_tab);
+            return CheatMenuCommand::none;
+        }
+        focus_ = CheatMenuFocus::tab;
+        reset_repeat();
+        clear_notice();
+        return CheatMenuCommand::none;
+    }
+    if (has_pending_changes()) {
+        begin_discard_confirmation(DiscardTarget::close);
+        return CheatMenuCommand::none;
+    }
+    return CheatMenuCommand::close;
+}
+
+CheatMenuCommand CheatMenuController::handle_tab_layer_key(
+    const std::uint8_t translated_key,
+    const bool is_repeat) {
+    using namespace input::legacy_key;
+    if (is_repeat) {
+        return CheatMenuCommand::none;
+    }
+    if (translated_key == down || is_confirm_key(translated_key)) {
+        if (tab_has_sub_bar(tab_)) {
+            focus_ = CheatMenuFocus::sub_bar;
+            reset_repeat();
+            clear_notice();
+        } else {
+            static_cast<void>(enter_content_first_row());
+        }
+        return CheatMenuCommand::none;
+    }
+    return CheatMenuCommand::none;
+}
+
+CheatMenuCommand CheatMenuController::handle_sub_bar_layer_key(
+    const std::uint8_t translated_key,
+    const bool is_repeat) {
+    using namespace input::legacy_key;
+    if (is_repeat) {
+        return CheatMenuCommand::none;
+    }
+    if (translated_key == up) {
+        focus_ = CheatMenuFocus::tab;
+        reset_repeat();
+        clear_notice();
+        return CheatMenuCommand::none;
+    }
+    if (translated_key == down || is_confirm_key(translated_key)) {
+        static_cast<void>(enter_content_first_row());
+        return CheatMenuCommand::none;
+    }
+    return CheatMenuCommand::none;
 }
 
 void CheatMenuController::begin_discard_confirmation(
@@ -732,8 +876,15 @@ CheatMenuCommand CheatMenuController::execute_discard_target() {
     switch (target) {
     case DiscardTarget::close:
         return CheatMenuCommand::close;
+    case DiscardTarget::focus_tab:
+        focus_ = CheatMenuFocus::tab;
+        return CheatMenuCommand::none;
+    case DiscardTarget::focus_sub_bar:
+        focus_ = CheatMenuFocus::sub_bar;
+        return CheatMenuCommand::none;
     case DiscardTarget::switch_tab:
         tab_ = next_tab;
+        focus_ = CheatMenuFocus::tab;
         return CheatMenuCommand::none;
     case DiscardTarget::switch_member:
         requested_member_index_ = next_member;
@@ -754,10 +905,10 @@ CheatMenuCommand CheatMenuController::execute_discard_target() {
 void CheatMenuController::adjust_current_attribute(
     const std::uint8_t translated_key,
     const bool is_repeat) noexcept {
-    if (attr_cursor_ < 2U) {
+    if (attr_cursor_ < 1U) {
         return;
     }
-    const auto attr = model::kCheatAttributes[attr_cursor_ - 2U];
+    const auto attr = model::kCheatAttributes[attr_cursor_ - 1U];
     const auto bounds = model::cheat_attribute_bounds(
         attr, new_game_plus_, draft_role_.maximum_hp, draft_role_.maximum_mp);
     if (is_repeat && last_adjust_key_ == translated_key) {
@@ -849,6 +1000,9 @@ CheatMenuCommand CheatMenuController::handle_key(
     using namespace input::legacy_key;
 
     if (modal_ != CheatMenuModal::none) {
+        if (translated_key == page_up || translated_key == page_down) {
+            return CheatMenuCommand::none;
+        }
         if (modal_ == CheatMenuModal::magic_slot_actions ||
             modal_ == CheatMenuModal::edit_magic_level ||
             modal_ == CheatMenuModal::select_magic ||
@@ -962,77 +1116,55 @@ CheatMenuCommand CheatMenuController::handle_key(
         return CheatMenuCommand::none;
     }
 
-    if (translated_key == page_up || translated_key == page_down) {
+    if (page_up == translated_key || page_down == translated_key) {
         if (is_repeat) {
             return CheatMenuCommand::none;
         }
-        constexpr std::size_t kTabCount = static_cast<std::size_t>(CheatMenuTab::count);
-        const auto current = static_cast<std::size_t>(tab_);
-        const auto next_idx = translated_key == page_down
-            ? ((current + 1U) % kTabCount)
-            : ((current + kTabCount - 1U) % kTabCount);
-        const auto next_tab = static_cast<CheatMenuTab>(next_idx);
-        if (has_pending_changes()) {
-            begin_discard_confirmation(DiscardTarget::switch_tab, next_tab);
-            return CheatMenuCommand::none;
-        }
-        tab_ = next_tab;
-        reset_repeat();
-        clear_notice();
-        return CheatMenuCommand::none;
+        return handle_l1_r1(translated_key == page_down);
     }
 
     if (translated_key == escape) {
         if (is_repeat) {
             return CheatMenuCommand::none;
         }
-        if (has_pending_changes()) {
-            begin_discard_confirmation(DiscardTarget::close);
-            return CheatMenuCommand::none;
-        }
-        return CheatMenuCommand::close;
+        return handle_back();
+    }
+
+    if (focus_ == CheatMenuFocus::tab) {
+        return handle_tab_layer_key(translated_key, is_repeat);
+    }
+
+    if (focus_ == CheatMenuFocus::sub_bar) {
+        return handle_sub_bar_layer_key(translated_key, is_repeat);
     }
 
     if (tab_ == CheatMenuTab::attributes) {
-        constexpr std::size_t kTotalRows = 1U + kAttributeRowCount;  // row 0 + full heal + 23 attrs
         if (translated_key == up) {
-            attr_cursor_ = attr_cursor_ == 0U ? (kTotalRows - 1U) : (attr_cursor_ - 1U);
-            ensure_attr_scroll_visible();
+            if (attr_cursor_ > 0U) {
+                --attr_cursor_;
+                ensure_attr_scroll_visible();
+            } else if (!is_repeat) {
+                focus_ = CheatMenuFocus::sub_bar;
+            }
             reset_repeat();
             return CheatMenuCommand::none;
         }
         if (translated_key == down) {
-            attr_cursor_ = (attr_cursor_ + 1U) % kTotalRows;
-            ensure_attr_scroll_visible();
+            if (attr_cursor_ + 1U < kAttributeRowCount) {
+                ++attr_cursor_;
+                ensure_attr_scroll_visible();
+            }
             reset_repeat();
             return CheatMenuCommand::none;
         }
         if (translated_key == left || translated_key == right) {
-            if (attr_cursor_ == 0U) {
-                if (is_repeat || party_members_.size() <= 1U) {
-                    return CheatMenuCommand::none;
-                }
-                const auto next_member = translated_key == left
-                    ? (selected_member_index_ == 0U
-                           ? party_members_.size() - 1U
-                           : selected_member_index_ - 1U)
-                    : ((selected_member_index_ + 1U) % party_members_.size());
-                if (has_pending_changes()) {
-                    begin_discard_confirmation(
-                        DiscardTarget::switch_member, tab_, next_member);
-                    return CheatMenuCommand::none;
-                }
-                requested_member_index_ = next_member;
-                clear_notice();
-                return CheatMenuCommand::select_member;
-            }
-            if (attr_cursor_ >= 2U) {
+            if (attr_cursor_ >= 1U) {
                 adjust_current_attribute(translated_key, is_repeat);
             }
             return CheatMenuCommand::none;
         }
         if (is_confirm_key(translated_key) && !is_repeat) {
-            if (attr_cursor_ == 1U) {
+            if (attr_cursor_ == 0U) {
                 if (has_role_changes()) {
                     begin_discard_confirmation(DiscardTarget::full_heal_action);
                     return CheatMenuCommand::none;
@@ -1044,12 +1176,8 @@ CheatMenuCommand CheatMenuController::handle_key(
                     u8"內傷及中毒清零。");
                 return CheatMenuCommand::none;
             }
-            if (attr_cursor_ >= 2U && has_role_changes()) {
+            if (has_role_changes()) {
                 return CheatMenuCommand::apply_role_edits;
-            }
-            if (attr_cursor_ == 0U) {
-                attr_cursor_ = 1U;
-                ensure_attr_scroll_visible();
             }
             return CheatMenuCommand::none;
         }
@@ -1057,41 +1185,8 @@ CheatMenuCommand CheatMenuController::handle_key(
     }
 
     if (tab_ == CheatMenuTab::items) {
-        if (item_on_category_row_) {
-            if (translated_key == left || translated_key == right) {
-                if (is_repeat) {
-                    return CheatMenuCommand::none;
-                }
-                const auto current = static_cast<std::size_t>(item_category_);
-                const auto next_cat = translated_key == right
-                    ? ((current + 1U) % model::kCheatItemCategoryCount)
-                    : ((current + model::kCheatItemCategoryCount - 1U) %
-                       model::kCheatItemCategoryCount);
-                item_category_ = static_cast<model::CheatItemCategory>(next_cat);
-                rebuild_filtered_items(true);
-                clear_notice();
-                return CheatMenuCommand::none;
-            }
-            if (translated_key == down && !filtered_item_indices_.empty()) {
-                item_on_category_row_ = false;
-                item_index_ = 0U;
-                return CheatMenuCommand::none;
-            }
-            if (translated_key == up && !is_repeat && !filtered_item_indices_.empty()) {
-                item_on_category_row_ = false;
-                item_index_ = filtered_item_indices_.size() - 1U;
-                return CheatMenuCommand::none;
-            }
-            if (is_confirm_key(translated_key) && !is_repeat && !filtered_item_indices_.empty()) {
-                item_on_category_row_ = false;
-                item_index_ = 0U;
-                return CheatMenuCommand::none;
-            }
-            return CheatMenuCommand::none;
-        }
-
         if (filtered_item_indices_.empty()) {
-            item_on_category_row_ = true;
+            focus_ = CheatMenuFocus::sub_bar;
             item_index_ = 0U;
             return CheatMenuCommand::none;
         }
@@ -1099,16 +1194,14 @@ CheatMenuCommand CheatMenuController::handle_key(
         if (translated_key == up) {
             if (item_index_ > 0U) {
                 --item_index_;
-            } else {
-                item_on_category_row_ = true;
+            } else if (!is_repeat) {
+                focus_ = CheatMenuFocus::sub_bar;
             }
             return CheatMenuCommand::none;
         }
         if (translated_key == down) {
             if (item_index_ + 1U < filtered_item_indices_.size()) {
                 ++item_index_;
-            } else if (!is_repeat) {
-                item_on_category_row_ = true;
             }
             return CheatMenuCommand::none;
         }
@@ -1124,7 +1217,7 @@ CheatMenuCommand CheatMenuController::handle_key(
                 if (item_index_ > 0U) {
                     item_index_ = 0U;
                 } else {
-                    item_on_category_row_ = true;
+                    focus_ = CheatMenuFocus::sub_bar;
                 }
             }
             return CheatMenuCommand::none;
@@ -1168,9 +1261,24 @@ CheatMenuCommand CheatMenuController::handle_key(
         return handle_magic_tab_key(translated_key, is_repeat);
     }
 
-    // Silver tab
-    if (translated_key == up || translated_key == down) {
-        silver_cursor_ = silver_cursor_ == 0U ? 1U : 0U;
+    // Silver tab (content layer)
+    if (translated_key == up) {
+        if (silver_cursor_ > 0U) {
+            --silver_cursor_;
+        } else if (!is_repeat) {
+            if (has_pending_changes()) {
+                begin_discard_confirmation(DiscardTarget::focus_tab);
+                return CheatMenuCommand::none;
+            }
+            focus_ = CheatMenuFocus::tab;
+        }
+        reset_repeat();
+        return CheatMenuCommand::none;
+    }
+    if (translated_key == down) {
+        if (silver_cursor_ == 0U) {
+            silver_cursor_ = 1U;
+        }
         reset_repeat();
         return CheatMenuCommand::none;
     }
