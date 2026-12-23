@@ -11,7 +11,9 @@
 
 #include "openlegend/app/cheat_service.hpp"
 #include "openlegend/app/legacy_game_runtime.hpp"
+#include "openlegend/battle/battle_data.hpp"
 #include "openlegend/battle/battle_setup.hpp"
+#include "openlegend/model/practice.hpp"
 #include "openlegend/compat/legacy_video.hpp"
 #include "openlegend/input/gamepad_yes_no_controller.hpp"
 #include "openlegend/input/isometric_move_controller.hpp"
@@ -1164,7 +1166,7 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     snap->ranger.header.set_inventory(3, model::ItemId{weapon_id}, 1);
     OL_CHECK(battle::equip_role_item(snap->ranger, 0, weapon_id));
 
-    // 1. Tab cycling across all 3 tabs: attributes -> silver -> items -> attributes.
+    // 1. Tab cycling across all 4 tabs: attributes -> silver -> items -> magics -> attributes.
     OL_CHECK(runtime.open_cheat_menu());
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
@@ -1172,7 +1174,11 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
     OL_CHECK(runtime.cheat_menu().item_on_category_row());
@@ -1302,6 +1308,7 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     std::filesystem::remove_all(backup_root);
     OL_CHECK(runtime.open_cheat_menu());
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     // Category weapon(2).
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
@@ -1345,6 +1352,7 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     std::vector<ui::CheatItemEntry> one_med{{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}};
     empty_menu.open(
         {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 100, false, std::move(one_med));
+    static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));
     static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // items tab
     // Move to 暗器(5): right 5 times.
     for (int i = 0; i < 5; ++i) {
@@ -1387,6 +1395,7 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         single_menu.open(
             {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
             {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
+        static_cast<void>(single_menu.handle_key(input::legacy_key::page_up));
         static_cast<void>(single_menu.handle_key(input::legacy_key::page_up));  // items tab
         static_cast<void>(single_menu.handle_key(input::legacy_key::down));
         OL_CHECK(!single_menu.item_on_category_row());
@@ -1412,6 +1421,7 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
 
     // Rule 2 & 3: Multi-page category (全部: 199 items, 25 pages, last page has 7 items < 8).
     OL_CHECK(runtime.open_cheat_menu());
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
     OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
@@ -1468,6 +1478,7 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
     static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
     OL_CHECK(runtime.open_cheat_menu());
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // 藥品
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // 武器
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // 防具
@@ -1497,6 +1508,7 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
     // category each require releasing and pressing again.
     static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
     OL_CHECK(runtime.open_cheat_menu());
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     for (int i = 0; i < 3; ++i) {
@@ -1561,6 +1573,7 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         Access::load_new_game_snapshot(seq_rt);
         OL_CHECK(Access::start_world(seq_rt));
         OL_CHECK(seq_rt.open_cheat_menu());
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));
         static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));
         // Move to page 2 row 3 (index 19).
         static_cast<void>(seq_rt.handle_key(input::legacy_key::down, false, false));
@@ -1697,6 +1710,7 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         empty_menu.open(
             {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
             {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));
         static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // items tab
         for (int i = 0; i < 5; ++i) {
             static_cast<void>(empty_menu.handle_key(input::legacy_key::right, false));
@@ -1710,6 +1724,528 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         static_cast<void>(empty_menu.handle_key(input::legacy_key::down, false));
         static_cast<void>(empty_menu.handle_key(input::legacy_key::up, false));
         OL_CHECK(empty_menu.item_on_category_row());
+    }
+}
+
+void test_magic_catalog_and_rules(const std::filesystem::path& data_root) {
+    TempDir tmp("openlegend_cheat_magics");
+    const auto save_dir = tmp.path / "save";
+    std::filesystem::create_directories(save_dir);
+
+    app::LegacyGameRuntime runtime{data_root, save_dir, 42U};
+    OL_CHECK(runtime.valid());
+    Access::load_new_game_snapshot(runtime);
+    OL_CHECK(Access::start_world(runtime));
+    auto* snap = Access::mutable_snapshot(runtime);
+    const app::CheatValidationContext ctx{&Access::baseline(runtime), nullptr};
+
+    // 1. Real DOS RANGER.GRP yields 92 valid magics (#1..#92, #0 excluded).
+    const auto catalog = app::build_cheat_magic_catalog(snap->ranger);
+    OL_CHECK(catalog.size() == 92U);
+    OL_CHECK(!catalog.empty() && catalog.front().magic_id == 1);
+    OL_CHECK(!app::is_valid_cheat_magic(snap->ranger, 0));
+    OL_CHECK(app::is_valid_cheat_magic(snap->ranger, 1));
+    OL_CHECK(!app::is_valid_cheat_magic(snap->ranger, 999));
+
+    // Synthetic filtering: mismatched id, empty/whitespace/bad-Big5 name, bad magic_type, bad effect_id.
+    {
+        auto bad_snap = *snap;
+        bad_snap.ranger.magics[2].set_word(model::magic_word::id, 99);
+        bad_snap.ranger.magics[3].bytes[model::magic_word::name_byte] = 0;
+        bad_snap.ranger.magics[4].bytes[model::magic_word::name_byte] = ' ';
+        bad_snap.ranger.magics[4].bytes[model::magic_word::name_byte + 1] = 0;
+        bad_snap.ranger.magics[5].bytes[model::magic_word::name_byte] = 0xFF;
+        bad_snap.ranger.magics[5].bytes[model::magic_word::name_byte + 1] = 0xFE;
+        bad_snap.ranger.magics[5].bytes[model::magic_word::name_byte + 2] = 0;
+        bad_snap.ranger.magics[6].set_word(model::magic_word::magic_type, -1);
+        bad_snap.ranger.magics[7].set_word(model::magic_word::magic_type, 5);
+        bad_snap.ranger.magics[8].set_word(model::magic_word::effect_id, -1);
+        bad_snap.ranger.magics[9].set_word(
+            model::magic_word::effect_id,
+            static_cast<std::int16_t>(model::kCheatBattleEffectCount));
+        OL_CHECK(!app::is_valid_cheat_magic(bad_snap.ranger, 2));
+        OL_CHECK(!app::is_valid_cheat_magic(bad_snap.ranger, 3));
+        OL_CHECK(!app::is_valid_cheat_magic(bad_snap.ranger, 4));
+        OL_CHECK(!app::is_valid_cheat_magic(bad_snap.ranger, 5));
+        OL_CHECK(!app::is_valid_cheat_magic(bad_snap.ranger, 6));
+        OL_CHECK(!app::is_valid_cheat_magic(bad_snap.ranger, 7));
+        OL_CHECK(!app::is_valid_cheat_magic(bad_snap.ranger, 8));
+        OL_CHECK(!app::is_valid_cheat_magic(bad_snap.ranger, 9));
+        OL_CHECK(app::build_cheat_magic_catalog(bad_snap.ranger).size() == 84U);
+    }
+
+    // 2. Level conversion & caps.
+    OL_CHECK(model::cheat_magic_level_max(false) == 10);
+    OL_CHECK(model::cheat_magic_level_max(true) == 100);
+    OL_CHECK(model::cheat_magic_level_from_proficiency(0) == 1);
+    OL_CHECK(model::cheat_magic_level_from_proficiency(99) == 1);
+    OL_CHECK(model::cheat_magic_level_from_proficiency(456) == 5);
+    OL_CHECK(model::cheat_magic_level_from_proficiency(900) == 10);
+    OL_CHECK(model::cheat_magic_level_from_proficiency(999) == 10);
+    OL_CHECK(model::cheat_magic_level_from_proficiency(1250) == 13);
+    OL_CHECK(model::cheat_magic_proficiency_for_level(1) == 0);
+    OL_CHECK(model::cheat_magic_proficiency_for_level(10) == 900);
+    OL_CHECK(model::cheat_magic_proficiency_for_level(100) == 9900);
+
+    // Prepare role 0 with 3 magics:
+    // slot 0: magic 1, prof 456 (Lv5)
+    // slot 1: magic 2, prof 950 (Lv10, untouched partial proficiency)
+    // slot 2: magic 3, prof 1250 (Lv13, above legacy cap 10!)
+    auto& role0_init = snap->ranger.roles[0];
+    for (std::size_t s = 0U; s < model::role_word::magic_count; ++s) {
+        role0_init.magic_ids[s] = model::MagicId{0};
+        role0_init.magic_levels[s] = 0;
+    }
+    role0_init.magic_ids[0] = model::MagicId{1};
+    role0_init.magic_levels[0] = 456;
+    role0_init.magic_ids[1] = model::MagicId{2};
+    role0_init.magic_levels[1] = 950;
+    role0_init.magic_ids[2] = model::MagicId{3};
+    role0_init.magic_levels[2] = 1250;
+    auto r0 = [&]() -> const model::RoleState& { return snap->ranger.roles[0]; };
+
+    // Non-party role rejected.
+    OL_CHECK(!app::apply_add_magic(*snap, 5U, 4, ctx).ok);
+    OL_CHECK(!app::apply_upgrade_all_magics_to_10(*snap, 5U, ctx).ok);
+
+    // Unchanged level preserves exact proficiency (456 stays 456).
+    const auto noop_lv = app::apply_magic_slot_level(*snap, 0U, 0U, 5, ctx);
+    OL_CHECK(noop_lv.ok && !noop_lv.changed);
+    OL_CHECK(r0().magic_levels[0] == 456);
+
+    // Above legacy cap (Lv13) cannot be lowered or changed in legacy mode.
+    const auto above_cap_fail = app::apply_magic_slot_level(*snap, 0U, 2U, 10, ctx);
+    OL_CHECK(!above_cap_fail.ok);
+    OL_CHECK(r0().magic_levels[2] == 1250);
+
+    // Out-of-range level rejected in legacy mode.
+    OL_CHECK(!app::apply_magic_slot_level(*snap, 0U, 0U, 0, ctx).ok);
+    OL_CHECK(!app::apply_magic_slot_level(*snap, 0U, 0U, 11, ctx).ok);
+    OL_CHECK(r0().magic_levels[0] == 456);
+
+    // Upgrade all to 10: slot 0 (456) -> 900; slot 1 (950) & slot 2 (1250) untouched!
+    const auto up10 = app::apply_upgrade_all_magics_to_10(*snap, 0U, ctx);
+    OL_CHECK(up10.ok && up10.changed);
+    OL_CHECK(r0().magic_levels[0] == 900);
+    OL_CHECK(r0().magic_levels[1] == 950);
+    OL_CHECK(r0().magic_levels[2] == 1250);
+    const auto up10_again = app::apply_upgrade_all_magics_to_10(*snap, 0U, ctx);
+    OL_CHECK(up10_again.ok && !up10_again.changed);
+
+    // 3. Add / Replace / Duplicate / Remove + compaction / Last magic guard.
+    OL_CHECK(app::learned_magic_count(r0()) == 3U);
+    OL_CHECK(app::role_has_magic(r0(), 1));
+    OL_CHECK(!app::role_has_magic(r0(), 4));
+    OL_CHECK(app::first_empty_magic_slot(r0()) == std::optional<std::size_t>{3U});
+
+    // Duplicate add rejected.
+    OL_CHECK(!app::apply_add_magic(*snap, 0U, 2, ctx).ok);
+    // Add inserts into FIRST empty slot at Level 1 (prof 0).
+    OL_CHECK(app::apply_add_magic(*snap, 0U, 4, ctx).ok);
+    OL_CHECK(r0().magic_ids[3].value == 4);
+    OL_CHECK(r0().magic_levels[3] == 0);
+    // Duplicate replace rejected.
+    OL_CHECK(!app::apply_replace_magic(*snap, 0U, 1U, 4, ctx).ok);
+    // Replace resets target slot to Level 1 (prof 0).
+    OL_CHECK(app::apply_replace_magic(*snap, 0U, 1U, 5, ctx).ok);
+    OL_CHECK(r0().magic_ids[1].value == 5);
+    OL_CHECK(r0().magic_levels[1] == 0);
+
+    // Remove slot 1 compacts slots 2 & 3 forward, clearing trailing slots to (0, 0).
+    OL_CHECK(app::apply_remove_magic(*snap, 0U, 1U, ctx).ok);
+    OL_CHECK(r0().magic_ids[0].value == 1 && r0().magic_levels[0] == 900);
+    OL_CHECK(r0().magic_ids[1].value == 3 && r0().magic_levels[1] == 1250);
+    OL_CHECK(r0().magic_ids[2].value == 4 && r0().magic_levels[2] == 0);
+    for (std::size_t s = 3U; s < model::role_word::magic_count; ++s) {
+        OL_CHECK(r0().magic_ids[s].value == 0);
+        OL_CHECK(r0().magic_levels[s] == 0);
+    }
+
+    // Remove down to last magic, then last magic removal must fail.
+    OL_CHECK(app::apply_remove_magic(*snap, 0U, 2U, ctx).ok);
+    OL_CHECK(app::apply_remove_magic(*snap, 0U, 1U, ctx).ok);
+    OL_CHECK(app::learned_magic_count(r0()) == 1U);
+    const auto last_rm = app::apply_remove_magic(*snap, 0U, 0U, ctx);
+    OL_CHECK(!last_rm.ok);
+    OL_CHECK(r0().magic_ids[0].value == 1 && r0().magic_levels[0] == 900);
+
+    // Fill to 10 slots and verify 11th add rejected.
+    for (std::int16_t mid = 10; mid < 19; ++mid) {
+        OL_CHECK(app::apply_add_magic(*snap, 0U, mid, ctx).ok);
+    }
+    OL_CHECK(app::learned_magic_count(r0()) == 10U);
+    OL_CHECK(!app::first_empty_magic_slot(r0()).has_value());
+    OL_CHECK(!app::apply_add_magic(*snap, 0U, 20, ctx).ok);
+
+    // Validation failure leaves snapshot completely untouched.
+    model::NewGamePlusConfiguration ngplus{};
+    ngplus.enabled = true;
+    app::LegacyGameRuntime ng_rt{data_root, save_dir, 43U, app::GameResolution{426, 320},
+        input::NameInputMethod::legacy, {}, ngplus};
+    OL_CHECK(ng_rt.valid());
+    Access::load_new_game_snapshot(ng_rt);
+    OL_CHECK(Access::start_world(ng_rt));
+    auto* ng_snap = Access::mutable_snapshot(ng_rt);
+    const auto& ng_fps = Access::fingerprints(ng_rt);
+    const app::CheatValidationContext ng_ctx{&Access::baseline(ng_rt), &*ng_fps};
+    const app::CheatValidationContext bad_ctx{nullptr, nullptr};
+    ng_snap->ranger.roles[0].magic_ids[0] = model::MagicId{1};
+    ng_snap->ranger.roles[0].magic_levels[0] = 400;
+    const auto ng_before_fail = *ng_snap;
+    OL_CHECK(!app::apply_magic_slot_level(*ng_snap, 0U, 0U, 50, bad_ctx).ok);
+    OL_CHECK(*ng_snap == ng_before_fail);
+
+    // NG+ allows level up to 100, rejects 101, and cannot lower >100.
+    OL_CHECK(app::apply_magic_slot_level(*ng_snap, 0U, 0U, 100, ng_ctx).ok);
+    OL_CHECK(ng_snap->ranger.roles[0].magic_levels[0] == 9900);
+    OL_CHECK(!app::apply_magic_slot_level(*ng_snap, 0U, 0U, 101, ng_ctx).ok);
+    ng_snap->ranger.roles[0].magic_levels[0] = 10'500;
+    OL_CHECK(!app::apply_magic_slot_level(*ng_snap, 0U, 0U, 100, ng_ctx).ok);
+    OL_CHECK(ng_snap->ranger.roles[0].magic_levels[0] == 10'500);
+}
+
+void test_practice_fill_rules_and_limits(const std::filesystem::path& data_root) {
+    const resource::DataRoot root{data_root};
+    const auto prog = battle::load_progression_data(root);
+    OL_CHECK(prog.error.empty());
+    const auto& rules = prog.practice_rules;
+
+    TempDir tmp("openlegend_cheat_practice");
+    const auto save_dir = tmp.path / "save";
+    std::filesystem::create_directories(save_dir);
+
+    app::LegacyGameRuntime runtime{data_root, save_dir, 88U};
+    OL_CHECK(runtime.valid());
+    Access::load_new_game_snapshot(runtime);
+    OL_CHECK(Access::start_world(runtime));
+    auto* snap = Access::mutable_snapshot(runtime);
+    const app::CheatValidationContext ctx{&Access::baseline(runtime), nullptr};
+
+    // Find a valid manual item (item_type == 2) with magic_id >= 0 and positive need_experience.
+    std::int16_t manual_id = -1;
+    for (std::size_t idx = 0U; idx < snap->ranger.items.size(); ++idx) {
+        const auto& item = snap->ranger.items[idx];
+        if (item.word(model::item_word::item_type) == 2 &&
+            item.word(model::item_word::magic_id) > 0 &&
+            item.word(model::item_word::need_experience) > 0) {
+            manual_id = static_cast<std::int16_t>(idx);
+            break;
+        }
+    }
+    OL_CHECK(manual_id >= 0);
+
+    auto r0 = [&]() -> model::RoleState& { return snap->ranger.roles[0]; };
+    // 1. No manual -> rejected.
+    r0().practice_item = model::ItemId{-1};
+    r0().item_experience = 0;
+    const auto no_man = app::evaluate_practice_fill(snap->ranger, 0U, rules, false);
+    OL_CHECK(no_man.status == app::CheatPracticeFillStatus::no_manual);
+    OL_CHECK(!app::apply_fill_practice_experience(*snap, 0U, rules, ctx).ok);
+
+    // 2. Ready -> fills item_experience exactly without changing magic levels.
+    r0().practice_item = model::ItemId{manual_id};
+    r0().item_experience = 10;
+    const auto expected_cost = model::manual_experience_requirement(
+        r0(), snap->ranger.items[static_cast<std::size_t>(manual_id)],
+        static_cast<std::size_t>(manual_id), rules);
+    OL_CHECK(expected_cost.has_value());
+    const auto levels_before = r0().magic_levels;
+    const auto ready = app::evaluate_practice_fill(snap->ranger, 0U, rules, false);
+    OL_CHECK(ready.status == app::CheatPracticeFillStatus::ready);
+    OL_CHECK(ready.required_experience == expected_cost->experience);
+    const auto filled = app::apply_fill_practice_experience(*snap, 0U, rules, ctx);
+    OL_CHECK(filled.ok && filled.changed);
+    OL_CHECK(r0().item_experience == expected_cost->experience);
+    OL_CHECK(r0().magic_levels == levels_before);
+
+    // 3. Already full (equal and greater) -> rejected, never lowered.
+    const auto eq_full = app::evaluate_practice_fill(snap->ranger, 0U, rules, false);
+    OL_CHECK(eq_full.status == app::CheatPracticeFillStatus::already_full);
+    r0().item_experience = expected_cost->experience + 50;
+    const auto gt_full = app::evaluate_practice_fill(snap->ranger, 0U, rules, false);
+    OL_CHECK(gt_full.status == app::CheatPracticeFillStatus::already_full);
+    OL_CHECK(!app::apply_fill_practice_experience(*snap, 0U, rules, ctx).ok);
+    OL_CHECK(r0().item_experience == expected_cost->experience + 50);
+
+    // 4. Cannot calculate (invalid PracticeRules) -> rejected.
+    r0().item_experience = 0;
+    const auto bad_calc = app::evaluate_practice_fill(snap->ranger, 0U, model::PracticeRules{}, false);
+    OL_CHECK(bad_calc.status == app::CheatPracticeFillStatus::cannot_calculate);
+    OL_CHECK(!app::apply_fill_practice_experience(*snap, 0U, model::PracticeRules{}, ctx).ok);
+
+    // 5. Legacy > 65535 rejected; NG+ allows it!
+    r0().iq = 0;
+    auto high_rules = rules;
+    high_rules.aptitude_base = 1000;
+    high_rules.unlearned_level = 100;
+    const auto high_cost = model::manual_experience_requirement(
+        r0(), snap->ranger.items[static_cast<std::size_t>(manual_id)],
+        static_cast<std::size_t>(manual_id), high_rules);
+    OL_CHECK(high_cost.has_value() && high_cost->experience > 65'535);
+    const auto over_legacy = app::evaluate_practice_fill(snap->ranger, 0U, high_rules, false);
+    OL_CHECK(over_legacy.status == app::CheatPracticeFillStatus::exceeds_legacy_limit);
+    OL_CHECK(!app::apply_fill_practice_experience(*snap, 0U, high_rules, ctx).ok);
+    OL_CHECK(r0().item_experience == 0);
+
+    model::NewGamePlusConfiguration ngplus{};
+    ngplus.enabled = true;
+    app::LegacyGameRuntime ng_rt{data_root, save_dir, 89U, app::GameResolution{426, 320},
+        input::NameInputMethod::legacy, {}, ngplus};
+    OL_CHECK(ng_rt.valid());
+    Access::load_new_game_snapshot(ng_rt);
+    OL_CHECK(Access::start_world(ng_rt));
+    auto* ng_snap = Access::mutable_snapshot(ng_rt);
+    const auto& ng_fps = Access::fingerprints(ng_rt);
+    const app::CheatValidationContext ng_ctx{&Access::baseline(ng_rt), &*ng_fps};
+    ng_snap->ranger.roles[0].practice_item = model::ItemId{manual_id};
+    ng_snap->ranger.roles[0].item_experience = 0;
+    ng_snap->ranger.roles[0].iq = 0;
+    const auto ng_fill = app::apply_fill_practice_experience(*ng_snap, 0U, high_rules, ng_ctx);
+    OL_CHECK(ng_fill.ok && ng_fill.changed);
+    OL_CHECK(ng_snap->ranger.roles[0].item_experience == high_cost->experience);
+}
+
+void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data_root) {
+    TempDir tmp("openlegend_cheat_magic_ui");
+    const auto save_dir = tmp.path / "save";
+    const auto backup_root = tmp.path / "save_backup";
+    std::filesystem::create_directories(save_dir);
+    write_file_bytes(save_dir / "R1.GRP", "fake-save");
+
+    app::LegacyGameRuntime runtime{data_root, save_dir, 101U};
+    OL_CHECK(runtime.valid());
+    Access::load_new_game_snapshot(runtime);
+    OL_CHECK(Access::start_world(runtime));
+    auto* snap = Access::mutable_snapshot(runtime);
+    snap->ranger.header.set_team_member(1U, model::CharacterId{1});
+    auto r0 = [&]() -> model::RoleState& { return snap->ranger.roles[0]; };
+    for (std::size_t s = 0U; s < model::role_word::magic_count; ++s) {
+        r0().magic_ids[s] = model::MagicId{0};
+        r0().magic_levels[s] = 0;
+    }
+    for (std::size_t s = 0U; s < 9U; ++s) {
+        r0().magic_ids[s] = model::MagicId{static_cast<std::int16_t>(s + 1U)};
+        r0().magic_levels[s] = static_cast<std::int64_t>(s * 100U);
+    }
+    // Find a valid manual and attach it.
+    std::int16_t manual_id = -1;
+    for (std::size_t idx = 0U; idx < snap->ranger.items.size(); ++idx) {
+        const auto& item = snap->ranger.items[idx];
+        if (item.word(model::item_word::item_type) == 2 &&
+            item.word(model::item_word::magic_id) > 0 &&
+            item.word(model::item_word::need_experience) > 0) {
+            manual_id = static_cast<std::int16_t>(idx);
+            break;
+        }
+    }
+    OL_CHECK(manual_id >= 0);
+    r0().practice_item = model::ItemId{manual_id};
+    r0().item_experience = 0;
+
+    app::CheatBackupOptions opts;
+    opts.backup_root = backup_root;
+    runtime.set_cheat_backup_options(opts);
+
+    // 1. Open cheat menu -> magics tab (page_up once).
+    OL_CHECK(runtime.open_cheat_menu());
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
+
+    // 2. Fill practice exp via UI -> confirm -> verify notice wording.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // cursor 1 = fill practice
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_action);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(r0().item_experience > 0);
+    OL_CHECK(runtime.cheat_menu().status_notice().find(u8"下次戰鬥取得經驗後結算") != std::u8string::npos);
+
+    // 3. Upgrade all to 10 via UI.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // cursor 2 = upgrade all
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_action);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    for (std::size_t s = 0U; s < 9U; ++s) {
+        OL_CHECK(r0().magic_levels[s] == 900);
+    }
+
+    // 4. Empty slot #10 -> opens picker directly; verify picker Left on row 0 page 0 is no-op!
+    for (int i = 0; i < 10; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    }
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::select_magic);
+    OL_CHECK(runtime.cheat_menu().magic_picker_index() == 0U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::select_magic);
+    OL_CHECK(runtime.cheat_menu().magic_picker_index() == 0U);
+
+    // Hold-Left stops at page 0; release+press jumps to row 0; Left at row 0 is still no-op.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // page 1 row 2 (idx 10)
+    OL_CHECK(runtime.cheat_menu().magic_picker_index() == 10U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, true));  // repeat -> page 0 row 2 (idx 2)
+    OL_CHECK(runtime.cheat_menu().magic_picker_index() == 2U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, true));  // repeat ignored on page 0
+    OL_CHECK(runtime.cheat_menu().magic_picker_index() == 2U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, false));  // fresh press -> row 0
+    OL_CHECK(runtime.cheat_menu().magic_picker_index() == 0U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, false));  // still row 0
+    OL_CHECK(runtime.cheat_menu().magic_picker_index() == 0U);
+
+    // Learned magic #1 rejected with duplicate message while staying in picker.
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::select_magic);
+    OL_CHECK(!runtime.cheat_menu().magic_picker_error().empty());
+
+    // Select unlearned magic #10 (index 9) -> triggers 10-slot full warning verbatim!
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // idx 8 (#9)
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));   // idx 9 (#10)
+    OL_CHECK(runtime.cheat_menu().magic_picker_error().empty());
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_magic_full);
+    const auto warn_all = runtime.cheat_menu().modal_line1() + runtime.cheat_menu().modal_line2();
+    OL_CHECK(warn_all == u8"劇情再教新武功會覆蓋第一格；正在修煉但未學會的武功也不會學到。");
+    // Cancel leaves slot 9 empty.
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(r0().magic_ids[9].value == 0);
+    // Re-add and confirm -> fills slot 9 at Lv1.
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_magic_full);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(r0().magic_ids[9].value == 10);
+    OL_CHECK(r0().magic_levels[9] == 0);
+
+    // Backup failure prevents magic mutation!
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    app::CheatBackupOptions fail_opts;
+    fail_opts.backup_root = backup_root;
+    fail_opts.copy_file_override = [](const auto&, const auto&, std::string& err) {
+        err = "simulated failure";
+        return false;
+    };
+    runtime.set_cheat_backup_options(fail_opts);
+    OL_CHECK(runtime.open_cheat_menu());
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    // Move to slot 9 (index 12) -> magic_slot_actions -> Remove -> Confirm.
+    for (int i = 0; i < 12; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    }
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::magic_slot_actions);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_action);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().status_is_error());
+    OL_CHECK(r0().magic_ids[9].value == 10);
+
+    // Picker single-item & empty cases.
+    {
+        ui::CheatMenuController single_m;
+        single_m.open({{0U, u8"小俠"}}, 0U, r0(), 0, false, {}, {{11, u8"獨門劍法"}}, {});
+        static_cast<void>(single_m.handle_key(input::legacy_key::page_up));
+        for (int i = 0; i < 3; ++i) {
+            static_cast<void>(single_m.handle_key(input::legacy_key::down));
+        }
+        static_cast<void>(single_m.handle_key(input::legacy_key::enter));  // actions
+        static_cast<void>(single_m.handle_key(input::legacy_key::down));   // replace
+        static_cast<void>(single_m.handle_key(input::legacy_key::enter));  // picker
+        OL_CHECK(single_m.modal() == ui::CheatMenuModal::select_magic);
+        static_cast<void>(single_m.handle_key(input::legacy_key::left));
+        OL_CHECK(single_m.magic_picker_index() == 0U);
+        static_cast<void>(single_m.handle_key(input::legacy_key::right));
+        OL_CHECK(single_m.magic_picker_index() == 0U);
+        static_cast<void>(single_m.handle_key(input::legacy_key::escape));
+        OL_CHECK(single_m.modal() == ui::CheatMenuModal::none);
+    }
+    {
+        ui::CheatMenuController empty_m;
+        empty_m.open({{0U, u8"小俠"}}, 0U, r0(), 0, false, {}, {}, {});
+        static_cast<void>(empty_m.handle_key(input::legacy_key::page_up));
+        for (int i = 0; i < 3; ++i) {
+            static_cast<void>(empty_m.handle_key(input::legacy_key::down));
+        }
+        static_cast<void>(empty_m.handle_key(input::legacy_key::enter));
+        static_cast<void>(empty_m.handle_key(input::legacy_key::down));
+        static_cast<void>(empty_m.handle_key(input::legacy_key::enter));
+        OL_CHECK(empty_m.modal() == ui::CheatMenuModal::select_magic);
+        OL_CHECK(empty_m.magic_picker_count() == 0U);
+        static_cast<void>(empty_m.handle_key(input::legacy_key::enter));
+        OL_CHECK(empty_m.modal() == ui::CheatMenuModal::select_magic);
+        static_cast<void>(empty_m.handle_key(input::legacy_key::escape));
+        OL_CHECK(empty_m.modal() == ui::CheatMenuModal::none);
+    }
+}
+
+void test_magic_save_roundtrip_legacy_and_ngplus(const std::filesystem::path& data_root) {
+    const resource::DataRoot root{data_root};
+    const auto prog = battle::load_progression_data(root);
+    OL_CHECK(prog.error.empty());
+
+    // Legacy roundtrip.
+    {
+        TempDir tmp("openlegend_cheat_magic_leg");
+        const auto save_dir = tmp.path / "save";
+        std::filesystem::create_directories(save_dir);
+        app::LegacyGameRuntime runtime{data_root, save_dir, 202U};
+        OL_CHECK(runtime.valid());
+        Access::load_new_game_snapshot(runtime);
+        OL_CHECK(Access::start_world(runtime));
+        auto* snap = Access::mutable_snapshot(runtime);
+        const app::CheatValidationContext ctx{&Access::baseline(runtime), nullptr};
+        const auto rng_before = peek_rng(runtime);
+        const auto other_role_before = snap->ranger.roles[1];
+
+        snap->ranger.roles[0].magic_ids[0] = model::MagicId{1};
+        snap->ranger.roles[0].magic_levels[0] = 200;
+        OL_CHECK(app::apply_add_magic(*snap, 0U, 5, ctx).ok);
+        OL_CHECK(app::apply_magic_slot_level(*snap, 0U, 1U, 7, ctx).ok);
+        OL_CHECK(static_cast<bool>(persistence::write_ordinary_slot(
+            save_dir, persistence::SaveSlot::one, *snap, Access::slot_context(runtime),
+            "2026-12-23T12:00:00Z")));
+        const auto loaded = persistence::load_ordinary_slot(
+            save_dir, persistence::SaveSlot::one, Access::slot_context(runtime));
+        OL_CHECK(static_cast<bool>(loaded));
+        OL_CHECK(loaded.snapshot->ranger.roles[0].magic_ids[0].value == 1);
+        OL_CHECK(loaded.snapshot->ranger.roles[0].magic_levels[0] == 200);
+        OL_CHECK(loaded.snapshot->ranger.roles[0].magic_ids[1].value == 5);
+        OL_CHECK(loaded.snapshot->ranger.roles[0].magic_levels[1] == 600);
+        OL_CHECK(loaded.snapshot->ranger.roles[1] == other_role_before);
+        OL_CHECK(peek_rng(runtime) == rng_before);
+    }
+
+    // NG+ roundtrip.
+    {
+        TempDir tmp("openlegend_cheat_magic_ngp");
+        const auto save_dir = tmp.path / "save";
+        std::filesystem::create_directories(save_dir);
+        model::NewGamePlusConfiguration ngplus{};
+        ngplus.enabled = true;
+        app::LegacyGameRuntime runtime{data_root, save_dir, 203U, app::GameResolution{426, 320},
+            input::NameInputMethod::legacy, {}, ngplus};
+        OL_CHECK(runtime.valid());
+        Access::load_new_game_snapshot(runtime);
+        OL_CHECK(Access::start_world(runtime));
+        auto* snap = Access::mutable_snapshot(runtime);
+        const auto& fps = Access::fingerprints(runtime);
+        const app::CheatValidationContext ctx{&Access::baseline(runtime), &*fps};
+        snap->ranger.roles[0].magic_ids[0] = model::MagicId{1};
+        snap->ranger.roles[0].magic_levels[0] = 0;
+        OL_CHECK(app::apply_magic_slot_level(*snap, 0U, 0U, 42, ctx).ok);
+        OL_CHECK(static_cast<bool>(persistence::write_ordinary_slot(
+            save_dir, persistence::SaveSlot::one, *snap, Access::slot_context(runtime),
+            "2026-12-23T12:00:00Z")));
+        const auto loaded = persistence::load_ordinary_slot(
+            save_dir, persistence::SaveSlot::one, Access::slot_context(runtime));
+        OL_CHECK(static_cast<bool>(loaded));
+        OL_CHECK(loaded.format == persistence::OrdinarySaveFormat::toml);
+        OL_CHECK(loaded.snapshot->ranger.roles[0].magic_ids[0].value == 1);
+        OL_CHECK(loaded.snapshot->ranger.roles[0].magic_levels[0] == 4100);
     }
 }
 
@@ -1861,6 +2397,7 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         // 8. Items tab (All category, item list focused).
         OL_CHECK(runtime.open_cheat_menu());
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_items_all_cat.ppm"), runtime, res);
 
@@ -1902,6 +2439,7 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         empty_shot_menu.open(
             {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
             {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
+        static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::page_up));
         static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::page_up));
         for (int i = 0; i < 5; ++i) {
             static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::right));
@@ -1974,6 +2512,10 @@ int main() {
     test_item_catalog_and_inventory_rules(data_root);
     test_item_menu_ui_flows_and_edge_cases(data_root);
     test_item_list_left_right_navigation_rules(data_root);
+    test_magic_catalog_and_rules(data_root);
+    test_practice_fill_rules_and_limits(data_root);
+    test_magic_menu_ui_flows_and_picker_rules(data_root);
+    test_magic_save_roundtrip_legacy_and_ngplus(data_root);
     capture_screenshots_if_requested(data_root);
     return openlegend::test::failures == 0 ? 0 : 1;
 }
