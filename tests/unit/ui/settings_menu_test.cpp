@@ -668,21 +668,22 @@ void test_switches_persistence_locks_swap_release_and_error(
     pipe.press(GamepadButton::start);
     OL_CHECK(runtime.view() == LegacyGameView::settings);
 
-    // Toggle wall_slide (row 0) via Right
+    // Toggle wall_slide (row 1) via Down + Right
+    static_cast<void>(runtime.handle_key(legacy_key::down, false, false));
     static_cast<void>(runtime.handle_key(legacy_key::right, false, false));
     OL_CHECK(!runtime.gamepad_settings().wall_slide_enabled);
     OL_CHECK(!runtime.settings_save_failed());
     pipe.sync();
     OL_CHECK(!pipe.iso_move.wall_slide_enabled());
 
-    // Toggle dpad_mode (row 1) via Down + Left
+    // Toggle dpad_mode (row 2) via Down + Left
     static_cast<void>(runtime.handle_key(legacy_key::down, false, false));
     static_cast<void>(runtime.handle_key(legacy_key::left, false, false));
     OL_CHECK(runtime.gamepad_settings().dpad_mode == DpadMode::isometric_8way);
     pipe.sync();
     OL_CHECK(pipe.iso_move.dpad_mode() == DpadMode::isometric_8way);
 
-    // Move to row 2 (A/B swap) and hold physical A (south) while toggling!
+    // Move to row 3 (A/B swap) and hold physical A (south) while toggling!
     static_cast<void>(runtime.handle_key(legacy_key::down, false, false));
     pipe.press_button_down(GamepadButton::south);
     // Value toggled in settings, but active swap_ab MUST stay false until all buttons released!
@@ -738,13 +739,23 @@ void test_switches_persistence_locks_swap_release_and_error(
     runtime.configure_gamepad_settings(
         GamepadSettings{true, DpadMode::legacy_4way, false}, locks, default_toml);
     Access::settings_menu(runtime).open();
+    static_cast<void>(Access::settings_menu(runtime).handle_key(legacy_key::down));
     OL_CHECK(Access::settings_menu(runtime).handle_key(legacy_key::enter) ==
         openlegend::ui::SettingsMenuCommand::locked_attempt);
     OL_CHECK(runtime.gamepad_settings().wall_slide_enabled);
 
+    // Locked display resolution cannot be changed.
+    runtime.configure_display_settings(GameResolution{426, 320}, true, default_toml);
+    Access::settings_menu(runtime).open();
+    OL_CHECK(Access::settings_menu(runtime).handle_key(legacy_key::right) ==
+        openlegend::ui::SettingsMenuCommand::locked_attempt);
+    OL_CHECK(Access::settings_menu(runtime).display_width() == 426);
+    OL_CHECK(Access::settings_menu(runtime).display_height() == 320);
+
     // Write failure keeps in-memory setting active, flags save_error, and does not crash.
     runtime.configure_gamepad_settings({}, {}, dir);
     Access::settings_menu(runtime).open();
+    static_cast<void>(runtime.handle_key(legacy_key::down, false, false));
     static_cast<void>(runtime.handle_key(legacy_key::right, false, false));
     OL_CHECK(!runtime.gamepad_settings().wall_slide_enabled);
     OL_CHECK(runtime.settings_save_failed());
@@ -758,6 +769,7 @@ void test_big5_encoding_and_rendering(const std::filesystem::path& data_root) {
              ss::title,
              ss::hint_ab,
              ss::hint_ba,
+             ss::display_resolution_label,
              ss::wall_slide_label,
              ss::dpad_mode_label,
              ss::swap_ab_label,
@@ -766,7 +778,9 @@ void test_big5_encoding_and_rendering(const std::filesystem::path& data_root) {
              ss::dpad_legacy,
              ss::dpad_8way,
              ss::locked_suffix,
+             ss::locked_display_suffix,
              ss::save_error_notice,
+             ss::resolution_error_notice,
              ss::version_prefix,
              ss::left_arrow,
              ss::right_arrow,

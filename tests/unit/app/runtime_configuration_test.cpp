@@ -881,6 +881,104 @@ void test_gamepad_configuration_and_locks() {
     OL_CHECK(!detail.empty());
 }
 
+void test_display_selectable_resolution_and_persistence() {
+    using namespace openlegend::app;
+    TemporaryTree tree;
+    tree.write_mod_configuration("");
+    const auto load_all = [&tree]() {
+        return load_runtime_configuration(
+            {},
+            tree.configuration_path(),
+            tree.executable_directory(),
+            tree.launch_directory(),
+            RuntimeConfigurationDefaults{
+                tree.executable_directory() / "logs" / "openlegend.log",
+                openlegend::diagnostics::LogLevel::info,
+                WindowSize{960, 600},
+                std::chrono::milliseconds{500},
+                std::chrono::milliseconds{500},
+                std::chrono::milliseconds{55},
+                std::chrono::milliseconds{14},
+                kDefaultSelectableGameResolution});
+    };
+
+    // Empty / commented-out [display] in openlegend.toml must NOT lock display settings.
+    tree.write_configuration(
+        "[paths]\nmod = './mods/original.toml'\n[display]\n# width = 426\n# height = 320\n");
+    tree.write_program_configuration(
+        "[window]\nwidth = 1280\nheight = 960\nmaximized = false\n"
+        "[mods.'mods/original.toml']\nlast_slot = 5\n"
+        "[gamepad]\nwall_slide = false\n");
+    {
+        const auto cfg = load_all();
+        OL_CHECK(!cfg.display.locked);
+        bool fell_back = false;
+        const auto res = resolve_selectable_display_resolution(cfg.display, &fell_back);
+        OL_CHECK(res.status == DisplayConfigurationStatus::ready);
+        OL_CHECK((res.resolution == GameResolution{426, 320}));
+        OL_CHECK(!fell_back);
+    }
+
+    // Legacy 320x200 stored in openlegend.default.toml falls back to 426x320.
+    tree.write_program_configuration("[display]\nwidth = 320\nheight = 200\n");
+    {
+        const auto cfg = load_all();
+        bool fell_back = false;
+        const auto res = resolve_selectable_display_resolution(cfg.display, &fell_back);
+        OL_CHECK(res.status == DisplayConfigurationStatus::ready);
+        OL_CHECK((res.resolution == GameResolution{426, 320}));
+        OL_CHECK(fell_back);
+    }
+
+    // Unknown resolution (800x600) in openlegend.default.toml falls back to 426x320.
+    tree.write_program_configuration("[display]\nwidth = 800\nheight = 600\n");
+    {
+        const auto cfg = load_all();
+        bool fell_back = false;
+        const auto res = resolve_selectable_display_resolution(cfg.display, &fell_back);
+        OL_CHECK((res.resolution == GameResolution{426, 320}));
+        OL_CHECK(fell_back);
+    }
+
+    // Saving width/height removes coexisting scale and preserves [window], [mods], [gamepad].
+    tree.write_program_configuration(
+        "[window]\nwidth = 1280\nheight = 960\nmaximized = false\n"
+        "[mods.'mods/original.toml']\nlast_slot = 5\n"
+        "[gamepad]\nwall_slide = false\n"
+        "[display]\nscale = 1.5\nwidth = 640\nheight = 480\n");
+    std::string detail;
+    OL_CHECK(save_display_resolution_configuration(
+        tree.program_configuration_path(), GameResolution{640, 360}, false, detail));
+    const auto saved_text = file_text(tree.program_configuration_path());
+    OL_CHECK(saved_text.find("scale") == std::string::npos);
+    OL_CHECK(saved_text.find("last_slot = 5") != std::string::npos);
+    OL_CHECK(saved_text.find("wall_slide = false") != std::string::npos);
+    const auto reloaded = load_display_configuration(tree.program_configuration_path());
+    OL_CHECK(!reloaded.scale.has_value());
+    OL_CHECK(reloaded.width == 640);
+    OL_CHECK(reloaded.height == 360);
+
+    // Explicit key in openlegend.toml locks display resolution and blocks write.
+    tree.write_configuration("[paths]\nmod = './mods/original.toml'\n[display]\nwidth = 640\nheight = 480\n");
+    {
+        const auto cfg = load_all();
+        OL_CHECK(cfg.display.locked);
+        const auto before = file_text(tree.program_configuration_path());
+        OL_CHECK(save_display_resolution_configuration(
+            tree.program_configuration_path(), GameResolution{426, 320}, true, detail));
+        OL_CHECK(file_text(tree.program_configuration_path()) == before);
+    }
+
+    // Scale-only in openlegend.toml also locks display resolution.
+    tree.write_configuration("[paths]\nmod = './mods/original.toml'\n[display]\nscale = 2.0\n");
+    OL_CHECK(load_all().display.locked);
+
+    // Write failure returns false with detail.
+    OL_CHECK(!save_display_resolution_configuration(
+        tree.executable_directory(), GameResolution{640, 480}, false, detail));
+    OL_CHECK(!detail.empty());
+}
+
 }  // namespace
 
 void run_runtime_configuration_tests() {
@@ -888,6 +986,7 @@ void run_runtime_configuration_tests() {
     test_configuration_paths_and_window();
     test_runtime_configuration_root();
     test_display_configuration();
+    test_display_selectable_resolution_and_persistence();
     test_input_configuration();
     test_gamepad_configuration_and_locks();
     test_save_directory_configuration();
