@@ -96,6 +96,18 @@ set_tests_properties(
     PROPERTIES ENVIRONMENT "OPENLEGEND_GAME_DATA_ROOT=${OPENLEGEND_GAME_DATA_ROOT}"
 )
 
+add_executable(openlegend_cheat_service_tests unit/app/cheat_service_test.cpp)
+target_include_directories(openlegend_cheat_service_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(
+    openlegend_cheat_service_tests
+    PRIVATE openlegend_app openlegend_battle openlegend_compat openlegend_input openlegend_model openlegend_persistence openlegend_render openlegend_scene openlegend_world openlegend_ui
+)
+add_test(NAME openlegend.cheat_service COMMAND openlegend_cheat_service_tests)
+set_tests_properties(
+    openlegend.cheat_service
+    PROPERTIES ENVIRONMENT "OPENLEGEND_GAME_DATA_ROOT=${OPENLEGEND_GAME_DATA_ROOT}"
+)
+
 add_executable(openlegend_model_tests unit/model/new_game_test.cpp)
 target_include_directories(openlegend_model_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(openlegend_model_tests PRIVATE openlegend_model)
