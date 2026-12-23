@@ -11,17 +11,22 @@
 
 #include "openlegend/app/cheat_service.hpp"
 #include "openlegend/app/legacy_game_runtime.hpp"
+#include "openlegend/battle/battle_setup.hpp"
 #include "openlegend/compat/legacy_video.hpp"
 #include "openlegend/input/gamepad_yes_no_controller.hpp"
+#include "openlegend/input/key_repeat.hpp"
 #include "openlegend/input/legacy_key.hpp"
 #include "openlegend/model/cheat_limits.hpp"
 #include "openlegend/persistence/asset_fingerprints.hpp"
 #include "openlegend/persistence/ordinary_slot.hpp"
 #include "openlegend/render/display_resolution_presets.hpp"
 #include "openlegend/render/rgba_framebuffer.hpp"
+#include "openlegend/resource/legacy_assets.hpp"
 #include "openlegend/scene/scene.hpp"
 #include "openlegend/ui/cheat_menu.hpp"
+#include "openlegend/ui/cheat_menu_renderer.hpp"
 #include "openlegend/ui/game_menu.hpp"
+#include "openlegend/ui/modern_ui_renderer.hpp"
 #include "openlegend/world/world_map.hpp"
 #include "test_support.hpp"
 
@@ -239,11 +244,14 @@ struct LegacyGameRuntimeTestAccess {
 namespace {
 
 namespace app = openlegend::app;
+namespace battle = openlegend::battle;
 namespace model = openlegend::model;
 namespace persistence = openlegend::persistence;
 namespace input = openlegend::input;
 namespace render = openlegend::render;
+namespace resource = openlegend::resource;
 namespace compat = openlegend::compat;
+namespace text = openlegend::text;
 namespace ui = openlegend::ui;
 using Access = app::LegacyGameRuntimeTestAccess;
 
@@ -876,6 +884,485 @@ void test_menu_guards_scene_return_and_flows(const std::filesystem::path& data_r
     OL_CHECK(snap->ranger.roles[0].level == role0_before_backup_fail);
 }
 
+void test_item_catalog_and_inventory_rules(const std::filesystem::path& data_root) {
+    TempDir tmp("openlegend_cheat_items");
+    const auto save_dir = tmp.path / "save";
+    std::filesystem::create_directories(save_dir);
+
+    app::LegacyGameRuntime runtime{data_root, save_dir, 4242U, app::GameResolution{426, 320}};
+    OL_CHECK(runtime.valid());
+    Access::load_new_game_snapshot(runtime);
+    auto* snap = Access::mutable_snapshot(runtime);
+    const app::CheatValidationContext ctx{&Access::baseline(runtime), nullptr};
+    const auto rng_before = peek_rng(runtime);
+
+    // 1. Real DOS RANGER.GRP catalog check: 199 non-silver items, exact category counts.
+    const auto catalog = app::build_cheat_item_catalog(snap->ranger);
+    OL_CHECK(catalog.size() == 199U);
+    std::array<std::size_t, model::kCheatItemCategoryCount> cat_counts{};
+    bool saw_silver = false;
+    for (const auto& entry : catalog) {
+        if (entry.item_id == model::kCheatSilverItemId) {
+            saw_silver = true;
+        }
+        OL_CHECK(!entry.name.empty());
+        ++cat_counts[static_cast<std::size_t>(entry.category)];
+        if (entry.item_id >= 144 && entry.item_id <= 157) {
+            OL_CHECK(entry.category == model::CheatItemCategory::heavenly_book);
+            OL_CHECK(model::cheat_item_requires_story_warning(entry.category));
+        }
+    }
+    OL_CHECK(!saw_silver);
+    OL_CHECK(cat_counts[static_cast<std::size_t>(model::CheatItemCategory::medicine)] == 39U);
+    OL_CHECK(cat_counts[static_cast<std::size_t>(model::CheatItemCategory::weapon)] == 15U);
+    OL_CHECK(cat_counts[static_cast<std::size_t>(model::CheatItemCategory::armor)] == 5U);
+    OL_CHECK(cat_counts[static_cast<std::size_t>(model::CheatItemCategory::manual)] == 57U);
+    OL_CHECK(cat_counts[static_cast<std::size_t>(model::CheatItemCategory::hidden_weapon)] == 10U);
+    OL_CHECK(cat_counts[static_cast<std::size_t>(model::CheatItemCategory::other)] == 59U);
+    OL_CHECK(cat_counts[static_cast<std::size_t>(model::CheatItemCategory::heavenly_book)] == 14U);
+    OL_CHECK(model::cheat_item_requires_story_warning(model::CheatItemCategory::other));
+    OL_CHECK(model::cheat_item_requires_story_warning(model::CheatItemCategory::heavenly_book));
+    OL_CHECK(!model::cheat_item_requires_story_warning(model::CheatItemCategory::medicine));
+    OL_CHECK(!model::cheat_item_requires_story_warning(model::CheatItemCategory::weapon));
+    OL_CHECK(!model::cheat_item_requires_story_warning(model::CheatItemCategory::armor));
+    OL_CHECK(!model::cheat_item_requires_story_warning(model::CheatItemCategory::manual));
+    OL_CHECK(!model::cheat_item_requires_story_warning(model::CheatItemCategory::hidden_weapon));
+
+    // 2. Synthetic invalid / unnamed / bad-Big5 item records are skipped.
+    {
+        auto synthetic = snap->ranger;
+        synthetic.items[0].set_word(model::item_word::id, -1);
+        synthetic.items[1].set_word(model::item_word::id, 99);
+        auto clear_names = [](model::ItemRecord& rec) {
+            for (std::size_t i = 0U; i < model::item_word::name_bytes; ++i) {
+                rec.bytes[model::item_word::name_byte + i] = 0U;
+            }
+            for (std::size_t i = 0U; i < model::item_word::secondary_name_count * 2U; ++i) {
+                rec.bytes[model::item_word::secondary_name_begin * 2U + i] = 0U;
+            }
+        };
+        clear_names(synthetic.items[2]);  // empty
+        clear_names(synthetic.items[3]);  // whitespace-only
+        synthetic.items[3].bytes[model::item_word::secondary_name_begin * 2U] = ' ';
+        synthetic.items[3].bytes[model::item_word::secondary_name_begin * 2U + 1U] = ' ';
+        clear_names(synthetic.items[4]);  // invalid Big5 lead byte
+        synthetic.items[4].bytes[model::item_word::secondary_name_begin * 2U] = 0xFFU;
+        synthetic.items[4].bytes[model::item_word::secondary_name_begin * 2U + 1U] = 0xFEU;
+
+        const auto filtered = app::build_cheat_item_catalog(synthetic);
+        OL_CHECK(filtered.size() == 194U);
+    }
+
+    // Clear inventory for deterministic mutation checks.
+    for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
+        snap->ranger.header.set_inventory(slot, model::ItemId{-1}, 0);
+    }
+    const auto untouched_roles = snap->ranger.roles;
+    const auto untouched_scenes = snap->scene_events;
+    const auto untouched_x = snap->ranger.header.word(model::header_word::main_map_x);
+    const auto untouched_y = snap->ranger.header.word(model::header_word::main_map_y);
+
+    // 3. Add, increase, decrease, remove (with dense compaction).
+    auto res = app::apply_item_quantity(*snap, 0, 5, ctx);
+    OL_CHECK(res.ok && res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 0) == 5);
+    res = app::apply_item_quantity(*snap, 0, 25, ctx);
+    OL_CHECK(res.ok && res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 0) == 25);
+    res = app::apply_item_quantity(*snap, 0, 10, ctx);
+    OL_CHECK(res.ok && res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 0) == 10);
+    res = app::apply_item_quantity(*snap, 1, 7, ctx);
+    OL_CHECK(res.ok && res.changed);
+    res = app::apply_item_quantity(*snap, 0, 0, ctx);
+    OL_CHECK(res.ok && res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 0) == 0);
+    OL_CHECK(snap->ranger.header.inventory_item(0).value == 1);
+    OL_CHECK(snap->ranger.header.inventory_count(0) == 7);
+    OL_CHECK(snap->ranger.header.inventory_item(1).value == -1);
+
+    // 4. Bounds 0..999 and invalid IDs (-1, 174, out-of-range).
+    OL_CHECK(app::apply_item_quantity(*snap, 2, 999, ctx).ok);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 2) == 999);
+    const auto before_oob = *snap;
+    OL_CHECK(!app::apply_item_quantity(*snap, 2, -1, ctx).ok);
+    OL_CHECK(!app::apply_item_quantity(*snap, 2, 1000, ctx).ok);
+    OL_CHECK(!app::apply_item_quantity(*snap, -1, 1, ctx).ok);
+    OL_CHECK(!app::apply_item_quantity(*snap, model::kCheatSilverItemId, 1, ctx).ok);
+    OL_CHECK(!app::apply_item_quantity(*snap, 250, 1, ctx).ok);
+    OL_CHECK(*snap == before_oob);
+
+    // 5. Existing count > 999 is preserved when unchanged; reducing to 999 works.
+    snap->ranger.header.set_inventory(2, model::ItemId{3}, 1500);
+    res = app::apply_item_quantity(*snap, 3, 1500, ctx);
+    OL_CHECK(res.ok && !res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 3) == 1500);
+    res = app::apply_item_quantity(*snap, 3, 999, ctx);
+    OL_CHECK(res.ok && res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 3) == 999);
+
+    // 6. Full 200 slots: adding a missing item fails cleanly; increasing existing succeeds.
+    for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
+        snap->ranger.header.set_inventory(slot, model::ItemId{static_cast<std::int16_t>(slot)}, 1);
+    }
+    const auto full_before = *snap;
+    // Wait: slot 0..199 covers all IDs 0..199. Put ID 0 twice and free slot for 199 so 199 is missing.
+    snap->ranger.header.set_inventory(199, model::ItemId{0}, 1);
+    const auto full_missing_199 = *snap;
+    res = app::apply_item_quantity(*snap, 199, 1, ctx);
+    OL_CHECK(!res.ok);
+    OL_CHECK(*snap == full_missing_199);
+    // Existing item 5 can still be increased even when 200 slots are full.
+    res = app::apply_item_quantity(*snap, 5, 10, ctx);
+    OL_CHECK(res.ok && res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 5) == 10);
+    // Restore clean inventory for duplicate test.
+    (void)full_before;
+    for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
+        snap->ranger.header.set_inventory(slot, model::ItemId{-1}, 0);
+    }
+
+    // 7. Duplicate slots: summed total, increase doesn't double-add, decrease spans, zero removes all.
+    snap->ranger.header.set_inventory(0, model::ItemId{4}, 3);
+    snap->ranger.header.set_inventory(1, model::ItemId{5}, 2);
+    snap->ranger.header.set_inventory(2, model::ItemId{4}, 2);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 4) == 5);
+    res = app::apply_item_quantity(*snap, 4, 9, ctx);
+    OL_CHECK(res.ok && res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 4) == 9);
+    OL_CHECK(snap->ranger.header.inventory_count(0) == 7);
+    OL_CHECK(snap->ranger.header.inventory_count(2) == 2);
+    res = app::apply_item_quantity(*snap, 4, 1, ctx);
+    OL_CHECK(res.ok && res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 4) == 1);
+    res = app::apply_item_quantity(*snap, 4, 0, ctx);
+    OL_CHECK(res.ok && res.changed);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 4) == 0);
+    OL_CHECK(snap->ranger.header.inventory_item(0).value == 5);
+    OL_CHECK(snap->ranger.header.inventory_item(1).value == -1);
+
+    // 8. In-use items: equipped weapon & practiced manual cannot be set to 0, but can be > 0.
+    // Unjoined NPCs (楊過 106, 岳老三 123) must NOT block setting to 0 when unused by party.
+    OL_CHECK(!app::find_item_usage(snap->ranger, 106).has_value());
+    OL_CHECK(!app::find_item_usage(snap->ranger, 123).has_value());
+    OL_CHECK(app::apply_item_quantity(*snap, 106, 2, ctx).ok);
+    OL_CHECK(app::apply_item_quantity(*snap, 106, 0, ctx).ok);
+    OL_CHECK(app::apply_item_quantity(*snap, 123, 2, ctx).ok);
+    OL_CHECK(app::apply_item_quantity(*snap, 123, 0, ctx).ok);
+
+    // Find first weapon (item_type==1, eq==0) and first manual (item_type==2).
+    std::int16_t weapon_id = -1;
+    std::int16_t manual_id = -1;
+    for (const auto& entry : catalog) {
+        if (weapon_id < 0 && entry.category == model::CheatItemCategory::weapon) {
+            weapon_id = entry.item_id;
+        }
+        if (manual_id < 0 && entry.category == model::CheatItemCategory::manual) {
+            manual_id = entry.item_id;
+        }
+    }
+    OL_CHECK(weapon_id >= 0 && manual_id >= 0);
+    OL_CHECK(app::apply_item_quantity(*snap, weapon_id, 2, ctx).ok);
+    OL_CHECK(app::apply_item_quantity(*snap, manual_id, 2, ctx).ok);
+    OL_CHECK(battle::equip_role_item(snap->ranger, 0, weapon_id));
+    OL_CHECK(battle::assign_role_practice_item(snap->ranger, 0, manual_id));
+    const auto w_usage = app::find_item_usage(snap->ranger, weapon_id);
+    const auto m_usage = app::find_item_usage(snap->ranger, manual_id);
+    OL_CHECK(w_usage.has_value() && w_usage->equipped);
+    OL_CHECK(m_usage.has_value() && m_usage->practicing);
+    const auto before_in_use = *snap;
+    res = app::apply_item_quantity(*snap, weapon_id, 0, ctx);
+    OL_CHECK(!res.ok);
+    OL_CHECK(res.error.find("裝備") != std::string::npos);
+    res = app::apply_item_quantity(*snap, manual_id, 0, ctx);
+    OL_CHECK(!res.ok);
+    OL_CHECK(res.error.find("修煉") != std::string::npos);
+    OL_CHECK(*snap == before_in_use);
+    OL_CHECK(app::apply_item_quantity(*snap, weapon_id, 3, ctx).ok);
+    OL_CHECK(app::apply_item_quantity(*snap, weapon_id, 1, ctx).ok);
+    OL_CHECK(app::apply_item_quantity(*snap, manual_id, 1, ctx).ok);
+
+    // 9. Legacy save & reload roundtrip check.
+    OL_CHECK(app::apply_item_quantity(*snap, 144, 1, ctx).ok);
+    OL_CHECK(static_cast<bool>(persistence::write_ordinary_slot(
+        save_dir, persistence::SaveSlot::one, *snap, Access::slot_context(runtime), {})));
+    const auto loaded = persistence::load_ordinary_slot(
+        save_dir, persistence::SaveSlot::one, Access::slot_context(runtime));
+    OL_CHECK(static_cast<bool>(loaded));
+    OL_CHECK(app::current_item_count(loaded.snapshot->ranger.header, weapon_id) == 1);
+    OL_CHECK(app::current_item_count(loaded.snapshot->ranger.header, manual_id) == 1);
+    OL_CHECK(app::current_item_count(loaded.snapshot->ranger.header, 144) == 1);
+    OL_CHECK(app::current_item_count(loaded.snapshot->ranger.header, 5) == 2);
+    OL_CHECK(loaded.snapshot->ranger.roles[1] == untouched_roles[1]);
+    OL_CHECK(loaded.snapshot->scene_events == untouched_scenes);
+    OL_CHECK(loaded.snapshot->ranger.header.word(model::header_word::main_map_x) == untouched_x);
+    OL_CHECK(loaded.snapshot->ranger.header.word(model::header_word::main_map_y) == untouched_y);
+    OL_CHECK(peek_rng(runtime) == rng_before);
+
+    // 10. New Game+ TOML save & reload roundtrip check.
+    TempDir ng_tmp("openlegend_cheat_items_ng");
+    const auto ng_save_dir = ng_tmp.path / "save";
+    std::filesystem::create_directories(ng_save_dir);
+    model::NewGamePlusConfiguration ngplus{};
+    ngplus.enabled = true;
+    app::LegacyGameRuntime ng_runtime{
+        data_root, ng_save_dir, 9999U, app::GameResolution{426, 320},
+        input::NameInputMethod::legacy, {}, ngplus};
+    OL_CHECK(ng_runtime.valid());
+    Access::load_new_game_snapshot(ng_runtime);
+    auto* ng_snap = Access::mutable_snapshot(ng_runtime);
+    const auto& ng_fps = Access::fingerprints(ng_runtime);
+    OL_CHECK(ng_fps.has_value());
+    const app::CheatValidationContext ng_ctx{&Access::baseline(ng_runtime), &*ng_fps};
+    OL_CHECK(app::apply_item_quantity(*ng_snap, 0, 123, ng_ctx).ok);
+    OL_CHECK(app::apply_item_quantity(*ng_snap, 144, 1, ng_ctx).ok);
+    OL_CHECK(static_cast<bool>(persistence::write_ordinary_slot(
+        ng_save_dir, persistence::SaveSlot::one, *ng_snap, Access::slot_context(ng_runtime),
+        "2026-12-23T08:00:00Z")));
+    const auto ng_loaded = persistence::load_ordinary_slot(
+        ng_save_dir, persistence::SaveSlot::one, Access::slot_context(ng_runtime));
+    OL_CHECK(static_cast<bool>(ng_loaded));
+    OL_CHECK(ng_loaded.format == persistence::OrdinarySaveFormat::toml);
+    OL_CHECK(app::current_item_count(ng_loaded.snapshot->ranger.header, 0) == 123);
+    OL_CHECK(app::current_item_count(ng_loaded.snapshot->ranger.header, 144) == 1);
+}
+
+void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_root) {
+    TempDir tmp("openlegend_cheat_items_ui");
+    const auto save_dir = tmp.path / "save";
+    const auto backup_root = tmp.path / "save_backup";
+    std::filesystem::create_directories(save_dir);
+    write_file_bytes(save_dir / "R1.GRP", "fake-save-r1");
+
+    app::LegacyGameRuntime runtime{data_root, save_dir, 777U, app::GameResolution{426, 320}};
+    OL_CHECK(runtime.valid());
+    app::CheatBackupOptions backup_opts{};
+    backup_opts.backup_root = backup_root;
+    runtime.set_cheat_backup_options(backup_opts);
+    Access::load_new_game_snapshot(runtime);
+    OL_CHECK(Access::start_world(runtime));
+    auto* snap = Access::mutable_snapshot(runtime);
+
+    // Clear inventory, seed item 143 (其他), item 144 (天書), item 0 (藥品 with >999), and equip weapon.
+    for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
+        snap->ranger.header.set_inventory(slot, model::ItemId{-1}, 0);
+    }
+    snap->ranger.header.set_inventory(0, model::ItemId{0}, 1200);
+    snap->ranger.header.set_inventory(1, model::ItemId{143}, 2);
+    snap->ranger.header.set_inventory(2, model::ItemId{144}, 1);
+    const auto catalog = app::build_cheat_item_catalog(snap->ranger);
+    std::int16_t weapon_id = -1;
+    for (const auto& entry : catalog) {
+        if (entry.category == model::CheatItemCategory::weapon) {
+            weapon_id = entry.item_id;
+            break;
+        }
+    }
+    OL_CHECK(weapon_id >= 0);
+    snap->ranger.header.set_inventory(3, model::ItemId{weapon_id}, 1);
+    OL_CHECK(battle::equip_role_item(snap->ranger, 0, weapon_id));
+
+    // 1. Tab cycling across all 3 tabs: attributes -> silver -> items -> attributes.
+    OL_CHECK(runtime.open_cheat_menu());
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::silver);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().filtered_item_count() == 199U);
+    OL_CHECK(runtime.cheat_menu().item_page_count() == 25U);
+
+    // 2. First page & last page boundaries + partial last page clamping.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_index() == 0U);
+    // Left on page 0 stays page 0.
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 0U);
+    // Move to row 7 of page 0, jump all pages to last page (page 24 has 7 items: indices 192..198).
+    for (int i = 0; i < 7; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    }
+    OL_CHECK(runtime.cheat_menu().item_index() == 7U);
+    for (int p = 0; p < 30; ++p) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false, std::nullopt, true));
+    }
+    OL_CHECK(runtime.cheat_menu().item_current_page() == 24U);
+    OL_CHECK(runtime.cheat_menu().item_index() == 198U);
+    // Holding Down at last item stops cleanly without wrapping.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false, std::nullopt, true));
+    OL_CHECK(runtime.cheat_menu().item_index() == 198U);
+    // Return to page 0.
+    for (int p = 0; p < 30; ++p) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, true));
+    }
+    OL_CHECK(runtime.cheat_menu().item_current_page() == 0U);
+
+    // 3. Item 0 (>999 = 1200): Right/Up/Enter keep 1200; Down drops to 999; hold keys & paging guard.
+    while (runtime.cheat_menu().item_index() > 0U) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false, std::nullopt, true));
+    }
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::edit_item_quantity);
+    OL_CHECK(runtime.direction_repeat_context() == input::DirectionRepeatContext::menu);
+    OL_CHECK(!runtime.gamepad_paging_active());
+    OL_CHECK(runtime.cheat_menu().editing_item_original() == 1200);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false, std::nullopt, true));
+    OL_CHECK(runtime.cheat_menu().editing_item_draft() == 1200);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::none);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 0) == 1200);
+    // Reopen, test Left/Down from 1200 -> 999, then hold Down -> 0, then cancel with Esc.
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime.cheat_menu().editing_item_draft() == 999);
+    for (int i = 0; i < 120; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false, std::nullopt, true));
+    }
+    OL_CHECK(runtime.cheat_menu().editing_item_draft() == 0);
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+    OL_CHECK(runtime.cheat_menu().editing_item_draft() == 10);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().editing_item_draft() == 11);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().editing_item_draft() == 10);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(app::current_item_count(snap->ranger.header, 0) == 1200);
+
+    // 4. Non-story medicine (item 1) applies directly without story warning.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime.cheat_menu().filtered_item_at(runtime.cheat_menu().item_index())->item_id == 1);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::none);
+    OL_CHECK(app::current_item_count(snap->ranger.header, 1) == 2);
+
+    // 5. Story warning for 其他 (item 143) & 天書 (item 144) on both increase and decrease.
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    // Switch category left from all(0) -> heavenly_book(7) -> other(6).
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::heavenly_book);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime.cheat_menu().filtered_item_at(0)->item_id == 144);
+    // Decrease 1 -> 0: opens confirm_story_item; Esc cancels.
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_story_item);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(app::current_item_count(snap->ranger.header, 144) == 1);
+    // Increase 1 -> 2: opens confirm_story_item; Enter applies.
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_story_item);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(app::current_item_count(snap->ranger.header, 144) == 2);
+
+    // 其他 (item 143): find it in category other(6) and verify decrease warning + cancel.
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::other);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    bool found_143 = false;
+    for (std::size_t i = 0U; i < runtime.cheat_menu().filtered_item_count(); ++i) {
+        if (runtime.cheat_menu().filtered_item_at(runtime.cheat_menu().item_index())->item_id == 143) {
+            found_143 = true;
+            break;
+        }
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    }
+    OL_CHECK(found_143);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_story_item);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(app::current_item_count(snap->ranger.header, 143) == 2);
+
+    // 6. In-use item via UI blocked with error notice and no backup created.
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    std::filesystem::remove_all(backup_root);
+    OL_CHECK(runtime.open_cheat_menu());
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    // Category weapon(2).
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::weapon);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    bool found_weapon = false;
+    for (std::size_t i = 0U; i < runtime.cheat_menu().filtered_item_count(); ++i) {
+        if (runtime.cheat_menu().filtered_item_at(runtime.cheat_menu().item_index())->item_id == weapon_id) {
+            found_weapon = true;
+            break;
+        }
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    }
+    OL_CHECK(found_weapon);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().editing_item_draft() == 0);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::none);
+    OL_CHECK(runtime.cheat_menu().status_is_error());
+    OL_CHECK(app::current_item_count(snap->ranger.header, weapon_id) == 1);
+    OL_CHECK(!std::filesystem::exists(backup_root));
+
+    // 7. Backup failure via UI rejects item edit and preserves snapshot.
+    app::CheatBackupOptions fail_opts{};
+    fail_opts.backup_root = backup_root;
+    fail_opts.copy_file_override = [](const auto&, const auto&, std::string& err) {
+        err = "injected failure";
+        return false;
+    };
+    runtime.set_cheat_backup_options(fail_opts);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().status_is_error());
+    OL_CHECK(app::current_item_count(snap->ranger.header, weapon_id) == 1);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+
+    // 8. Empty category controller + renderer safety check.
+    ui::CheatMenuController empty_menu;
+    std::vector<ui::CheatItemEntry> one_med{{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}};
+    empty_menu.open(
+        {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 100, false, std::move(one_med));
+    static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // items tab
+    // Move to 暗器(5): right 5 times.
+    for (int i = 0; i < 5; ++i) {
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::right));
+    }
+    OL_CHECK(empty_menu.item_category() == model::CheatItemCategory::hidden_weapon);
+    OL_CHECK(empty_menu.filtered_item_count() == 0U);
+    OL_CHECK(empty_menu.item_page_count() == 0U);
+    static_cast<void>(empty_menu.handle_key(input::legacy_key::down));
+    static_cast<void>(empty_menu.handle_key(input::legacy_key::up));
+    static_cast<void>(empty_menu.handle_key(input::legacy_key::enter));
+    OL_CHECK(empty_menu.item_on_category_row());
+    OL_CHECK(empty_menu.modal() == ui::CheatMenuModal::none);
+
+    const resource::DataRoot root{data_root};
+    ui::ModernUiRenderer ui_renderer{root};
+    OL_CHECK(ui_renderer.valid());
+    render::RgbaFramebuffer fb;
+    OL_CHECK(fb.set_dimensions(426, 320, 3));
+    ui::CheatMenuRenderer cheat_renderer;
+    OL_CHECK(cheat_renderer.render(
+        empty_menu, text::YesNoPromptStyle::gamepad_ab, runtime.framebuffer().palette(),
+        ui_renderer, fb));
+}
+
 void write_composited_ppm(
     const std::filesystem::path& output_path,
     app::LegacyGameRuntime& runtime,
@@ -1000,6 +1487,128 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_modal_nosave.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+
+        // Phase 4B-1 item tab screenshots (6 states x 3 resolutions).
+        for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
+            snap->ranger.header.set_inventory(slot, model::ItemId{-1}, 0);
+        }
+        const auto cat_for_shot = app::build_cheat_item_catalog(snap->ranger);
+        std::int16_t shot_weapon = 100;
+        for (const auto& entry : cat_for_shot) {
+            if (entry.category == model::CheatItemCategory::weapon) {
+                shot_weapon = entry.item_id;
+                break;
+            }
+        }
+        snap->ranger.header.set_inventory(0U, model::ItemId{0}, 1200);
+        snap->ranger.header.set_inventory(1U, model::ItemId{1}, 12);
+        snap->ranger.header.set_inventory(2U, model::ItemId{144}, 1);
+        snap->ranger.header.set_inventory(3U, model::ItemId{shot_weapon}, 1);
+        OL_CHECK(battle::equip_role_item(snap->ranger, 0, shot_weapon));
+
+        // 8. Items tab (All category, item list focused).
+        OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_items_all_cat.ppm"), runtime, res);
+
+        // 9. Quantity edit modal (item 0 >999 preview).
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_items_qty_modal.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+
+        // 10. Heavenly Book category + story warning modal.
+        static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_items_heavenly.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_items_story_warn.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+
+        // 11. In-use equipped weapon quantity modal.
+        static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+        for (int i = 0; i < 3; ++i) {
+            static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        }
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        for (std::size_t i = 0U; i < runtime.cheat_menu().filtered_item_count(); ++i) {
+            if (runtime.cheat_menu().filtered_item_at(runtime.cheat_menu().item_index())->item_id == shot_weapon) {
+                break;
+            }
+            static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        }
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        write_composited_ppm(out_dir / (tag + "_cheat_items_in_use_qty.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+
+        // 12. Empty category screenshot via CheatMenuRenderer.
+        ui::CheatMenuController empty_shot_menu;
+        empty_shot_menu.open(
+            {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
+            {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
+        static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::page_up));
+        for (int i = 0; i < 5; ++i) {
+            static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::right));
+        }
+        const resource::DataRoot shot_root{data_root};
+        ui::ModernUiRenderer shot_ui_renderer{shot_root};
+        OL_CHECK(shot_ui_renderer.valid());
+        const auto nova_vp = compat::proportional_viewport(1280, 960, res.width, res.height);
+        render::RgbaFramebuffer empty_fb;
+        OL_CHECK(empty_fb.set_dimensions(res.width, res.height, nova_vp.presentation_scale));
+        empty_fb.clear({0U, 0U, 0U, 0U});
+        ui::CheatMenuRenderer shot_cheat_renderer;
+        OL_CHECK(shot_cheat_renderer.render(
+            empty_shot_menu, text::YesNoPromptStyle::gamepad_ab, runtime.framebuffer().palette(),
+            shot_ui_renderer, empty_fb));
+        const auto& indexed = runtime.framebuffer();
+        std::vector<std::uint8_t> base_rgba(
+            static_cast<std::size_t>(res.width) * static_cast<std::size_t>(res.height) * 4U);
+        OL_CHECK(compat::convert_indexed_frame_to_rgba(
+            compat::IndexedFrameView{indexed.pixels(), indexed.palette(), res.width, res.height},
+            base_rgba));
+        constexpr int kOutW = 1280;
+        constexpr int kOutH = 960;
+        std::vector<std::uint8_t> rgb(static_cast<std::size_t>(kOutW) * kOutH * 3U, 0U);
+        const int dst_x0 = static_cast<int>(nova_vp.x);
+        const int dst_y0 = static_cast<int>(nova_vp.y);
+        const int dst_w = static_cast<int>(nova_vp.width);
+        const int dst_h = static_cast<int>(nova_vp.height);
+        const int ui_w = empty_fb.pixel_width();
+        const int ui_h = empty_fb.pixel_height();
+        const auto ui_pixels = empty_fb.pixels();
+        for (int y = 0; y < dst_h; ++y) {
+            const int src_y = std::min(res.height - 1, y * res.height / dst_h);
+            const int ui_y = std::min(ui_h - 1, y * ui_h / dst_h);
+            for (int x = 0; x < dst_w; ++x) {
+                const int src_x = std::min(res.width - 1, x * res.width / dst_w);
+                const int ui_x = std::min(ui_w - 1, x * ui_w / dst_w);
+                const auto base_idx =
+                    (static_cast<std::size_t>(src_y) * static_cast<std::size_t>(res.width) +
+                     static_cast<std::size_t>(src_x)) * 4U;
+                const auto ui_idx =
+                    (static_cast<std::size_t>(ui_y) * static_cast<std::size_t>(ui_w) +
+                     static_cast<std::size_t>(ui_x)) * 4U;
+                const std::uint32_t alpha = ui_pixels[ui_idx + 3U];
+                const std::uint32_t inv = 255U - alpha;
+                const auto dst_idx =
+                    (static_cast<std::size_t>(dst_y0 + y) * static_cast<std::size_t>(kOutW) +
+                     static_cast<std::size_t>(dst_x0 + x)) * 3U;
+                rgb[dst_idx + 0U] = static_cast<std::uint8_t>((ui_pixels[ui_idx + 0U] * alpha + base_rgba[base_idx + 0U] * inv) / 255U);
+                rgb[dst_idx + 1U] = static_cast<std::uint8_t>((ui_pixels[ui_idx + 1U] * alpha + base_rgba[base_idx + 1U] * inv) / 255U);
+                rgb[dst_idx + 2U] = static_cast<std::uint8_t>((ui_pixels[ui_idx + 2U] * alpha + base_rgba[base_idx + 2U] * inv) / 255U);
+            }
+        }
+        std::ofstream out(out_dir / (tag + "_cheat_items_empty_cat.ppm"), std::ios::binary | std::ios::trunc);
+        OL_CHECK(static_cast<bool>(out));
+        out << "P6\n" << kOutW << ' ' << kOutH << "\n255\n";
+        out.write(reinterpret_cast<const char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
     }
 }
 
@@ -1012,6 +1621,8 @@ int main() {
     test_silver_cases(data_root);
     test_backup_rules();
     test_menu_guards_scene_return_and_flows(data_root);
+    test_item_catalog_and_inventory_rules(data_root);
+    test_item_menu_ui_flows_and_edge_cases(data_root);
     capture_screenshots_if_requested(data_root);
     return openlegend::test::failures == 0 ? 0 : 1;
 }
