@@ -626,6 +626,9 @@ CheatMenuCommand CheatMenuController::handle_key(
     if (tab_ == CheatMenuTab::items) {
         if (item_on_category_row_) {
             if (translated_key == left || translated_key == right) {
+                if (is_repeat) {
+                    return CheatMenuCommand::none;
+                }
                 const auto current = static_cast<std::size_t>(item_category_);
                 const auto next_cat = translated_key == right
                     ? ((current + 1U) % model::kCheatItemCategoryCount)
@@ -677,14 +680,26 @@ CheatMenuCommand CheatMenuController::handle_key(
             return CheatMenuCommand::none;
         }
         if (translated_key == left) {
+            if (filtered_item_indices_.size() <= 1U) {
+                return CheatMenuCommand::none;
+            }
             const auto page = item_index_ / kItemsPerPage;
             const auto row = item_index_ % kItemsPerPage;
             if (page > 0U) {
                 item_index_ = (page - 1U) * kItemsPerPage + row;
+            } else if (!is_repeat) {
+                if (item_index_ > 0U) {
+                    item_index_ = 0U;
+                } else {
+                    item_on_category_row_ = true;
+                }
             }
             return CheatMenuCommand::none;
         }
         if (translated_key == right) {
+            if (filtered_item_indices_.size() <= 1U) {
+                return CheatMenuCommand::none;
+            }
             const auto page = item_index_ / kItemsPerPage;
             const auto row = item_index_ % kItemsPerPage;
             const auto total_pages = item_page_count();
@@ -692,6 +707,8 @@ CheatMenuCommand CheatMenuController::handle_key(
                 item_index_ = std::min(
                     (page + 1U) * kItemsPerPage + row,
                     filtered_item_indices_.size() - 1U);
+            } else if (item_index_ + 1U < filtered_item_indices_.size()) {
+                item_index_ = filtered_item_indices_.size() - 1U;
             }
             return CheatMenuCommand::none;
         }

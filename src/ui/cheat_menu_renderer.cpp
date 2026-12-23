@@ -749,9 +749,39 @@ bool CheatMenuRenderer::render(
             line1 = u8"左右切換分類，下鍵進入清單";
         } else if (menu.filtered_item_count() == 0U) {
             line1 = u8"此分類無物品，請按左右切換其他分類";
+        } else if (menu.filtered_item_count() == 1U) {
+            line1 = swapped ? u8"上鍵回分類，按 B 調整數量"
+                            : u8"上鍵回分類，按 A 調整數量";
         } else {
-            line1 = swapped ? u8"上下選物品，左右翻頁，按 B 調整數量"
-                            : u8"上下選物品，左右翻頁，按 A 調整數量";
+            const auto total_pages = menu.item_page_count();
+            if (menu.item_index() == 0U) {
+                if (total_pages > 1U) {
+                    line1 = swapped ? u8"左回分類，右翻頁，上下選物品，B 調整數量"
+                                    : u8"左回分類，右翻頁，上下選物品，A 調整數量";
+                } else {
+                    line1 = swapped ? u8"左回分類，右跳尾項，上下選物品，B 調整數量"
+                                    : u8"左回分類，右跳尾項，上下選物品，A 調整數量";
+                }
+            } else if (menu.item_current_page() == 0U) {
+                if (total_pages > 1U) {
+                    line1 = swapped ? u8"左跳首行，右翻頁，上下選物品，B 調整數量"
+                                    : u8"左跳首行，右翻頁，上下選物品，A 調整數量";
+                } else {
+                    line1 = swapped ? u8"左跳首行，右跳尾項，上下選物品，B 調整數量"
+                                    : u8"左跳首行，右跳尾項，上下選物品，A 調整數量";
+                }
+            } else if (menu.item_current_page() + 1U == total_pages) {
+                if (menu.item_index() + 1U < menu.filtered_item_count()) {
+                    line1 = swapped ? u8"左翻頁，右跳尾項，上下選物品，B 調整數量"
+                                    : u8"左翻頁，右跳尾項，上下選物品，A 調整數量";
+                } else {
+                    line1 = swapped ? u8"左翻頁，上下選物品，按 B 調整數量"
+                                    : u8"左翻頁，上下選物品，按 A 調整數量";
+                }
+            } else {
+                line1 = swapped ? u8"上下選物品，左右翻頁，按 B 調整數量"
+                                : u8"上下選物品，左右翻頁，按 A 調整數量";
+            }
         }
     } else if (menu.has_pending_changes()) {
         line1 = swapped ? u8"尚有未套用修改，按 B 套用，按 A 放棄詢問"
