@@ -4120,6 +4120,13 @@ bool SceneSession::render_motion_layers(
     return actor_found;
 }
 
+void SceneSession::invalidate_cached_framebuffers() noexcept {
+    scene_title_base_framebuffer_.reset();
+    dialogue_base_framebuffer_.reset();
+    item_notice_base_framebuffer_.reset();
+    base_framebuffer_invalidated_ = true;
+}
+
 bool SceneSession::render(render::IndexedFramebuffer& framebuffer) const {
     if (load_menu_state_.has_value()) {
         return restore_framebuffer(framebuffer, load_menu_framebuffer_);
@@ -4137,11 +4144,17 @@ bool SceneSession::render(render::IndexedFramebuffer& framebuffer) const {
     if (pending_.kind == SceneStepKind::scene_title) {
         dialogue_base_framebuffer_.reset();
         item_notice_base_framebuffer_.reset();
-        if (scene_title_base_framebuffer_.has_value()) {
+        if (scene_title_base_framebuffer_.has_value() &&
+            scene_title_base_framebuffer_->pixel_width() == framebuffer.pixel_width() &&
+            scene_title_base_framebuffer_->pixel_height() == framebuffer.pixel_height()) {
             if (!framebuffer.copy_from(*scene_title_base_framebuffer_)) {
                 return false;
             }
         } else {
+            if (base_framebuffer_invalidated_ && !render_map(framebuffer)) {
+                return false;
+            }
+            base_framebuffer_invalidated_ = false;
             scene_title_base_framebuffer_ = framebuffer;
         }
         return draw_overlay(framebuffer);
@@ -4160,6 +4173,7 @@ bool SceneSession::render(render::IndexedFramebuffer& framebuffer) const {
     }
     dialogue_base_framebuffer_.reset();
     item_notice_base_framebuffer_.reset();
+    base_framebuffer_invalidated_ = false;
     if (!render_map(framebuffer) || !draw_overlay(framebuffer)) {
         return false;
     }
@@ -4204,14 +4218,18 @@ bool SceneSession::render_overlay(render::IndexedFramebuffer& framebuffer) const
 
 bool SceneSession::render_dialogue_overlay(
     render::IndexedFramebuffer& framebuffer) const {
-    if (dialogue_base_framebuffer_.has_value()) {
+    if (dialogue_base_framebuffer_.has_value() &&
+        dialogue_base_framebuffer_->pixel_width() == framebuffer.pixel_width() &&
+        dialogue_base_framebuffer_->pixel_height() == framebuffer.pixel_height()) {
         if (!framebuffer.copy_from(*dialogue_base_framebuffer_)) {
             return false;
         }
     } else {
-        if (dialogue_redraw_scene_before_ && !render_map(framebuffer)) {
+        if ((dialogue_redraw_scene_before_ || base_framebuffer_invalidated_) &&
+            !render_map(framebuffer)) {
             return false;
         }
+        base_framebuffer_invalidated_ = false;
         dialogue_base_framebuffer_ = framebuffer;
     }
     return draw_overlay(framebuffer);
@@ -4219,11 +4237,17 @@ bool SceneSession::render_dialogue_overlay(
 
 bool SceneSession::render_item_notice_overlay(
     render::IndexedFramebuffer& framebuffer) const {
-    if (item_notice_base_framebuffer_.has_value()) {
+    if (item_notice_base_framebuffer_.has_value() &&
+        item_notice_base_framebuffer_->pixel_width() == framebuffer.pixel_width() &&
+        item_notice_base_framebuffer_->pixel_height() == framebuffer.pixel_height()) {
         if (!framebuffer.copy_from(*item_notice_base_framebuffer_)) {
             return false;
         }
     } else {
+        if (base_framebuffer_invalidated_ && !render_map(framebuffer)) {
+            return false;
+        }
+        base_framebuffer_invalidated_ = false;
         item_notice_base_framebuffer_ = framebuffer;
     }
     return draw_overlay(framebuffer);
@@ -4231,11 +4255,17 @@ bool SceneSession::render_item_notice_overlay(
 
 bool SceneSession::render_shop_overlay(
     render::IndexedFramebuffer& framebuffer) const {
-    if (dialogue_base_framebuffer_.has_value()) {
+    if (dialogue_base_framebuffer_.has_value() &&
+        dialogue_base_framebuffer_->pixel_width() == framebuffer.pixel_width() &&
+        dialogue_base_framebuffer_->pixel_height() == framebuffer.pixel_height()) {
         if (!framebuffer.copy_from(*dialogue_base_framebuffer_)) {
             return false;
         }
     } else {
+        if (base_framebuffer_invalidated_ && !render_map(framebuffer)) {
+            return false;
+        }
+        base_framebuffer_invalidated_ = false;
         dialogue_base_framebuffer_ = framebuffer;
     }
     if (!shop_state_.has_value()) {

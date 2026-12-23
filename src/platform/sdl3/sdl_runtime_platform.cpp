@@ -382,6 +382,92 @@ int SdlRuntimePlatform::presentation_scale() const noexcept {
         game_height_).presentation_scale;
 }
 
+bool SdlRuntimePlatform::set_game_resolution(
+    const int game_width, const int game_height) noexcept {
+    if (window_ == nullptr || renderer_ == nullptr ||
+        game_width <= 0 || game_height <= 0) {
+        return false;
+    }
+    if (game_width == game_width_ && game_height == game_height_ &&
+        texture_ != nullptr && texture_width_ == game_width &&
+        texture_height_ == game_height) {
+        return true;
+    }
+
+    int output_width = 0;
+    int output_height = 0;
+    if (!SDL_GetCurrentRenderOutputSize(renderer_, &output_width, &output_height)) {
+        return false;
+    }
+    const auto viewport = compat::proportional_viewport(
+        output_width, output_height, game_width, game_height);
+    if (!viewport.valid()) {
+        return false;
+    }
+    const int new_scale = viewport.presentation_scale;
+    const int ui_width = game_width * new_scale;
+    const int ui_height = game_height * new_scale;
+
+    SDL_Texture* new_frame_texture = SDL_CreateTexture(
+        renderer_,
+        SDL_PIXELFORMAT_RGBA32,
+        SDL_TEXTUREACCESS_STREAMING,
+        game_width,
+        game_height);
+    if (new_frame_texture == nullptr ||
+        !SDL_SetTextureScaleMode(new_frame_texture, SDL_SCALEMODE_NEAREST)) {
+        SDL_DestroyTexture(new_frame_texture);
+        return false;
+    }
+
+    SDL_Texture* new_modern_ui_texture = SDL_CreateTexture(
+        renderer_,
+        SDL_PIXELFORMAT_RGBA32,
+        SDL_TEXTUREACCESS_STREAMING,
+        ui_width,
+        ui_height);
+    if (new_modern_ui_texture == nullptr ||
+        !SDL_SetTextureBlendMode(
+            new_modern_ui_texture, SDL_BLENDMODE_BLEND_PREMULTIPLIED) ||
+        !SDL_SetTextureScaleMode(new_modern_ui_texture, SDL_SCALEMODE_NEAREST)) {
+        SDL_DestroyTexture(new_modern_ui_texture);
+        SDL_DestroyTexture(new_frame_texture);
+        return false;
+    }
+
+#if !defined(__ANDROID__)
+    if (!SDL_SetWindowMinimumSize(window_, game_width, game_height)) {
+        SDL_DestroyTexture(new_modern_ui_texture);
+        SDL_DestroyTexture(new_frame_texture);
+        return false;
+    }
+#endif
+
+    for (auto& layer : native_layer_textures_) {
+        SDL_DestroyTexture(layer.texture);
+        layer = {};
+    }
+    SDL_DestroyTexture(texture_);
+    SDL_DestroyTexture(modern_ui_texture_);
+    texture_ = new_frame_texture;
+    texture_width_ = game_width;
+    texture_height_ = game_height;
+    modern_ui_texture_ = new_modern_ui_texture;
+    modern_ui_texture_width_ = ui_width;
+    modern_ui_texture_height_ = ui_height;
+    game_width_ = game_width;
+    game_height_ = game_height;
+    textures_initialized_ = false;
+    modern_ui_texture_initialized_ = false;
+    diagnostics::log_info(
+        "SDL3 platform resolution=" +
+        std::to_string(game_width_) + "x" + std::to_string(game_height_) +
+        " output=" + std::to_string(output_width) + "x" + std::to_string(output_height) +
+        " scale=" + std::to_string(viewport.scale) +
+        " presentation_scale=" + std::to_string(new_scale));
+    return true;
+}
+
 bool SdlRuntimePlatform::set_vsync_enabled(const bool enabled) noexcept {
     if (renderer_ == nullptr ||
         !SDL_SetRenderVSync(

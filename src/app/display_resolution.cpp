@@ -33,4 +33,31 @@ DisplayResolutionResult resolve_display_game_resolution(
     return DisplayResolutionResult{DisplayConfigurationStatus::ready, fallback};
 }
 
+DisplayResolutionResult resolve_selectable_display_resolution(
+    const DisplayConfigurationLoadResult& configuration,
+    bool* fell_back) noexcept {
+    if (fell_back != nullptr) {
+        *fell_back = false;
+    }
+    const auto resolved = resolve_display_game_resolution(
+        configuration, kDefaultSelectableGameResolution);
+    if (configuration.locked) {
+        return resolved;
+    }
+    if (resolved.status != DisplayConfigurationStatus::ready ||
+        !render::find_display_resolution_preset(
+             resolved.resolution.width, resolved.resolution.height)
+             .has_value()) {
+        if (fell_back != nullptr &&
+            (configuration.loaded_from_file ||
+             resolved.status != DisplayConfigurationStatus::ready)) {
+            *fell_back = true;
+        }
+        return DisplayResolutionResult{
+            DisplayConfigurationStatus::ready,
+            kDefaultSelectableGameResolution};
+    }
+    return resolved;
+}
+
 }  // namespace openlegend::app

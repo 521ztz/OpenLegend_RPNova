@@ -405,6 +405,8 @@ public:
 
     NODISCARD SceneInputReset take_input_reset_request() noexcept;
 
+    void invalidate_cached_framebuffers() noexcept;
+
 private:
     enum class PendingContinuation {
         none,
@@ -811,6 +813,7 @@ private:
     mutable std::optional<render::IndexedFramebuffer> scene_title_base_framebuffer_;
     mutable std::optional<render::IndexedFramebuffer> dialogue_base_framebuffer_;
     mutable std::optional<render::IndexedFramebuffer> item_notice_base_framebuffer_;
+    mutable bool base_framebuffer_invalidated_{};
     bool dialogue_redraw_scene_before_{};
     PendingContinuation continuation_{PendingContinuation::none};
     TickContinuation tick_continuation_{TickContinuation::none};

@@ -4382,7 +4382,8 @@ bool BattleSession::render_party_selection(
     render::IndexedFramebuffer& framebuffer,
     const bool background_redrawn) {
     if (!background_redrawn) {
-        if (!selection_background_captured_) {
+        if (!selection_background_captured_ ||
+            selection_background_.size() != framebuffer.pixels().size()) {
             capture_selection_background(framebuffer);
         } else {
             restore_selection_background(framebuffer);
@@ -4541,22 +4542,23 @@ bool BattleSession::render_player_action_menu(
         return false;
     }
     // 行动菜单与状态框在现代UI层绘制（hud_view），这里只保留战场画面。
-    const bool full_redraw = phase_ != BattleSessionPhase::player_action;
+    const bool cache_valid = player_action_frame_ != nullptr &&
+        player_action_frame_->pixel_width() == framebuffer.pixel_width() &&
+        player_action_frame_->pixel_height() == framebuffer.pixel_height();
+    const bool full_redraw = phase_ != BattleSessionPhase::player_action || !cache_valid;
     if (full_redraw) {
         if (!render_battlefield(framebuffer)) {
             return false;
         }
     } else if (!player_action_retain_callee_frame_) {
-        if (!player_action_frame_) {
-            return false;
-        }
         if (!framebuffer.copy_from(*player_action_frame_)) {
             return false;
         }
     }
     if (full_redraw || player_action_retain_callee_frame_) {
         if (!player_action_frame_) {
-            player_action_frame_ = std::make_unique<render::IndexedFramebuffer>();
+            player_action_frame_ = std::make_unique<render::IndexedFramebuffer>(
+                framebuffer.pixel_width(), framebuffer.pixel_height());
         }
         *player_action_frame_ = framebuffer;
         player_action_retain_callee_frame_ = false;
@@ -4968,6 +4970,34 @@ bool BattleSession::render_post_battle_message(
     }
     }
     return false;
+}
+
+void BattleSession::invalidate_cached_framebuffers() noexcept {
+    player_action_frame_.reset();
+    selection_background_.clear();
+    selection_background_captured_ = false;
+}
+
+bool BattleSession::can_resize_safely() const noexcept {
+    switch (phase_) {
+    case BattleSessionPhase::party_selection:
+    case BattleSessionPhase::player_action_initial_present:
+    case BattleSessionPhase::player_action_return_present:
+    case BattleSessionPhase::player_action:
+    case BattleSessionPhase::player_magic_selection:
+    case BattleSessionPhase::player_attack_direction:
+    case BattleSessionPhase::player_item_selection:
+    case BattleSessionPhase::player_item_effect_wait:
+    case BattleSessionPhase::player_status_selection:
+    case BattleSessionPhase::player_status_page_wait:
+    case BattleSessionPhase::player_movement_select:
+    case BattleSessionPhase::player_targeting_select:
+    case BattleSessionPhase::battle_outcome_wait:
+    case BattleSessionPhase::post_battle_message_wait:
+        return true;
+    default:
+        return false;
+    }
 }
 
 void BattleSession::capture_selection_background(

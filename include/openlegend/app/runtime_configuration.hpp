@@ -204,11 +204,18 @@ struct DisplayConfigurationLoadResult {
     std::optional<int> width;
     std::optional<int> height;
     bool loaded_from_file{};
+    bool locked{};
     std::string detail;
 };
 
 NODISCARD DisplayConfigurationLoadResult load_display_configuration(
     const std::filesystem::path& configuration_path);
+
+NODISCARD bool save_display_resolution_configuration(
+    const std::filesystem::path& configuration_path,
+    GameResolution resolution,
+    bool locked,
+    std::string& detail);
 
 NODISCARD std::string_view display_configuration_status_message(
     DisplayConfigurationStatus status) noexcept;

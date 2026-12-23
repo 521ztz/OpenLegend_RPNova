@@ -44,6 +44,37 @@ void report_presentation_error(
 
 }  // namespace
 
+void FramePresenter::invalidate_cached_frames() noexcept {
+    base_frame_ready_ = false;
+    motion_layers_ready_ = false;
+    weather_layer_ready_ = false;
+}
+
+bool FramePresenter::prepare_resolution(
+    const int game_width,
+    const int game_height,
+    const int presentation_scale) {
+    const int safe_scale = presentation_scale > 0 ? presentation_scale : 1;
+    const int previous_width = rgba_framebuffer_.logical_width();
+    const int previous_height = rgba_framebuffer_.logical_height();
+    const int previous_ui_width = modern_ui_framebuffer_.logical_width();
+    const int previous_ui_height = modern_ui_framebuffer_.logical_height();
+    const int previous_ui_scale = modern_ui_framebuffer_.scale();
+
+    if (!rgba_framebuffer_.set_dimensions(game_width, game_height, 1)) {
+        return false;
+    }
+    if (!modern_ui_framebuffer_.set_dimensions(game_width, game_height, safe_scale)) {
+        static_cast<void>(rgba_framebuffer_.set_dimensions(
+            previous_width, previous_height, 1));
+        static_cast<void>(modern_ui_framebuffer_.set_dimensions(
+            previous_ui_width, previous_ui_height, previous_ui_scale));
+        return false;
+    }
+    invalidate_cached_frames();
+    return true;
+}
+
 int FramePresenter::present_native_motion(
     app::LegacyGameRuntime& game,
     SdlRuntimePlatform& platform,

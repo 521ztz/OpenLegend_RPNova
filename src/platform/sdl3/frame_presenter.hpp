@@ -25,6 +25,13 @@ public:
         bool refresh_legacy_frame = true,
         std::int64_t weather_offset_x = 0);
 
+    NODISCARD bool prepare_resolution(
+        int game_width,
+        int game_height,
+        int presentation_scale);
+
+    void invalidate_cached_frames() noexcept;
+
 private:
     NODISCARD int present_native_motion(
         app::LegacyGameRuntime& game,

@@ -471,6 +471,22 @@ NODISCARD DisplayConfigurationLoadResult display_load_error(
     return result;
 }
 
+NODISCARD bool display_locked_from_user_document(
+    const toml::table& user_document) noexcept {
+    const toml::node* display_node =
+        user_document.get(DisplayConfigurationLoadResult::toml_table_name);
+    if (display_node == nullptr) {
+        return false;
+    }
+    const toml::table* display = display_node->as_table();
+    if (display == nullptr) {
+        return false;
+    }
+    return display->get(DisplayConfigurationLoadResult::scale_toml_key) != nullptr ||
+        display->get(DisplayConfigurationLoadResult::width_toml_key) != nullptr ||
+        display->get(DisplayConfigurationLoadResult::height_toml_key) != nullptr;
+}
+
 NODISCARD DisplayConfigurationLoadResult display_configuration_from_document(
     const toml::table& document) {
     DisplayConfigurationLoadResult result;
@@ -990,6 +1006,42 @@ DisplayConfigurationLoadResult load_display_configuration(
     return display_configuration_from_document(document.values);
 }
 
+bool save_display_resolution_configuration(
+    const std::filesystem::path& configuration_path,
+    const GameResolution resolution,
+    const bool locked,
+    std::string& detail) {
+    detail.clear();
+    if (locked) {
+        return true;
+    }
+    if (configuration_path.empty()) {
+        detail = "program configuration path is empty";
+        return false;
+    }
+    if (!valid_game_resolution_dimension(
+            resolution.width, kMinimumGameWidth, kMaximumGameWidth) ||
+        !valid_game_resolution_dimension(
+            resolution.height, kMinimumGameHeight, kMaximumGameHeight)) {
+        detail = "game resolution out of supported range";
+        return false;
+    }
+    auto loaded = read_configuration_document(configuration_path);
+    if (loaded.status != ConfigurationDocumentStatus::ready) {
+        detail = configuration_path.string() + ": " + loaded.detail;
+        return false;
+    }
+    const auto previous = loaded.values;
+    auto& display = configuration_table(
+        loaded.values, DisplayConfigurationLoadResult::toml_table_name);
+    display.erase(DisplayConfigurationLoadResult::scale_toml_key);
+    display.insert_or_assign(
+        DisplayConfigurationLoadResult::width_toml_key, resolution.width);
+    display.insert_or_assign(
+        DisplayConfigurationLoadResult::height_toml_key, resolution.height);
+    return write_program_configuration(configuration_path, previous, loaded.values, detail);
+}
+
 InputConfigurationLoadResult load_input_configuration(
     const std::filesystem::path& configuration_path,
     const std::chrono::milliseconds fallback_movement_repeat_delay,
@@ -1202,6 +1254,7 @@ RuntimeConfiguration load_runtime_configuration(
             defaults.logging_level);
         configuration.display =
             display_configuration_from_document(document.values);
+        configuration.display.locked = display_locked_from_user_document(user_document);
         configuration.input = input_configuration_from_document(
             document.values,
             defaults.movement_repeat_delay,

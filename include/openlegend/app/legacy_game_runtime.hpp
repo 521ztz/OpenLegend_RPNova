@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -342,6 +343,34 @@ public:
         const input::GamepadSettingsLocks& locks,
         std::filesystem::path program_configuration_path);
 
+    void configure_display_settings(
+        GameResolution resolution,
+        bool locked,
+        std::filesystem::path program_configuration_path);
+
+    NODISCARD GameResolution game_resolution() const noexcept {
+        return GameResolution{framebuffer_.pixel_width(), framebuffer_.pixel_height()};
+    }
+
+    NODISCARD bool display_resolution_locked() const noexcept {
+        return settings_menu_.display_resolution_locked();
+    }
+
+    NODISCARD bool settings_resolution_failed() const noexcept {
+        return settings_menu_.resolution_error();
+    }
+
+    NODISCARD std::optional<GameResolution> pending_display_resolution() const noexcept {
+        return pending_display_resolution_;
+    }
+
+    NODISCARD bool can_apply_display_resolution_now() const noexcept;
+
+    void request_display_resolution(GameResolution resolution) noexcept;
+
+    bool apply_pending_display_resolution(
+        const std::function<bool(GameResolution)>& apply_platform_resolution = {});
+
     NODISCARD const input::GamepadSettings& gamepad_settings() const noexcept {
         return settings_menu_.values();
     }
@@ -541,6 +570,8 @@ private:
     void open_world_menu();
 
     void close_settings_menu();
+
+    NODISCARD bool apply_game_resolution(GameResolution target) noexcept;
 
     NODISCARD bool can_open_settings_menu_from_current_state() const noexcept;
 
@@ -791,6 +822,8 @@ private:
     std::optional<std::uint16_t> last_save_slot_;
     std::filesystem::path save_slot_configuration_path_;
     std::filesystem::path settings_configuration_path_;
+    std::filesystem::path display_configuration_path_;
+    std::optional<GameResolution> pending_display_resolution_;
     std::string save_slot_mod_key_;
     bool ending_complete_{};
     bool fade_music_on_exit_{};

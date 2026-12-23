@@ -285,6 +285,10 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
             settings.gamepad_settings,
             settings.gamepad_settings_locks,
             settings.program_configuration_path);
+        game.configure_display_settings(
+            settings.game_resolution,
+            settings.display_resolution_locked,
+            settings.program_configuration_path);
         game.set_build_version_label(settings.build_version_label);
         const bool native_motion_enabled =
             settings.movement_step_duration > std::chrono::nanoseconds::zero();
@@ -528,6 +532,32 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
 
             running = running && game.running();
             if (running) {
+                if (game.pending_display_resolution().has_value() &&
+                    game.can_apply_display_resolution_now()) {
+                    const auto apply_platform_resolution =
+                        [&platform, &frame_presenter](const app::GameResolution target) {
+                            const int previous_w = platform.game_width();
+                            const int previous_h = platform.game_height();
+                            if (!platform.set_game_resolution(target.width, target.height)) {
+                                return false;
+                            }
+                            if (!frame_presenter.prepare_resolution(
+                                    target.width,
+                                    target.height,
+                                    platform.presentation_scale())) {
+                                static_cast<void>(
+                                    platform.set_game_resolution(previous_w, previous_h));
+                                static_cast<void>(frame_presenter.prepare_resolution(
+                                    previous_w,
+                                    previous_h,
+                                    platform.presentation_scale()));
+                                return false;
+                            }
+                            return true;
+                        };
+                    static_cast<void>(game.apply_pending_display_resolution(
+                        apply_platform_resolution));
+                }
                 if (platform.suspended() || platform.presentation_scale() <= 0) {
                     platform.wait_for_event_or_timeout(
                         std::chrono::milliseconds{16});

@@ -28,8 +28,8 @@ object StorageSetup {
         smooth_movement = true
 
         [display]
-        width = 426
-        height = 320
+        # width = 426
+        # height = 320
     """.trimIndent() + "\n"
 
     fun sharedRoot(): File = File(DEFAULT_SHARED_ROOT_PATH)

@@ -39,6 +39,7 @@ struct LegacyRuntimeLoopSettings {
     std::optional<std::filesystem::path> mod_configuration{};
     input::GamepadSettings gamepad_settings{};
     input::GamepadSettingsLocks gamepad_settings_locks{};
+    bool display_resolution_locked{};
     std::string build_version_label{};
 };
 

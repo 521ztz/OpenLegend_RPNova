@@ -16,6 +16,7 @@ namespace settings_strings {
 inline constexpr std::u8string_view title = u8"設定";
 inline constexpr std::u8string_view hint_ab = u8"左右／Ａ更改　Ｂ返回";
 inline constexpr std::u8string_view hint_ba = u8"左右／Ｂ更改　Ａ返回";
+inline constexpr std::u8string_view display_resolution_label = u8"畫面大小";
 inline constexpr std::u8string_view wall_slide_label = u8"撞牆滑行";
 inline constexpr std::u8string_view dpad_mode_label = u8"十字鍵";
 inline constexpr std::u8string_view swap_ab_label = u8"Ａ／Ｂ對調";
@@ -24,7 +25,9 @@ inline constexpr std::u8string_view value_off = u8"關";
 inline constexpr std::u8string_view dpad_legacy = u8"原版四方向";
 inline constexpr std::u8string_view dpad_8way = u8"八方向";
 inline constexpr std::u8string_view locked_suffix = u8"（由設定檔固定）";
+inline constexpr std::u8string_view locked_display_suffix = u8"（由設定檔指定）";
 inline constexpr std::u8string_view save_error_notice = u8"設定檔寫入失敗，本次設定仍生效";
+inline constexpr std::u8string_view resolution_error_notice = u8"畫面大小切換失敗，已還原舊設定";
 inline constexpr std::u8string_view version_prefix = u8"版本：";
 inline constexpr std::u8string_view left_arrow = u8"＜ ";
 inline constexpr std::u8string_view right_arrow = u8" ＞";

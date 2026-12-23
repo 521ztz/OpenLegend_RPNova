@@ -57,6 +57,12 @@ public:
 
     NODISCARD int presentation_scale() const noexcept;
 
+    NODISCARD int game_width() const noexcept { return game_width_; }
+
+    NODISCARD int game_height() const noexcept { return game_height_; }
+
+    NODISCARD bool set_game_resolution(int game_width, int game_height) noexcept;
+
     NODISCARD bool set_vsync_enabled(bool enabled) noexcept;
 
     NODISCARD bool vsync_enabled() const noexcept { return vsync_enabled_; }

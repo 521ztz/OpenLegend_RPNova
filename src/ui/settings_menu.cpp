@@ -7,10 +7,13 @@ namespace openlegend::ui {
 void SettingsMenuController::open() noexcept {
     selection_ = 0U;
     save_error_ = false;
+    resolution_error_ = false;
 }
 
 bool SettingsMenuController::item_locked(const SettingsMenuItem item) const noexcept {
     switch (item) {
+    case SettingsMenuItem::display_resolution:
+        return display_locked_;
     case SettingsMenuItem::wall_slide:
         return locks_.wall_slide;
     case SettingsMenuItem::dpad_mode:
@@ -48,7 +51,25 @@ SettingsMenuCommand SettingsMenuController::handle_key(
         if (item_locked(item)) {
             return SettingsMenuCommand::locked_attempt;
         }
+        if (item == SettingsMenuItem::display_resolution) {
+            const auto presets = render::display_resolution_presets();
+            if (presets.empty()) {
+                return SettingsMenuCommand::none;
+            }
+            const auto current =
+                render::find_display_resolution_preset(display_width_, display_height_)
+                    .value_or(render::kDefaultDisplayResolutionPresetIndex);
+            const auto next = translated_key == input::legacy_key::left
+                ? (current == 0U ? presets.size() - 1U : current - 1U)
+                : (current + 1U) % presets.size();
+            display_width_ = presets[next].width;
+            display_height_ = presets[next].height;
+            resolution_error_ = false;
+            return SettingsMenuCommand::display_resolution_changed;
+        }
         switch (item) {
+        case SettingsMenuItem::display_resolution:
+            break;
         case SettingsMenuItem::wall_slide:
             values_.wall_slide_enabled = !values_.wall_slide_enabled;
             break;

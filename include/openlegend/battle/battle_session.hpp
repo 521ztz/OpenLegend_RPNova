@@ -446,6 +446,10 @@ public:
 
     void finish_presented_tick(std::uint32_t bios_tick = 0U);
 
+    void invalidate_cached_framebuffers() noexcept;
+
+    NODISCARD bool can_resize_safely() const noexcept;
+
 private:
     enum class PostBattleMessageKind {
         experience,

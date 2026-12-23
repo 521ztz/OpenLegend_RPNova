@@ -39,9 +39,9 @@ namespace {
 
 constexpr app::WindowSize kDefaultWindowSize{960, 600};
 #if defined(__ANDROID__)
-constexpr app::GameResolution kDefaultGameResolution{426, 320};
+constexpr app::GameResolution kDefaultGameResolution = app::kDefaultSelectableGameResolution;
 #else
-constexpr app::GameResolution kDefaultGameResolution{320, 200};
+constexpr app::GameResolution kDefaultGameResolution = app::kDefaultSelectableGameResolution;
 #endif
 constexpr std::chrono::milliseconds kDefaultMovementRepeatDelay{500};
 constexpr std::chrono::milliseconds kDefaultMenuRepeatDelay{500};
@@ -477,14 +477,22 @@ int run_sdl_application(
         executable_root,
         launch_directory,
         configuration_defaults);
-    const auto display_resolution = app::resolve_display_game_resolution(
-        configuration.display, configuration_defaults.game_resolution);
+    bool display_resolution_fell_back = false;
+    const auto display_resolution = app::resolve_selectable_display_resolution(
+        configuration.display, &display_resolution_fell_back);
     LoggingLifetime logging_lifetime;
     initialize_session_logging(
         configuration,
         executable_root,
         launch_directory,
         configuration_path);
+    if (display_resolution_fell_back) {
+        diagnostics::log_warning(
+            "stored display resolution is not in the supported preset list; "
+            "falling back to " +
+            std::to_string(display_resolution.resolution.width) + "x" +
+            std::to_string(display_resolution.resolution.height));
+    }
     std::string build_version_label;
     if (const char* env_build_info = std::getenv("OPENLEGEND_BUILD_INFO");
         env_build_info != nullptr && env_build_info[0] != '\0') {
@@ -563,6 +571,7 @@ int run_sdl_application(
         loop_settings.mod_configuration = configuration.paths.mod.path;
         loop_settings.gamepad_settings = configuration.gamepad.values;
         loop_settings.gamepad_settings_locks = configuration.gamepad.locks;
+        loop_settings.display_resolution_locked = configuration.display.locked;
         loop_settings.build_version_label = build_version_label;
         loop_result = run_legacy_runtime_loop(platform, loop_settings);
         if (loop_result.status != 0) {

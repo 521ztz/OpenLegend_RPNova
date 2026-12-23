@@ -1,4 +1,5 @@
 #include "openlegend/attributes.hpp"
+#include "openlegend/app/display_resolution.hpp"
 #include "openlegend/app/legacy_game_runtime.hpp"
 
 #include <algorithm>
@@ -560,6 +561,7 @@ LegacyGameRuntime::LegacyGameRuntime(
       startup_resources_(data_root_),
       random_(random_seed),
       framebuffer_(game_resolution.width, game_resolution.height) {
+    settings_menu_.set_display_resolution(game_resolution.width, game_resolution.height);
     if (!model::calculate_playthrough_limits(new_game_plus_configuration_, 1).has_value() ||
         !model::calculate_playthrough_limits(
             new_game_plus_configuration_,
@@ -1490,6 +1492,148 @@ void LegacyGameRuntime::configure_gamepad_settings(
     settings_menu_.set_locks(locks);
     settings_menu_.set_save_error(false);
     settings_configuration_path_ = std::move(program_configuration_path);
+}
+
+void LegacyGameRuntime::configure_display_settings(
+    const GameResolution resolution,
+    const bool locked,
+    std::filesystem::path program_configuration_path) {
+    settings_menu_.set_display_resolution(resolution.width, resolution.height);
+    settings_menu_.set_display_resolution_locked(locked);
+    settings_menu_.set_resolution_error(false);
+    display_configuration_path_ = std::move(program_configuration_path);
+    pending_display_resolution_.reset();
+}
+
+bool LegacyGameRuntime::can_apply_display_resolution_now() const noexcept {
+    if (!valid() || authoritative_motion_.active() || motion_tick_completed_ ||
+        scene_effect_kind_ != SceneEffectKind::none ||
+        load_transition_phase_ != LoadTransitionPhase::none ||
+        title_startup_phase_ != TitleStartupPhase::none ||
+        battle_transition_phase_ != BattleTransitionPhase::none ||
+        world_scene_transition_pending_ || world_scene_return_pending_ ||
+        world_menu_event_phase_ != WorldMenuEventPhase::none ||
+        scene_leave_event_phase_ != SceneLeaveEventPhase::none ||
+        pending_io_ != PendingIo::none ||
+        scene_motion_scripted_ || scene_motion_camera_pan_) {
+        return false;
+    }
+    if (view_ == LegacyGameView::scene && scene_session_ != nullptr) {
+        const auto kind = scene_session_->pending().kind;
+        if (kind == scene::SceneStepKind::fade_to_black ||
+            kind == scene::SceneStepKind::fade_from_black ||
+            kind == scene::SceneStepKind::present ||
+            kind == scene::SceneStepKind::moved ||
+            kind == scene::SceneStepKind::battle) {
+            return false;
+        }
+    }
+    if (view_ == LegacyGameView::battle && battle_session_ != nullptr &&
+        !battle_session_->can_resize_safely()) {
+        return false;
+    }
+    return true;
+}
+
+void LegacyGameRuntime::request_display_resolution(
+    const GameResolution resolution) noexcept {
+    if (display_resolution_locked()) {
+        return;
+    }
+    pending_display_resolution_ = resolution;
+}
+
+bool LegacyGameRuntime::apply_game_resolution(const GameResolution target) noexcept {
+    if (target.width < kMinimumGameWidth || target.width > kMaximumGameWidth ||
+        target.height < kMinimumGameHeight || target.height > kMaximumGameHeight) {
+        return false;
+    }
+    if (!framebuffer_.resize(target.width, target.height)) {
+        return false;
+    }
+    if (scene_session_ != nullptr) {
+        scene_session_->invalidate_cached_framebuffers();
+    }
+    if (world_menu_event_session_ != nullptr) {
+        world_menu_event_session_->invalidate_cached_framebuffers();
+    }
+    if (battle_session_ != nullptr) {
+        battle_session_->invalidate_cached_framebuffers();
+    }
+    settings_menu_.set_display_resolution(target.width, target.height);
+    return true;
+}
+
+bool LegacyGameRuntime::apply_pending_display_resolution(
+    const std::function<bool(GameResolution)>& apply_platform_resolution) {
+    if (!pending_display_resolution_.has_value()) {
+        return true;
+    }
+    if (!can_apply_display_resolution_now()) {
+        return true;
+    }
+    const auto target = *pending_display_resolution_;
+    pending_display_resolution_.reset();
+    const auto previous = game_resolution();
+    if (display_resolution_locked()) {
+        settings_menu_.set_display_resolution(previous.width, previous.height);
+        return false;
+    }
+    if (!render::find_display_resolution_preset(target.width, target.height).has_value()) {
+        settings_menu_.set_display_resolution(previous.width, previous.height);
+        settings_menu_.set_resolution_error(true);
+        diagnostics::log_warning(
+            "rejected unlisted display resolution " +
+            std::to_string(target.width) + "x" + std::to_string(target.height));
+        return false;
+    }
+    if (target == previous) {
+        settings_menu_.set_display_resolution(target.width, target.height);
+        settings_menu_.set_resolution_error(false);
+        return true;
+    }
+    if (!apply_game_resolution(target)) {
+        settings_menu_.set_display_resolution(previous.width, previous.height);
+        settings_menu_.set_resolution_error(true);
+        diagnostics::log_error(
+            "failed to resize game framebuffer to " +
+            std::to_string(target.width) + "x" + std::to_string(target.height));
+        return false;
+    }
+    if (apply_platform_resolution && !apply_platform_resolution(target)) {
+        static_cast<void>(apply_game_resolution(previous));
+        settings_menu_.set_display_resolution(previous.width, previous.height);
+        settings_menu_.set_resolution_error(true);
+        diagnostics::log_error(
+            "failed to resize platform textures to " +
+            std::to_string(target.width) + "x" + std::to_string(target.height) +
+            "; rolled back to " + std::to_string(previous.width) + "x" +
+            std::to_string(previous.height));
+        return false;
+    }
+    if (!display_configuration_path_.empty()) {
+        std::string detail;
+        if (!save_display_resolution_configuration(
+                display_configuration_path_, target, false, detail)) {
+            if (apply_platform_resolution) {
+                static_cast<void>(apply_platform_resolution(previous));
+            }
+            static_cast<void>(apply_game_resolution(previous));
+            settings_menu_.set_display_resolution(previous.width, previous.height);
+            settings_menu_.set_resolution_error(true);
+            diagnostics::log_warning(
+                "unable to save display resolution: " + detail +
+                "; rolled back to " + std::to_string(previous.width) + "x" +
+                std::to_string(previous.height));
+            return false;
+        }
+    }
+    settings_menu_.set_resolution_error(false);
+    diagnostics::log_info(
+        "display resolution switched " +
+        std::to_string(previous.width) + "x" + std::to_string(previous.height) +
+        " -> " + std::to_string(target.width) + "x" + std::to_string(target.height));
+    return true;
 }
 
 bool LegacyGameRuntime::can_open_settings_menu_from_current_state() const noexcept {
@@ -2521,6 +2665,10 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
         const auto command = settings_menu_.handle_key(translated_key);
         if (command == ui::SettingsMenuCommand::close) {
             close_settings_menu();
+        } else if (command == ui::SettingsMenuCommand::display_resolution_changed) {
+            request_display_resolution(GameResolution{
+                settings_menu_.display_width(),
+                settings_menu_.display_height()});
         } else if (command == ui::SettingsMenuCommand::changed) {
             if (yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard) {
                 set_gamepad_prompt_mode(true, settings_menu_.values().swap_ab);
