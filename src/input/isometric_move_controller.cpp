@@ -115,12 +115,36 @@ std::array<GridDirection, 2> IsometricMoveController::cardinal_pair(
     }
 }
 
+NODISCARD float diagonal_center_degrees(const GridDirection direction) noexcept {
+    switch (direction) {
+    case GridDirection::up: return -45.0f;
+    case GridDirection::right: return 45.0f;
+    case GridDirection::down: return 135.0f;
+    case GridDirection::left: return -135.0f;
+    }
+    return 0.0f;
+}
+
 void IsometricMoveController::set_active_sector(
-    const ScreenSector sector) noexcept {
+    const ScreenSector sector,
+    const std::optional<float> stick_degrees) noexcept {
     if (active_sector_ != sector) {
         active_sector_ = sector;
+        pending_sector_ = ScreenSector::none;
+        has_pending_since_ = false;
         alternation_index_ = 0U;
         last_step_slid_ = false;
+        if (stick_degrees.has_value() && sector != ScreenSector::none &&
+            !diagonal_direction(sector).has_value()) {
+            const auto pair = cardinal_pair(sector);
+            const float diff0 = angle_diff_abs(
+                *stick_degrees, diagonal_center_degrees(pair[0]));
+            const float diff1 = angle_diff_abs(
+                *stick_degrees, diagonal_center_degrees(pair[1]));
+            if (diff1 < diff0) {
+                alternation_index_ = 1U;
+            }
+        }
     }
 }
 
@@ -137,8 +161,10 @@ ScreenSector IsometricMoveController::raw_sector_for_stick(
     return nearest_sector(angle_degrees(x, y));
 }
 
-ScreenSector IsometricMoveController::update_stick(
-    const float x, const float y) noexcept {
+ScreenSector IsometricMoveController::update_stick_impl(
+    const float x,
+    const float y,
+    const std::optional<std::chrono::steady_clock::time_point> now) noexcept {
     const float radius = std::hypot(x, y);
     if (active_sector_ == ScreenSector::none) {
         if (radius < kEnterDeadzone) {
@@ -150,14 +176,65 @@ ScreenSector IsometricMoveController::update_stick(
     }
 
     const float degrees = angle_degrees(x, y);
-    if (active_sector_ != ScreenSector::none &&
-        angle_diff_abs(degrees, sector_center_degrees(active_sector_)) <=
-            22.5f + kSectorHysteresisDegrees) {
+    const ScreenSector raw = nearest_sector(degrees);
+    if (active_sector_ == ScreenSector::none) {
+        set_active_sector(raw, degrees);
         return active_sector_;
     }
-
-    set_active_sector(nearest_sector(degrees));
+    if (raw == active_sector_) {
+        pending_sector_ = ScreenSector::none;
+        has_pending_since_ = false;
+        return active_sector_;
+    }
+    if (angle_diff_abs(degrees, sector_center_degrees(active_sector_)) >
+        22.5f + kSectorHysteresisDegrees) {
+        set_active_sector(raw, degrees);
+        return active_sector_;
+    }
+    if (now.has_value()) {
+        if (pending_sector_ != raw || !has_pending_since_) {
+            pending_sector_ = raw;
+            pending_since_ = *now;
+            has_pending_since_ = true;
+        } else if (*now - pending_since_ >= kHysteresisSettleDuration) {
+            set_active_sector(raw, degrees);
+        }
+    }
     return active_sector_;
+}
+
+ScreenSector IsometricMoveController::update_stick(
+    const float x, const float y) noexcept {
+    return update_stick_impl(x, y, std::nullopt);
+}
+
+ScreenSector IsometricMoveController::update_stick(
+    const float x,
+    const float y,
+    const std::chrono::steady_clock::time_point now) noexcept {
+    return update_stick_impl(x, y, now);
+}
+
+void IsometricMoveController::observe_stick_during_motion(
+    const float x,
+    const float y,
+    const std::chrono::steady_clock::time_point now) noexcept {
+    if (std::hypot(x, y) < kExitDeadzone) {
+        set_active_sector(ScreenSector::none);
+        return;
+    }
+    if (active_sector_ == ScreenSector::none) {
+        return;
+    }
+    const ScreenSector raw = nearest_sector(angle_degrees(x, y));
+    if (raw == active_sector_) {
+        pending_sector_ = ScreenSector::none;
+        has_pending_since_ = false;
+    } else if (pending_sector_ != raw || !has_pending_since_) {
+        pending_sector_ = raw;
+        pending_since_ = now;
+        has_pending_since_ = true;
+    }
 }
 
 ScreenSector IsometricMoveController::update_dpad_8way(
@@ -237,8 +314,11 @@ MinimapPanState IsometricMoveController::minimap_pan(
 
 void IsometricMoveController::reset() noexcept {
     active_sector_ = ScreenSector::none;
+    pending_sector_ = ScreenSector::none;
+    has_pending_since_ = false;
     active_menu_direction_.reset();
     alternation_index_ = 0U;
+    last_step_slid_ = false;
 }
 
 }  // namespace openlegend::input

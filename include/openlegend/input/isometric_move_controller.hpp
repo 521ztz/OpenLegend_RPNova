@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -81,6 +82,7 @@ public:
     static constexpr float kExitDeadzone = 0.19f;
     static constexpr float kSectorHysteresisDegrees = 6.0f;
     static constexpr float kMenuHysteresisDegrees = 8.0f;
+    static constexpr std::chrono::milliseconds kHysteresisSettleDuration{45};
 
     void set_wall_slide_enabled(bool enabled) noexcept {
         wall_slide_enabled_ = enabled;
@@ -119,6 +121,12 @@ public:
     }
 
     ScreenSector update_stick(float x, float y) noexcept;
+
+    ScreenSector update_stick(
+        float x, float y, std::chrono::steady_clock::time_point now) noexcept;
+
+    void observe_stick_during_motion(
+        float x, float y, std::chrono::steady_clock::time_point now) noexcept;
 
     ScreenSector update_dpad_8way(
         bool left, bool right, bool up, bool down) noexcept;
@@ -177,11 +185,21 @@ private:
     NODISCARD static std::array<GridDirection, 2> cardinal_pair(
         ScreenSector sector) noexcept;
 
-    void set_active_sector(ScreenSector sector) noexcept;
+    void set_active_sector(
+        ScreenSector sector,
+        std::optional<float> stick_degrees = std::nullopt) noexcept;
+
+    ScreenSector update_stick_impl(
+        float x,
+        float y,
+        std::optional<std::chrono::steady_clock::time_point> now) noexcept;
 
     bool wall_slide_enabled_{true};
     DpadMode dpad_mode_{DpadMode::legacy_4way};
     ScreenSector active_sector_{ScreenSector::none};
+    ScreenSector pending_sector_{ScreenSector::none};
+    std::chrono::steady_clock::time_point pending_since_{};
+    bool has_pending_since_{};
     std::optional<GridDirection> active_menu_direction_;
     std::uint8_t alternation_index_{};
     bool last_step_slid_{};

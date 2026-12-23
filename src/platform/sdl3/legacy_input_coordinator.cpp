@@ -140,10 +140,9 @@ void LegacyInputCoordinator::sync_stick_input(
     const std::uint32_t frame_tick) {
     if (game_.gamepad_walking_context() && !game_.awaiting_yes_no()) {
         release_stick_menu_key(key_repeat, now);
-        refresh_walking_sector();
         return;
     }
-    if (game_.world_minimap_open() || game_.awaiting_yes_no()) {
+    if (!waits_for_menu_input() || game_.world_minimap_open() || game_.awaiting_yes_no()) {
         release_stick_menu_key(key_repeat, now);
         return;
     }
@@ -413,8 +412,24 @@ void LegacyInputCoordinator::dispatch_repeats(
     synchronize_repeat_context(key_repeat, after_now);
 }
 
-void LegacyInputCoordinator::apply_game_input(const SdlRuntimePlatform& platform) {
+void LegacyInputCoordinator::apply_game_input(
+    const SdlRuntimePlatform& platform,
+    const input::KeyRepeatController& key_repeat) {
     const auto now = std::chrono::steady_clock::now();
+    if (platform.has_gamepad()) {
+        const auto [rx, ry] = platform.left_stick_raw();
+        raw_left_stick_x_ = rx;
+        raw_left_stick_y_ = ry;
+        left_stick_x_ = std::clamp(
+            static_cast<float>(rx) / 32767.0f, -1.0f, 1.0f);
+        left_stick_y_ = std::clamp(
+            static_cast<float>(ry) / 32767.0f, -1.0f, 1.0f);
+        if (std::hypot(left_stick_x_, left_stick_y_) >=
+            input::IsometricMoveController::kEnterDeadzone) {
+            using_gamepad_ = true;
+            game_.set_gamepad_prompt_mode(true, gamepad_yes_no_.swap_ab());
+        }
+    }
     if (game_.world_minimap_open()) {
         const auto any_down = [this](const auto& keys) {
             return keyboard_.down(keys[0]) || keyboard_.down(keys[1]);
@@ -437,7 +452,24 @@ void LegacyInputCoordinator::apply_game_input(const SdlRuntimePlatform& platform
     const bool walking =
         game_.gamepad_walking_context() && !game_.awaiting_yes_no();
     if (walking) {
-        refresh_walking_sector();
+        if (dpad_8way_active_ && any_dpad_held()) {
+            static_cast<void>(isometric_move_.update_dpad_8way(
+                dpad_left_, dpad_right_, dpad_up_, dpad_down_));
+        } else if (game_.ready_for_movement_step()) {
+            const auto prev_sector = isometric_move_.active_sector();
+            const auto next_sector = isometric_move_.update_stick(
+                left_stick_x_, left_stick_y_, now);
+            if (next_sector != prev_sector ||
+                next_sector == input::ScreenSector::none) {
+                game_.clear_queued_movement_direction();
+            }
+        } else {
+            isometric_move_.observe_stick_during_motion(
+                left_stick_x_, left_stick_y_, now);
+            if (isometric_move_.active_sector() == input::ScreenSector::none) {
+                game_.clear_queued_movement_direction();
+            }
+        }
     }
     const auto world_direction = keyboard_.world_direction();
     using input::LegacyWorldDirectionInput;
@@ -487,7 +519,7 @@ void LegacyInputCoordinator::apply_game_input(const SdlRuntimePlatform& platform
                 iso_direction,
                 start_pos,
                 game_.current_map_position(),
-                nullptr);
+                &key_repeat);
         }
         if (directional_input_consumed && !iso_direction.has_value() &&
             keyboard_.edge(input::legacy_key::escape)) {
