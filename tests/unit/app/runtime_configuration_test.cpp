@@ -791,6 +791,96 @@ void test_program_configuration_creation_and_mod_memory() {
     OL_CHECK(file_text(tree.program_configuration_path()) == "invalid = [\n");
 }
 
+void test_gamepad_configuration_and_locks() {
+    using namespace openlegend::app;
+    using openlegend::input::DpadMode;
+    using openlegend::input::GamepadSettings;
+    using openlegend::input::GamepadSettingsLocks;
+    const TemporaryTree tree;
+    tree.write_mod_configuration("");
+    tree.write_configuration(
+        "# user config\n"
+        "[paths]\nmod = 'mods/original.toml'\n");
+    const auto user_initial = file_text(tree.configuration_path());
+    tree.write_program_configuration(
+        "[window]\nwidth = 1024\nheight = 768\nmaximized = true\n"
+        "[mods.'mods/original.toml']\nlast_slot = 5\n");
+
+    // 1. Defaults when [gamepad] is missing.
+    auto config = load_configuration(tree);
+    OL_CHECK(config.gamepad.status == GamepadConfigurationStatus::ready);
+    OL_CHECK(!config.gamepad.loaded_from_file);
+    OL_CHECK((config.gamepad.values == GamepadSettings{true, DpadMode::legacy_4way, false}));
+    OL_CHECK((config.gamepad.locks == GamepadSettingsLocks{false, false, false}));
+
+    // 2. Save to openlegend.default.toml preserves window & save slot memory and leaves openlegend.toml untouched.
+    std::string detail;
+    const GamepadSettings updated{false, DpadMode::isometric_8way, true};
+    OL_CHECK(save_gamepad_configuration(
+        tree.program_configuration_path(), updated, {}, detail));
+    OL_CHECK(detail.empty());
+    OL_CHECK(file_text(tree.configuration_path()) == user_initial);
+    config = load_configuration(tree);
+    OL_CHECK(config.gamepad.status == GamepadConfigurationStatus::ready);
+    OL_CHECK(config.gamepad.loaded_from_file);
+    OL_CHECK(config.gamepad.values == updated);
+    OL_CHECK((config.window.size == WindowSize{1024, 768}));
+    OL_CHECK(config.window.maximized);
+    OL_CHECK(config.saves.last_slot == 5);
+
+    // 3. Keys present in openlegend.toml lock those fields and override openlegend.default.toml.
+    const std::string locked_user =
+        "[paths]\nmod = 'mods/original.toml'\n"
+        "[gamepad]\nwall_slide = true\n";
+    tree.write_configuration(locked_user);
+    config = load_configuration(tree);
+    OL_CHECK(config.gamepad.status == GamepadConfigurationStatus::ready);
+    OL_CHECK(config.gamepad.values.wall_slide_enabled);
+    OL_CHECK(config.gamepad.values.dpad_mode == DpadMode::isometric_8way);
+    OL_CHECK(config.gamepad.values.swap_ab);
+    OL_CHECK(config.gamepad.locks.wall_slide);
+    OL_CHECK(!config.gamepad.locks.dpad_mode);
+    OL_CHECK(!config.gamepad.locks.swap_ab);
+
+    // Saving skips locked wall_slide while updating unlocked keys.
+    const GamepadSettings attempt_locked{false, DpadMode::legacy_4way, false};
+    OL_CHECK(save_gamepad_configuration(
+        tree.program_configuration_path(), attempt_locked, config.gamepad.locks, detail));
+    OL_CHECK(file_text(tree.configuration_path()) == locked_user);
+    const auto default_only = load_gamepad_configuration(tree.program_configuration_path());
+    OL_CHECK(!default_only.values.wall_slide_enabled);  // untouched from step 2
+    OL_CHECK(default_only.values.dpad_mode == DpadMode::legacy_4way);
+    OL_CHECK(!default_only.values.swap_ab);
+    config = load_configuration(tree);
+    OL_CHECK(config.gamepad.values.wall_slide_enabled);  // still overridden by openlegend.toml
+    OL_CHECK(config.gamepad.values.dpad_mode == DpadMode::legacy_4way);
+    OL_CHECK(!config.gamepad.values.swap_ab);
+
+    // 4. Invalid types/values & write failure handling.
+    tree.write_program_configuration("gamepad = 7\n");
+    OL_CHECK(load_gamepad_configuration(tree.program_configuration_path()).status ==
+        GamepadConfigurationStatus::invalid_gamepad_table);
+    tree.write_program_configuration("[gamepad]\nwall_slide = 'yes'\n");
+    OL_CHECK(load_gamepad_configuration(tree.program_configuration_path()).status ==
+        GamepadConfigurationStatus::invalid_wall_slide);
+    tree.write_program_configuration("[gamepad]\ndpad_mode = 'diagonal'\n");
+    OL_CHECK(load_gamepad_configuration(tree.program_configuration_path()).status ==
+        GamepadConfigurationStatus::invalid_dpad_mode);
+    tree.write_program_configuration("[gamepad]\nswap_ab = 1\n");
+    OL_CHECK(load_gamepad_configuration(tree.program_configuration_path()).status ==
+        GamepadConfigurationStatus::invalid_swap_ab);
+
+    tree.write_program_configuration("[gamepad\n");
+    OL_CHECK(!save_gamepad_configuration(
+        tree.program_configuration_path(), updated, {}, detail));
+    OL_CHECK(!detail.empty());
+    OL_CHECK(file_text(tree.program_configuration_path()) == "[gamepad\n");
+
+    OL_CHECK(!save_gamepad_configuration(
+        tree.executable_directory(), updated, {}, detail));
+    OL_CHECK(!detail.empty());
+}
+
 }  // namespace
 
 void run_runtime_configuration_tests() {
@@ -799,6 +889,7 @@ void run_runtime_configuration_tests() {
     test_runtime_configuration_root();
     test_display_configuration();
     test_input_configuration();
+    test_gamepad_configuration_and_locks();
     test_save_directory_configuration();
     test_logging_configuration();
     test_command_line_overrides_configuration();
