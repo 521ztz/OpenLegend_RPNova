@@ -913,6 +913,64 @@ void test_attributes_baberuth_gamepad_and_keyboard(const std::filesystem::path& 
     std::filesystem::remove_all(backup_root);
 }
 
+void test_cheat_menu_select_open_close_and_swap_ab() {
+    using openlegend::compat::GamepadButton;
+    using openlegend::compat::HostKey;
+    using openlegend::input::GamepadSpecialAction;
+    using openlegend::input::GamepadYesNoController;
+    GamepadYesNoController pad;
+    const auto t0 = std::chrono::steady_clock::now();
+
+    // Hold Select 600ms -> fires open_cheat_menu.
+    static_cast<void>(pad.handle_button(GamepadButton::back, true, false, t0));
+    static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{599}));
+    OL_CHECK(pad.take_special_actions().empty());
+    static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{600}));
+    auto actions = pad.take_special_actions();
+    OL_CHECK(actions.size() == 1U && actions[0] == GamepadSpecialAction::open_cheat_menu);
+
+    // Runtime opens cheat menu while Select is still held -> MUST NOT trigger close_cheat_menu.
+    pad.set_cheat_menu_open(true);
+    static_cast<void>(pad.handle_button(GamepadButton::back, true, true, t0 + std::chrono::milliseconds{650}));
+    static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{1500}));
+    OL_CHECK(pad.take_special_actions().empty());
+
+    // Release Select, then tap Select once -> immediately fires close_cheat_menu.
+    static_cast<void>(pad.handle_button(GamepadButton::back, false, false, t0 + std::chrono::milliseconds{1600}));
+    static_cast<void>(pad.handle_button(GamepadButton::back, true, false, t0 + std::chrono::milliseconds{1700}));
+    actions = pad.take_special_actions();
+    OL_CHECK(actions.size() == 1U && actions[0] == GamepadSpecialAction::close_cheat_menu);
+
+    // Runtime closes cheat menu while Select is still held -> holding >1s MUST NOT reopen!
+    pad.set_cheat_menu_open(false);
+    static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{3000}));
+    OL_CHECK(pad.take_special_actions().empty());
+
+    // Release Select, then hold 600ms again -> opens normally again.
+    static_cast<void>(pad.handle_button(GamepadButton::back, false, false, t0 + std::chrono::milliseconds{3100}));
+    static_cast<void>(pad.handle_button(GamepadButton::back, true, false, t0 + std::chrono::milliseconds{3200}));
+    static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{3800}));
+    actions = pad.take_special_actions();
+    OL_CHECK(actions.size() == 1U && actions[0] == GamepadSpecialAction::open_cheat_menu);
+    static_cast<void>(pad.handle_button(GamepadButton::back, false, false, t0 + std::chrono::milliseconds{3900}));
+
+    // Verify A/B swap maps confirm/cancel without affecting L1/R1 or Select.
+    pad.set_swap_ab(true);
+    pad.set_paging_active(true);
+    pad.set_cheat_menu_open(true);
+    const auto a_key = pad.handle_button(GamepadButton::south, true, false, t0 + std::chrono::milliseconds{4000});
+    const auto b_key = pad.handle_button(GamepadButton::east, true, false, t0 + std::chrono::milliseconds{4010});
+    const auto l1_key = pad.handle_button(GamepadButton::left_shoulder, true, false, t0 + std::chrono::milliseconds{4020});
+    const auto r1_key = pad.handle_button(GamepadButton::right_shoulder, true, false, t0 + std::chrono::milliseconds{4030});
+    OL_CHECK(!a_key.empty() && a_key[0].key == HostKey::escape);
+    OL_CHECK(!b_key.empty() && b_key[0].key == HostKey::enter);
+    OL_CHECK(!l1_key.empty() && l1_key[0].key == HostKey::page_up);
+    OL_CHECK(!r1_key.empty() && r1_key[0].key == HostKey::page_down);
+    static_cast<void>(pad.handle_button(GamepadButton::back, true, false, t0 + std::chrono::milliseconds{4040}));
+    actions = pad.take_special_actions();
+    OL_CHECK(actions.size() == 1U && actions[0] == GamepadSpecialAction::close_cheat_menu);
+}
+
 }  // namespace
 
 int main() {
@@ -924,5 +982,6 @@ int main() {
     test_all_nine_yes_no_locations(data_root);
     test_prompt_text_and_rendering(data_root);
     test_attributes_baberuth_gamepad_and_keyboard(data_root);
+    test_cheat_menu_select_open_close_and_swap_ab();
     return openlegend::test::failures == 0 ? 0 : 1;
 }

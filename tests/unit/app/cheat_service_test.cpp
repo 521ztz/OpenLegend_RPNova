@@ -746,7 +746,8 @@ void test_menu_guards_scene_return_and_flows(const std::filesystem::path& data_r
     // Open in world with no saves -> edit -> prompts confirm_no_save_backup!
     OL_CHECK(runtime.open_cheat_menu());
     OL_CHECK(runtime.view() == app::LegacyGameView::cheat_menu);
-    // Down twice -> level row (row 2), Right -> level + 1, Enter -> asks no-save backup!
+    // Tab -> Down (sub_bar) -> Down (full heal row 0) -> Down (level row 1), Right -> level + 1, Enter -> asks no-save backup!
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     const auto old_level = Access::mutable_snapshot(runtime)->ranger.roles[0].level;
@@ -764,9 +765,8 @@ void test_menu_guards_scene_return_and_flows(const std::filesystem::path& data_r
     OL_CHECK(Access::mutable_snapshot(runtime)->ranger.roles[0].level == old_level + 1);
 
     // Progressive acceleration on repeat and reset on release.
-    const auto exp_row_steps = 1;  // from level (2) -> experience (3)
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
-    OL_CHECK(exp_row_steps == 1 && runtime.cheat_menu().attr_cursor() == 3U);
+    OL_CHECK(runtime.cheat_menu().attr_cursor() == 2U);  // 0-based: 2 = experience
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false, std::nullopt, false));
     const auto exp_after_tap = runtime.cheat_menu().draft_role().experience;
     for (int i = 0; i < 12; ++i) {
@@ -776,14 +776,18 @@ void test_menu_guards_scene_return_and_flows(const std::filesystem::path& data_r
     runtime.reset_cheat_menu_repeat();
     OL_CHECK(runtime.cheat_menu().hold_repeat_count() == 0U);
 
-    // Unsaved draft triggers discard confirmation on tab switch and close.
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    // Unsaved draft triggers discard confirmation on back from content -> sub_bar -> tab -> close.
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
     OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);
     static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
-    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::content);
     static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
     OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);
     static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::sub_bar);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::tab);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
     OL_CHECK(runtime.view() == app::LegacyGameView::world);
     OL_CHECK(runtime.take_clear_cheat_close_movement_states_request());
 
@@ -855,6 +859,7 @@ void test_menu_guards_scene_return_and_flows(const std::filesystem::path& data_r
     OL_CHECK(runtime.open_cheat_menu());
     static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::silver);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // enter silver content
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
     OL_CHECK(runtime.cheat_menu().draft_silver() == 30500);
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
@@ -862,25 +867,23 @@ void test_menu_guards_scene_return_and_flows(const std::filesystem::path& data_r
     OL_CHECK(app::current_silver(snap->ranger.header) == 30500);
     OL_CHECK(!runtime.cheat_menu().status_notice().empty());
 
-    // Party member switch with unsaved edit triggers discard prompt.
-    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    // Party member switch with unsaved edit triggers discard prompt via L1/R1.
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // attributes tab
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // sub_bar
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // full heal (0)
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // level (1)
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
     OL_CHECK(runtime.cheat_menu().has_role_changes());
-    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
-    OL_CHECK(runtime.cheat_menu().attr_cursor() == 0U);
-    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
     OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);
     static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
     OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);
     OL_CHECK(runtime.cheat_menu().has_role_changes());
-    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
     OL_CHECK(runtime.cheat_menu().selected_member_index() == 1U);
     OL_CHECK(!runtime.cheat_menu().has_role_changes());
-    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.close_cheat_menu_immediate());
 
     // UI backup failure: snapshot untouched and error notice shown.
     write_file_bytes(save_dir / "R1.GRP", "fake-save");
@@ -893,8 +896,9 @@ void test_menu_guards_scene_return_and_flows(const std::filesystem::path& data_r
     runtime.set_cheat_backup_options(failing_opts);
     OL_CHECK(runtime.open_cheat_menu());
     const auto role0_before_backup_fail = snap->ranger.roles[0].level;
-    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // sub_bar
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // full heal (0)
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // level (1)
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
     OL_CHECK(runtime.cheat_menu().status_is_error());
@@ -1194,6 +1198,8 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
+    OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::tab);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     OL_CHECK(runtime.cheat_menu().item_on_category_row());
     OL_CHECK(runtime.cheat_menu().filtered_item_count() == 199U);
     OL_CHECK(runtime.cheat_menu().item_page_count() == 25U);
@@ -1275,8 +1281,8 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
     OL_CHECK(runtime.cheat_menu().item_on_category_row());
-    // Switch category left from all(0) -> heavenly_book(7) -> other(6).
-    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    // Switch category left from all(0) -> heavenly_book(7) -> other(6) via L1.
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::heavenly_book);
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     OL_CHECK(runtime.cheat_menu().filtered_item_at(0)->item_id == 144);
@@ -1296,10 +1302,8 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     OL_CHECK(app::current_item_count(snap->ranger.header, 144) == 2);
 
     // 其他 (item 143): find it in category other(6) and verify decrease warning + cancel.
-    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::other);
-    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     bool found_143 = false;
     for (std::size_t i = 0U; i < runtime.cheat_menu().filtered_item_count(); ++i) {
         if (runtime.cheat_menu().filtered_item_at(runtime.cheat_menu().item_index())->item_id == 143) {
@@ -1317,14 +1321,15 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     OL_CHECK(app::current_item_count(snap->ranger.header, 143) == 2);
 
     // 6. In-use item via UI blocked with error notice and no backup created.
-    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.close_cheat_menu_immediate());
     std::filesystem::remove_all(backup_root);
     OL_CHECK(runtime.open_cheat_menu());
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // category row
     // Category weapon(2).
-    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
     OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::weapon);
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     bool found_weapon = false;
@@ -1358,7 +1363,7 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
     OL_CHECK(runtime.cheat_menu().status_is_error());
     OL_CHECK(app::current_item_count(snap->ranger.header, weapon_id) == 1);
-    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.close_cheat_menu_immediate());
 
     // 8. Empty category controller + renderer safety check.
     ui::CheatMenuController empty_menu;
@@ -1367,9 +1372,10 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
         {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 100, false, std::move(one_med));
     static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));
     static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // items tab
-    // Move to 暗器(5): right 5 times.
+    static_cast<void>(empty_menu.handle_key(input::legacy_key::down));     // category row
+    // Move to 暗器(5): R1 5 times.
     for (int i = 0; i < 5; ++i) {
-        static_cast<void>(empty_menu.handle_key(input::legacy_key::right));
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::page_down));
     }
     OL_CHECK(empty_menu.item_category() == model::CheatItemCategory::hidden_weapon);
     OL_CHECK(empty_menu.filtered_item_count() == 0U);
@@ -1410,7 +1416,8 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
             {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
         static_cast<void>(single_menu.handle_key(input::legacy_key::page_up));
         static_cast<void>(single_menu.handle_key(input::legacy_key::page_up));  // items tab
-        static_cast<void>(single_menu.handle_key(input::legacy_key::down));
+        static_cast<void>(single_menu.handle_key(input::legacy_key::down));     // category row
+        static_cast<void>(single_menu.handle_key(input::legacy_key::down));     // item 0
         OL_CHECK(!single_menu.item_on_category_row());
         OL_CHECK(single_menu.item_index() == 0U);
 
@@ -1437,6 +1444,7 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // category row
     OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
     OL_CHECK(runtime.cheat_menu().filtered_item_count() == 199U);
     OL_CHECK(runtime.cheat_menu().item_page_count() == 25U);
@@ -1488,13 +1496,14 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
     OL_CHECK(runtime.cheat_menu().item_index() == 198U);
 
     // Rule 4: Single page with > 1 items (防具: 5 items, indices 0..4).
-    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.close_cheat_menu_immediate());
     OL_CHECK(runtime.open_cheat_menu());
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // 藥品
-    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // 武器
-    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // 防具
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // category row
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));  // 藥品
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));  // 武器
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));  // 防具
     OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::armor);
     OL_CHECK(runtime.cheat_menu().filtered_item_count() == 5U);
     OL_CHECK(runtime.cheat_menu().item_page_count() == 1U);
@@ -1517,13 +1526,14 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
     static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
     OL_CHECK(runtime.cheat_menu().item_index() == 4U);
 
-    // Rule 5: Hold Left stops at page 0; jumping to row 0, entering category row, and switching
-    // category each require releasing and pressing again.
-    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    // Rule 5: Hold Left stops at page 0; jumping to row 0 and entering category row each require
+    // releasing and pressing again; on category row, Left/Right no longer switch category.
+    OL_CHECK(runtime.close_cheat_menu_immediate());
     OL_CHECK(runtime.open_cheat_menu());
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
-    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // category row
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // item 0
     for (int i = 0; i < 3; ++i) {
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     }
@@ -1561,16 +1571,16 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
     OL_CHECK(runtime.cheat_menu().item_on_category_row());
     OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
 
-    // Release & re-press Left -> switch category once to 天書; further repeats stay on 天書.
+    // Release & re-press Left on category row -> category stays 全部 (Left/Right disabled on category row).
     static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, false));
     OL_CHECK(runtime.cheat_menu().item_on_category_row());
-    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::heavenly_book);
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
     for (int i = 0; i < 5; ++i) {
         static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, true));
     }
     OL_CHECK(runtime.cheat_menu().item_on_category_row());
-    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::heavenly_book);
-    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
+    OL_CHECK(runtime.close_cheat_menu_immediate());
 
     // Rule 6: D-pad and Left Stick produce identical state at every single step.
     struct NavState {
@@ -1588,6 +1598,7 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         OL_CHECK(seq_rt.open_cheat_menu());
         static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));
         static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::down, false, false));  // category row
         // Move to page 2 row 3 (index 19).
         static_cast<void>(seq_rt.handle_key(input::legacy_key::down, false, false));
         for (int i = 0; i < 3; ++i) {
@@ -1699,12 +1710,13 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         tick_repeats(2);
         release_dir(true);
 
-        // Press Left -> switches to 天書; hold must stay on 天書.
+        // Press Left on category row -> stays 全部 (Left/Right disabled on category row).
         press_dir(true); record();
         tick_repeats(2);
         release_dir(true);
 
-        // Enter 天書 list (14 items, 2 pages: 0..7 and 8..13), jump right to last row.
+        // Switch to 天書 via L1 (page_up) -> enter list (14 items, 2 pages: 0..7 and 8..13), jump right to last row.
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false)); record();
         static_cast<void>(seq_rt.handle_key(input::legacy_key::down, false, false)); record();
         press_dir(false); record();
         press_dir(false); record();
@@ -1717,7 +1729,7 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
     OL_CHECK(dpad_trace.size() == stick_trace.size());
     OL_CHECK(dpad_trace == stick_trace);
 
-    // Rule 7: Empty category safety (including repeat Left/Right on category row).
+    // Rule 7: Empty category safety (including repeat Left/Right & L1/R1 on category row).
     {
         ui::CheatMenuController empty_menu;
         empty_menu.open(
@@ -1725,8 +1737,9 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
             {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
         static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));
         static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // items tab
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::down));     // category row
         for (int i = 0; i < 5; ++i) {
-            static_cast<void>(empty_menu.handle_key(input::legacy_key::right, false));
+            static_cast<void>(empty_menu.handle_key(input::legacy_key::page_down, false));
         }
         OL_CHECK(empty_menu.item_category() == model::CheatItemCategory::hidden_weapon);
         OL_CHECK(empty_menu.filtered_item_count() == 0U);
@@ -1735,8 +1748,9 @@ void test_item_list_left_right_navigation_rules(const std::filesystem::path& dat
         static_cast<void>(empty_menu.handle_key(input::legacy_key::right, true));
         OL_CHECK(empty_menu.item_category() == model::CheatItemCategory::hidden_weapon);
         static_cast<void>(empty_menu.handle_key(input::legacy_key::down, false));
+        OL_CHECK(empty_menu.item_on_category_row());  // stays on category row when empty
         static_cast<void>(empty_menu.handle_key(input::legacy_key::up, false));
-        OL_CHECK(empty_menu.item_on_category_row());
+        OL_CHECK(empty_menu.focus() == ui::CheatMenuFocus::tab);  // Up from category row returns to tab layer
     }
 }
 
@@ -2059,13 +2073,14 @@ void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data
     opts.backup_root = backup_root;
     runtime.set_cheat_backup_options(opts);
 
-    // 1. Open cheat menu -> magics tab (page_up once).
+    // 1. Open cheat menu -> magics tab (page_up once) -> Down (member row).
     OL_CHECK(runtime.open_cheat_menu());
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
     OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // sub_bar
 
     // 2. Fill practice exp via UI -> confirm -> verify notice wording.
-    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // cursor 1 = fill practice
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // cursor 0 = fill practice
     static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
     OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_action);
     static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
@@ -2133,7 +2148,7 @@ void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data
     OL_CHECK(r0().magic_levels[9] == 0);
 
     // Backup failure prevents magic mutation!
-    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.close_cheat_menu_immediate());
     app::CheatBackupOptions fail_opts;
     fail_opts.backup_root = backup_root;
     fail_opts.copy_file_override = [](const auto&, const auto&, std::string& err) {
@@ -2143,8 +2158,10 @@ void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data
     runtime.set_cheat_backup_options(fail_opts);
     OL_CHECK(runtime.open_cheat_menu());
     static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
-    // Move to slot 9 (index 12) -> magic_slot_actions -> Remove -> Confirm.
-    for (int i = 0; i < 12; ++i) {
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // sub_bar
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // content row 0
+    // Move to slot 9 (index 11) -> magic_slot_actions -> Remove -> Confirm.
+    for (int i = 0; i < 11; ++i) {
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     }
     static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
@@ -2161,8 +2178,10 @@ void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data
     {
         ui::CheatMenuController single_m;
         single_m.open({{0U, u8"小俠"}}, 0U, r0(), 0, false, {}, {{11, u8"獨門劍法"}}, {});
-        static_cast<void>(single_m.handle_key(input::legacy_key::page_up));
-        for (int i = 0; i < 3; ++i) {
+        static_cast<void>(single_m.handle_key(input::legacy_key::page_up));  // magics (tab)
+        static_cast<void>(single_m.handle_key(input::legacy_key::down));     // sub_bar
+        static_cast<void>(single_m.handle_key(input::legacy_key::down));     // content row 0
+        for (int i = 0; i < 2; ++i) {
             static_cast<void>(single_m.handle_key(input::legacy_key::down));
         }
         static_cast<void>(single_m.handle_key(input::legacy_key::enter));  // actions
@@ -2179,8 +2198,10 @@ void test_magic_menu_ui_flows_and_picker_rules(const std::filesystem::path& data
     {
         ui::CheatMenuController empty_m;
         empty_m.open({{0U, u8"小俠"}}, 0U, r0(), 0, false, {}, {}, {});
-        static_cast<void>(empty_m.handle_key(input::legacy_key::page_up));
-        for (int i = 0; i < 3; ++i) {
+        static_cast<void>(empty_m.handle_key(input::legacy_key::page_up));  // magics (tab)
+        static_cast<void>(empty_m.handle_key(input::legacy_key::down));     // sub_bar
+        static_cast<void>(empty_m.handle_key(input::legacy_key::down));     // content row 0
+        for (int i = 0; i < 2; ++i) {
             static_cast<void>(empty_m.handle_key(input::legacy_key::down));
         }
         static_cast<void>(empty_m.handle_key(input::legacy_key::enter));
@@ -2350,8 +2371,9 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         write_composited_ppm(out_dir / (tag + "_cheat_attrs_top.ppm"), runtime, res);
 
         // 2. Level row with preview & warning note.
-        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
-        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // sub_bar
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // full heal (0)
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // level (1)
         static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_attrs_level_edit.ppm"), runtime, res);
 
@@ -2359,35 +2381,40 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_modal_discard.ppm"), runtime, res);
         static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        OL_CHECK(runtime.close_cheat_menu_immediate());
 
         // 4. Reopen, scroll to bottom attributes.
         OL_CHECK(runtime.open_cheat_menu());
-        for (int i = 0; i < 24; ++i) {
+        for (int i = 0; i < 25; ++i) {
             static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         }
         write_composited_ppm(out_dir / (tag + "_cheat_attrs_bottom.ppm"), runtime, res);
 
         // 5. Silver tab with edited preview.
+        OL_CHECK(runtime.close_cheat_menu_immediate());
+        OL_CHECK(runtime.open_cheat_menu());
         static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_silver_edit.ppm"), runtime, res);
 
         // 6. Discard and check silver > 30000 display.
-        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
-        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        OL_CHECK(runtime.close_cheat_menu_immediate());
         snap->ranger.header.set_inventory(0U, model::ItemId{174}, 30500);
         OL_CHECK(runtime.open_cheat_menu());
         static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_silver_over30k.ppm"), runtime, res);
 
         // 7. No-save-backup modal & backup error notice.
-        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+        OL_CHECK(runtime.close_cheat_menu_immediate());
+        OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_modal_nosave.ppm"), runtime, res);
-        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
-        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+        OL_CHECK(runtime.close_cheat_menu_immediate());
 
         // Phase 4B-1 item tab screenshots (6 states x 3 resolutions).
         for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
@@ -2412,6 +2439,7 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_items_all_cat.ppm"), runtime, res);
 
         // 9. Quantity edit modal (item 0 >999 preview).
@@ -2420,9 +2448,7 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
 
         // 10. Heavenly Book category + story warning modal.
-        static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
-        static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
-        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_items_heavenly.ppm"), runtime, res);
         static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
@@ -2431,11 +2457,9 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
 
         // 11. In-use equipped weapon quantity modal.
-        static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
         for (int i = 0; i < 3; ++i) {
-            static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+            static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
         }
-        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         for (std::size_t i = 0U; i < runtime.cheat_menu().filtered_item_count(); ++i) {
             if (runtime.cheat_menu().filtered_item_at(runtime.cheat_menu().item_index())->item_id == shot_weapon) {
                 break;
@@ -2444,8 +2468,7 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
         }
         static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_items_in_use_qty.ppm"), runtime, res);
-        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
-        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+        OL_CHECK(runtime.close_cheat_menu_immediate());
 
         // 12. Empty category screenshot via CheatMenuRenderer.
         ui::CheatMenuController empty_shot_menu;
@@ -2454,8 +2477,9 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
             {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
         static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::page_up));
         static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::page_up));
+        static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::down));
         for (int i = 0; i < 5; ++i) {
-            static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::right));
+            static_cast<void>(empty_shot_menu.handle_key(input::legacy_key::page_down));
         }
         const resource::DataRoot shot_root{data_root};
         ui::ModernUiRenderer shot_ui_renderer{shot_root};
@@ -2513,6 +2537,414 @@ void capture_screenshots_if_requested(const std::filesystem::path& data_root) {
     }
 }
 
+void test_cheat_menu_three_layer_navigation_and_select(const std::filesystem::path& data_root) {
+    TempDir tmp("openlegend_cheat_three_layer");
+    const auto save_dir = tmp.path / "save";
+    const auto backup_root = tmp.path / "save_backup";
+    std::filesystem::create_directories(save_dir);
+    write_file_bytes(save_dir / "R1.GRP", "fake-save");
+
+    app::LegacyGameRuntime runtime{data_root, save_dir, 3030U, app::GameResolution{426, 320}};
+    OL_CHECK(runtime.valid());
+    app::CheatBackupOptions backup_opts{};
+    backup_opts.backup_root = backup_root;
+    runtime.set_cheat_backup_options(backup_opts);
+    runtime.set_gamepad_prompt_mode(true, false);
+    Access::load_new_game_snapshot(runtime);
+    OL_CHECK(Access::start_world(runtime));
+    auto* snap = Access::mutable_snapshot(runtime);
+    snap->ranger.header.set_team_member(1U, model::CharacterId{1});
+    snap->ranger.header.set_inventory(0U, model::ItemId{174}, 500);
+    // Clear inventory except silver(174), item 0(藥品), item 143(其他), item 144(天書), so 暗器 is empty.
+    for (std::size_t slot = 1U; slot < model::kInventoryCount; ++slot) {
+        snap->ranger.header.set_inventory(slot, model::ItemId{-1}, 0);
+    }
+    snap->ranger.header.set_inventory(1U, model::ItemId{0}, 1);
+    snap->ranger.header.set_inventory(2U, model::ItemId{143}, 1);
+    snap->ranger.header.set_inventory(3U, model::ItemId{144}, 1);
+
+    // 1. Opening starts on tab layer: Up/Left/Right no-op, L1/R1 switches tabs (no repeat), B exits in 1 press.
+    OL_CHECK(runtime.open_cheat_menu());
+    OL_CHECK(runtime.view() == app::LegacyGameView::cheat_menu);
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::silver);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false, std::nullopt, true));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::silver);  // repeat ignored
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false, std::nullopt, true));
+    OL_CHECK(runtime.view() == app::LegacyGameView::cheat_menu);  // repeat Esc ignored
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.view() == app::LegacyGameView::world);  // B on tab exits immediately
+
+    // 2. Attributes 3-layer: tab -> Down/Enter -> member row (Left/Right no-op, L1/R1 switches member) -> Down -> content.
+    OL_CHECK(runtime.open_cheat_menu());
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // sub_bar (member row)
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);  // Left/Right disabled on member row
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    OL_CHECK(runtime.cheat_menu().selected_member_index() == 1U);  // L1/R1 switches member
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);
+    // B from member row returns to tab layer (still open!), then B again exits.
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.view() == app::LegacyGameView::cheat_menu);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::silver);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    // Enter member row with Enter, enter content first row with Down, move to level row, switch member preserving row!
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));  // sub_bar
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));   // content row 0 (full heal)
+    const auto row0 = runtime.cheat_menu().attr_cursor();
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));   // content row 1 (level)
+    const auto level_row = runtime.cheat_menu().attr_cursor();
+    OL_CHECK(level_row == row0 + 1U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    OL_CHECK(runtime.cheat_menu().selected_member_index() == 1U);
+    OL_CHECK(runtime.cheat_menu().attr_cursor() == level_row);  // preserves row on member switch
+
+    // Unsaved attribute edit: B -> discard confirm -> cancel keeps draft & row; confirm goes to member row (NOT exit!).
+    const auto m1_old_level = runtime.cheat_menu().original_role().level;
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().draft_role().level == m1_old_level + 1);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::none);
+    OL_CHECK(runtime.cheat_menu().has_role_changes());
+    // L1/R1 with unsaved edit triggers discard confirm; confirm completes member switch.
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.view() == app::LegacyGameView::cheat_menu);
+    OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);
+    OL_CHECK(!runtime.cheat_menu().has_role_changes());
+    // Edit again and B -> confirm returns to member row, where L1/R1 switches member (not tabs).
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.view() == app::LegacyGameView::cheat_menu);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::attributes);
+    OL_CHECK(runtime.cheat_menu().selected_member_index() == 1U);
+    // Up from member row returns to tab layer.
+    static_cast<void>(runtime.handle_key(input::legacy_key::up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::silver);
+
+    // 3. Silver 2-layer: tab -> Down enters content row 0; L1/R1 switches tabs & returns to tab; B returns to tab.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime.cheat_menu().silver_cursor() == 0U);
+    // Edit silver -> B asks discard -> confirm returns to tab (NOT exit!).
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().has_silver_changes());
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.view() == app::LegacyGameView::cheat_menu);
+    // Re-enter silver, edit, L1/R1 asks discard -> confirm switches to items tab.
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
+    OL_CHECK(!runtime.cheat_menu().has_silver_changes());
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());  // still on tab layer
+
+    // 4. Items 3-layer: tab -> Down -> category row (Left/Right no-op, L1/R1 switches category) -> Down -> list.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::medicine);
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // content item 0
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // item 2
+    OL_CHECK(runtime.cheat_menu().item_index() == 2U);
+    // L1/R1 in items list jumps to index 0 of new category.
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::medicine);
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_index() == 0U);
+    // Modals block L1/R1 and Esc only closes modal.
+    static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::edit_item_quantity);
+    OL_CHECK(!runtime.gamepad_paging_active());
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::medicine);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::none);
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    // B from list returns to category row.
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    // B from category row returns to tab layer; B again exits.
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.view() == app::LegacyGameView::cheat_menu);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.view() == app::LegacyGameView::world);
+
+    // 5. Empty category returns focus to category row when switched to from content layer.
+    {
+        ui::CheatMenuController empty_cat_menu;
+        empty_cat_menu.open(
+            {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
+            {{0, model::CheatItemCategory::medicine, u8"藥", 1, false, false, false, {}}});
+        static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::page_up));    // magics (tab)
+        static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::page_up));    // items (tab)
+        static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::down));       // sub_bar
+        static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::down));       // content item 0
+        OL_CHECK(!empty_cat_menu.item_on_category_row());
+        // all(0) -> med(1) -> weapon(2, empty)
+        static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::page_down));
+        OL_CHECK(!empty_cat_menu.item_on_category_row());
+        static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::page_down));
+        OL_CHECK(empty_cat_menu.item_category() == model::CheatItemCategory::weapon);
+        OL_CHECK(empty_cat_menu.item_on_category_row());
+        // Down / Enter on empty category stays on category row.
+        static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::down));
+        OL_CHECK(empty_cat_menu.item_on_category_row());
+        static_cast<void>(empty_cat_menu.handle_key(input::legacy_key::enter));
+        OL_CHECK(empty_cat_menu.item_on_category_row());
+    }
+
+        // 7. Single party member: L1/R1 on member row or content does nothing (even with unsaved edit).
+    {
+        ui::CheatMenuController solo;
+        solo.open({{0U, u8"單人"}}, 0U, snap->ranger.roles[0], 0, false, {}, {}, {});
+        static_cast<void>(solo.handle_key(input::legacy_key::down));   // sub_bar
+        OL_CHECK(solo.focus() == ui::CheatMenuFocus::sub_bar);
+        OL_CHECK(solo.l1r1_controls_sub_bar());
+        OL_CHECK(!solo.l1r1_controls_tabs());
+        OL_CHECK(solo.handle_key(input::legacy_key::page_down) == ui::CheatMenuCommand::none);
+        OL_CHECK(solo.tab() == ui::CheatMenuTab::attributes);
+        static_cast<void>(solo.handle_key(input::legacy_key::down));   // content row 0 (full heal)
+        static_cast<void>(solo.handle_key(input::legacy_key::down));   // content row 1 (level)
+        static_cast<void>(solo.handle_key(input::legacy_key::right));  // dirty edit
+        OL_CHECK(solo.has_role_changes());
+        OL_CHECK(solo.handle_key(input::legacy_key::page_down) == ui::CheatMenuCommand::none);
+        OL_CHECK(solo.modal() == ui::CheatMenuModal::none);
+        OL_CHECK(solo.has_role_changes());
+    }
+
+    // 8. Select immediate exit from modal & scene: keeps applied edits, drops unsaved edits, resumes SceneSession.
+    {
+        snap->ranger.header.set_team_member(1U, model::CharacterId{1});
+        auto pos = Access::enter_scene_at_walkable(
+            runtime, 70, openlegend::scene::SceneDirection::down);
+        OL_CHECK(pos.has_value());
+        OL_CHECK(runtime.open_cheat_menu());
+        // Apply silver edit to 777 first (saved in snapshot).
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));  // silver (tab)
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // silver row 0
+        OL_CHECK(runtime.cheat_menu().l1r1_controls_tabs());
+        OL_CHECK(!runtime.cheat_menu().l1r1_controls_sub_bar());
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        const auto applied_silver = app::current_silver(snap->ranger.header);
+        OL_CHECK(applied_silver == 501);
+        // Make another unsaved edit AND open discard modal, then press Select immediate close.
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+        OL_CHECK(runtime.cheat_menu().has_silver_changes());
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+        OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);
+        OL_CHECK(!runtime.gamepad_paging_active());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+        OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::confirm_discard);  // L1/R1 blocked in modal
+        OL_CHECK(runtime.close_cheat_menu_immediate());
+        OL_CHECK(runtime.view() == app::LegacyGameView::scene);
+        OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::none);
+        OL_CHECK(!runtime.cheat_menu().has_pending_changes());
+        OL_CHECK(app::current_silver(snap->ranger.header) == applied_silver);
+        OL_CHECK(runtime.take_clear_cheat_close_movement_states_request());
+        for (int i = 0; i < 8 &&
+             Access::scene_session(runtime)->pending().kind != openlegend::scene::SceneStepKind::stay;
+             ++i) {
+            runtime.advance();
+            static_cast<void>(runtime.render());
+            runtime.finish_presented_tick();
+        }
+        OL_CHECK(Access::scene_session(runtime)->pending().kind == openlegend::scene::SceneStepKind::stay);
+    }
+
+    // 9. Magics tab 3-layer: tab -> member row (L1/R1 switches member) -> content (preserves row).
+    {
+        OL_CHECK(Access::start_world(runtime));
+        auto* ws = Access::mutable_snapshot(runtime);
+        ws->ranger.header.set_team_member(1U, model::CharacterId{1});
+        ws->ranger.roles[0].magic_ids[0] = model::MagicId{1};
+        ws->ranger.roles[0].magic_levels[0] = 0;
+        OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));  // magics (tab)
+        OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::tab);
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // sub_bar
+        OL_CHECK(runtime.cheat_menu().focus() == ui::CheatMenuFocus::sub_bar);
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));    // no-op
+        OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+        OL_CHECK(runtime.cheat_menu().selected_member_index() == 1U);
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+        OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // row 0
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // row 1
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));     // row 2 (slot 0)
+        OL_CHECK(runtime.cheat_menu().magic_cursor() == 2U);
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+        OL_CHECK(runtime.cheat_menu().selected_member_index() == 1U);
+        OL_CHECK(runtime.cheat_menu().magic_cursor() == 2U);
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+        // Open magic_slot_actions -> L1/R1 ignored; open edit_magic_level -> L1/R1 ignored; open picker -> L1/R1 ignored; Select closes cleanly.
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::magic_slot_actions);
+        OL_CHECK(!runtime.gamepad_paging_active());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+        OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::edit_magic_level);
+        OL_CHECK(!runtime.gamepad_paging_active());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+        OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);
+        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+        OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::none);
+        // Replace -> select_magic picker -> L1/R1 ignored -> Select exits cleanly.
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
+        OL_CHECK(runtime.cheat_menu().modal() == ui::CheatMenuModal::select_magic);
+        OL_CHECK(!runtime.gamepad_paging_active());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));
+        OL_CHECK(runtime.cheat_menu().selected_member_index() == 0U);
+        OL_CHECK(runtime.close_cheat_menu_immediate());
+        OL_CHECK(runtime.view() == app::LegacyGameView::world);
+    }
+
+    // 10. All remaining modals ignore L1/R1 and close only 1 layer on Esc.
+    {
+        ui::CheatMenuController m;
+        auto r = snap->ranger.roles[0];
+        r.magic_ids[0] = model::MagicId{1};
+        m.open({{0U, u8"甲"}, {1U, u8"乙"}}, 0U, r, 100, false,
+            {{144, model::CheatItemCategory::heavenly_book, u8"飛狐", 1, false, false, false, {}}},
+            {{1, u8"拳"}, {2, u8"劍"}}, {});
+        // confirm_no_save_backup
+        m.request_no_save_backup_confirmation(ui::CheatMenuAction::full_heal);
+        OL_CHECK(m.modal() == ui::CheatMenuModal::confirm_no_save_backup);
+        OL_CHECK(m.handle_key(input::legacy_key::page_down) == ui::CheatMenuCommand::none);
+        OL_CHECK(m.tab() == ui::CheatMenuTab::attributes);
+        OL_CHECK(m.handle_key(input::legacy_key::escape) == ui::CheatMenuCommand::none);
+        OL_CHECK(m.modal() == ui::CheatMenuModal::none);
+        // confirm_action (full_heal)
+        static_cast<void>(m.handle_key(input::legacy_key::down));
+        static_cast<void>(m.handle_key(input::legacy_key::down));
+        static_cast<void>(m.handle_key(input::legacy_key::enter));
+        OL_CHECK(m.modal() == ui::CheatMenuModal::confirm_action);
+        static_cast<void>(m.handle_key(input::legacy_key::page_down));
+        OL_CHECK(m.selected_member_index() == 0U);
+        static_cast<void>(m.handle_key(input::legacy_key::escape));
+        OL_CHECK(m.modal() == ui::CheatMenuModal::none);
+        OL_CHECK(m.focus() == ui::CheatMenuFocus::content);
+        // confirm_story_item
+        static_cast<void>(m.handle_key(input::legacy_key::escape));  // sub_bar
+        static_cast<void>(m.handle_key(input::legacy_key::escape));  // tab
+        static_cast<void>(m.handle_key(input::legacy_key::page_up)); // magics
+        static_cast<void>(m.handle_key(input::legacy_key::page_up)); // items
+        static_cast<void>(m.handle_key(input::legacy_key::down));    // sub_bar
+        static_cast<void>(m.handle_key(input::legacy_key::down));    // item 0
+        static_cast<void>(m.handle_key(input::legacy_key::enter));   // edit_item_quantity
+        static_cast<void>(m.handle_key(input::legacy_key::right));
+        static_cast<void>(m.handle_key(input::legacy_key::enter));   // confirm_story_item
+        OL_CHECK(m.modal() == ui::CheatMenuModal::confirm_story_item);
+        static_cast<void>(m.handle_key(input::legacy_key::page_down));
+        OL_CHECK(m.item_category() == model::CheatItemCategory::all);
+        static_cast<void>(m.handle_key(input::legacy_key::escape));
+        OL_CHECK(m.modal() == ui::CheatMenuModal::none);
+        OL_CHECK(m.focus() == ui::CheatMenuFocus::content);
+    }
+}
+
+void capture_cheat_nav_screenshots_if_requested(const std::filesystem::path& data_root) {
+    const char* out_env = std::getenv("OPENLEGEND_CHEAT_NAV_SCREENSHOT_DIR");
+    if (out_env == nullptr || out_env[0] == '\0') {
+        return;
+    }
+    const std::filesystem::path out_dir{out_env};
+    std::filesystem::create_directories(out_dir);
+    TempDir tmp("openlegend_cheat_nav_shots");
+    const auto save_dir = tmp.path / "save";
+    std::filesystem::create_directories(save_dir);
+
+    for (const auto& preset : render::display_resolution_presets()) {
+        const app::GameResolution res{preset.width, preset.height};
+        const std::string tag = std::to_string(res.width) + "x" + std::to_string(res.height);
+        app::LegacyGameRuntime runtime{data_root, save_dir, 4242U, res};
+        OL_CHECK(runtime.valid());
+        runtime.set_gamepad_prompt_mode(true, false);
+        Access::load_new_game_snapshot(runtime);
+        OL_CHECK(Access::start_world(runtime));
+        auto* snap = Access::mutable_snapshot(runtime);
+        snap->ranger.header.set_team_member(1U, model::CharacterId{1});
+        snap->ranger.header.set_team_member(2U, model::CharacterId{2});
+        snap->ranger.header.set_inventory(0U, model::ItemId{174}, 1234);
+        snap->ranger.roles[0].magic_ids[0] = model::MagicId{1};
+        snap->ranger.roles[0].magic_levels[0] = 200;
+
+        OL_CHECK(runtime.open_cheat_menu());
+        write_composited_ppm(out_dir / (tag + "_attrs_layer1_tab.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        write_composited_ppm(out_dir / (tag + "_attrs_layer2_subbar.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        write_composited_ppm(out_dir / (tag + "_attrs_layer3_content.ppm"), runtime, res);
+
+        OL_CHECK(runtime.close_cheat_menu_immediate());
+        OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_down, false, false));  // silver
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // content
+        write_composited_ppm(out_dir / (tag + "_silver_layer3_content.ppm"), runtime, res);
+
+        OL_CHECK(runtime.close_cheat_menu_immediate());
+        OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));    // magics
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // sub_bar
+        write_composited_ppm(out_dir / (tag + "_magics_layer2_subbar.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // content row 0
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // row 1
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // row 2
+        write_composited_ppm(out_dir / (tag + "_magics_layer3_content.ppm"), runtime, res);
+
+        OL_CHECK(runtime.close_cheat_menu_immediate());
+        OL_CHECK(runtime.open_cheat_menu());
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));    // magics
+        static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));    // items
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // sub_bar
+        write_composited_ppm(out_dir / (tag + "_items_layer2_subbar.ppm"), runtime, res);
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));       // content item 0
+        write_composited_ppm(out_dir / (tag + "_items_layer3_content.ppm"), runtime, res);
+        OL_CHECK(runtime.close_cheat_menu_immediate());
+    }
+}
+
 void capture_phase4b2_screenshots_if_requested(const std::filesystem::path& data_root) {
     const char* out_env = std::getenv("OPENLEGEND_PHASE4B2_SCREENSHOT_DIR");
     if (out_env == nullptr || out_env[0] == '\0') {
@@ -2567,9 +2999,10 @@ void capture_phase4b2_screenshots_if_requested(const std::filesystem::path& data
         static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
         OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::magics);
         // Move to slot 1 so rows show actions + learned magics cleanly.
-        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
-        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
-        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // sub_bar
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // row 0
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // row 1
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));  // row 2 (slot 1)
         write_composited_ppm(out_dir / (tag + "_cheat_magics_tab.ppm"), runtime, res);
 
         // Slot actions modal.
@@ -2595,8 +3028,7 @@ void capture_phase4b2_screenshots_if_requested(const std::filesystem::path& data
         static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
         static_cast<void>(runtime.handle_key(input::legacy_key::enter, false, false));
         write_composited_ppm(out_dir / (tag + "_cheat_magics_full_warn.ppm"), runtime, res);
-        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
-        static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+        OL_CHECK(runtime.close_cheat_menu_immediate());
     }
 }
 
@@ -2616,7 +3048,9 @@ int main() {
     test_practice_fill_rules_and_limits(data_root);
     test_magic_menu_ui_flows_and_picker_rules(data_root);
     test_magic_save_roundtrip_legacy_and_ngplus(data_root);
+    test_cheat_menu_three_layer_navigation_and_select(data_root);
     capture_screenshots_if_requested(data_root);
     capture_phase4b2_screenshots_if_requested(data_root);
+    capture_cheat_nav_screenshots_if_requested(data_root);
     return openlegend::test::failures == 0 ? 0 : 1;
 }
