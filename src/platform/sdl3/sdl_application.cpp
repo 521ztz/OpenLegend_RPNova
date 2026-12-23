@@ -281,6 +281,12 @@ NODISCARD int validate_runtime_configuration(
             app::input_configuration_status_message(configuration.input.status),
             configuration.input.detail);
     }
+    if (configuration.gamepad.status != app::GamepadConfigurationStatus::ready) {
+        report_application_error(
+            "gamepad configuration",
+            app::gamepad_configuration_status_message(configuration.gamepad.status),
+            configuration.gamepad.detail);
+    }
     if (configuration.timing.status != app::TimingConfigurationStatus::ready) {
         report_application_error(
             "timing configuration",
@@ -362,6 +368,20 @@ void log_resolved_configuration(
         " fade_frame_delay_us=" +
         std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(
             configuration.timing.fade_frame_delay).count()));
+    diagnostics::log_info(
+        "gamepad wall_slide=" +
+        std::string{configuration.gamepad.values.wall_slide_enabled ? "true" : "false"} +
+        " dpad_mode=" +
+        std::string{
+            configuration.gamepad.values.dpad_mode == input::DpadMode::isometric_8way
+                ? "isometric_8way"
+                : "legacy_4way"} +
+        " swap_ab=" +
+        std::string{configuration.gamepad.values.swap_ab ? "true" : "false"} +
+        " locks=" +
+        std::to_string(static_cast<int>(configuration.gamepad.locks.wall_slide)) + "," +
+        std::to_string(static_cast<int>(configuration.gamepad.locks.dpad_mode)) + "," +
+        std::to_string(static_cast<int>(configuration.gamepad.locks.swap_ab)));
 }
 
 void save_window_state(
@@ -541,6 +561,8 @@ int run_sdl_application(
         loop_settings.save_slot_mod_key = configuration.saves.mod_key;
         loop_settings.world_map_keys = configuration.input.world_map_keys;
         loop_settings.mod_configuration = configuration.paths.mod.path;
+        loop_settings.gamepad_settings = configuration.gamepad.values;
+        loop_settings.gamepad_settings_locks = configuration.gamepad.locks;
         loop_settings.build_version_label = build_version_label;
         loop_result = run_legacy_runtime_loop(platform, loop_settings);
         if (loop_result.status != 0) {

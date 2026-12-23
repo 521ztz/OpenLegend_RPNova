@@ -79,6 +79,8 @@ private:
 
     NODISCARD input::YesNoPromptMode current_prompt_mode() const noexcept;
 
+    void sync_gamepad_settings() noexcept;
+
     void sync_gamepad_prompt_state(
         std::chrono::steady_clock::time_point now,
         input::KeyRepeatController* key_repeat = nullptr) noexcept;

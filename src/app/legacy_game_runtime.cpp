@@ -282,6 +282,7 @@ NODISCARD std::string_view view_name(const LegacyGameView view) noexcept {
     case LegacyGameView::scene: return "scene";
     case LegacyGameView::battle: return "battle";
     case LegacyGameView::game_menu: return "game_menu";
+    case LegacyGameView::settings: return "settings";
     case LegacyGameView::error: return "error";
     case LegacyGameView::exited: return "exited";
     }
@@ -958,6 +959,10 @@ void LegacyGameRuntime::start_scene_motion(
     }
 
     handle_scene_result(scene_session_->finish_tick_move(plan));
+    if (deferred_motion_command_ == DeferredMotionCommand::settings_menu &&
+        view_ == LegacyGameView::scene && scene_loop_uses_key_states()) {
+        static_cast<void>(apply_deferred_motion_input());
+    }
 }
 
 bool LegacyGameRuntime::start_camera_pan_motion() {
@@ -1084,6 +1089,10 @@ void LegacyGameRuntime::finish_completed_motion_tick() {
         } else if (
             scene_session_->pending().kind != scene::SceneStepKind::stay ||
             !world_or_scene_input_active()) {
+            if (deferred_motion_command_ == DeferredMotionCommand::settings_menu &&
+                !scene_session_->loop_present_pending()) {
+                deferred_motion_command_ = DeferredMotionCommand::none;
+            }
             world_step_processed_ = false;
             return;
         } else {
@@ -1144,6 +1153,8 @@ bool LegacyGameRuntime::apply_deferred_motion_input() {
         return true;
     case DeferredMotionCommand::quick_status_items:
         return toggle_quick_status_items();
+    case DeferredMotionCommand::settings_menu:
+        return toggle_settings_menu();
     }
     return false;
 }
@@ -1452,6 +1463,95 @@ bool LegacyGameRuntime::toggle_quick_status_items() {
     return false;
 }
 
+void LegacyGameRuntime::configure_gamepad_settings(
+    const input::GamepadSettings& settings,
+    const input::GamepadSettingsLocks& locks,
+    std::filesystem::path program_configuration_path) {
+    settings_menu_.set_values(settings);
+    settings_menu_.set_locks(locks);
+    settings_menu_.set_save_error(false);
+    settings_configuration_path_ = std::move(program_configuration_path);
+}
+
+bool LegacyGameRuntime::can_open_settings_menu_from_current_state() const noexcept {
+    if (translated_key_input_blocked() || pending_io_ != PendingIo::none ||
+        world_minimap_open_ || awaiting_yes_no() || scene_death_menu_active_ ||
+        world_menu_item_event_active_ || scene_motion_scripted_ ||
+        scene_motion_camera_pan_) {
+        return false;
+    }
+    if (view_ == LegacyGameView::title) {
+        return title_menu_.screen() == ui::TitleScreen::main &&
+            scene_effect_kind_ == SceneEffectKind::none;
+    }
+    if (view_ == LegacyGameView::world) {
+        return world_or_scene_input_active() &&
+            scene_effect_kind_ == SceneEffectKind::none;
+    }
+    if (view_ == LegacyGameView::scene && world_or_scene_input_active()) {
+        if (authoritative_motion_.active() || motion_tick_completed_) {
+            return scene_session_->pending().kind == scene::SceneStepKind::stay ||
+                scene_session_->loop_present_pending() ||
+                scene_motion_endpoint_waiting_;
+        }
+        return scene_effect_kind_ == SceneEffectKind::none &&
+            scene_loop_uses_key_states();
+    }
+    return false;
+}
+
+bool LegacyGameRuntime::can_open_settings_menu() const noexcept {
+    return view_ == LegacyGameView::settings || can_open_settings_menu_from_current_state();
+}
+
+void LegacyGameRuntime::close_settings_menu() {
+    const auto target = settings_return_view_;
+    set_view(target, "close settings menu");
+    if (target == LegacyGameView::scene && scene_session_ != nullptr &&
+        scene_session_->pending().kind == scene::SceneStepKind::open_ui) {
+        handle_scene_result(scene_session_->resume(scene::SceneResponse::acknowledge));
+    }
+}
+
+bool LegacyGameRuntime::toggle_settings_menu() {
+    if (view_ == LegacyGameView::settings) {
+        close_settings_menu();
+        return true;
+    }
+    if (!can_open_settings_menu_from_current_state()) {
+        return false;
+    }
+    if ((view_ == LegacyGameView::world || view_ == LegacyGameView::scene) &&
+        (authoritative_motion_.active() || motion_tick_completed_ ||
+         (view_ == LegacyGameView::scene && scene_direction_input_.has_value()))) {
+        deferred_motion_command_ = DeferredMotionCommand::settings_menu;
+        queued_motion_direction_.reset();
+        return true;
+    }
+    if (view_ == LegacyGameView::title) {
+        settings_return_view_ = LegacyGameView::title;
+        settings_menu_.open();
+        set_view(LegacyGameView::settings, "open settings from title");
+        return true;
+    }
+    if (view_ == LegacyGameView::world && world_session_ != nullptr) {
+        world_step_processed_ = true;
+        world_session_->prepare_game_menu_frame();
+        settings_return_view_ = LegacyGameView::world;
+        settings_menu_.open();
+        set_view(LegacyGameView::settings, "open settings from world");
+        return true;
+    }
+    if (view_ == LegacyGameView::scene && scene_session_ != nullptr) {
+        opening_settings_from_scene_ = true;
+        handle_scene_result(scene_session_->tick(
+            std::nullopt, false, true, false));
+        opening_settings_from_scene_ = false;
+        return view_ == LegacyGameView::settings;
+    }
+    return false;
+}
+
 void LegacyGameRuntime::set_yes_no_prompt_style(
     const text::YesNoPromptStyle style) noexcept {
     yes_no_prompt_style_ = style;
@@ -1511,6 +1611,9 @@ LegacyGameRuntime::direction_repeat_context() const noexcept {
             (motion_tick_completed_ && scene_motion_endpoint_waiting_)) {
             return DirectionRepeatContext::movement;
         }
+    }
+    if (view_ == LegacyGameView::settings) {
+        return DirectionRepeatContext::menu;
     }
     if (view_ == LegacyGameView::title) {
         const auto screen = title_menu_.screen();
@@ -1672,6 +1775,10 @@ void LegacyGameRuntime::advance(const std::uint32_t bios_tick) {
         } else {
             handle_scene_result(scene_session_->tick(
                 direction, interact_requested, ui_requested, skip_player_idle));
+            if (deferred_motion_command_ == DeferredMotionCommand::settings_menu &&
+                view_ == LegacyGameView::scene && scene_loop_uses_key_states()) {
+                static_cast<void>(apply_deferred_motion_input());
+            }
         }
     } else {
         scene_direction_input_.reset();
@@ -2390,6 +2497,32 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
         }
         break;
     }
+    case LegacyGameView::settings: {
+        key_state_reset = menu_key_state_reset(translated_key);
+        const auto command = settings_menu_.handle_key(translated_key);
+        if (command == ui::SettingsMenuCommand::close) {
+            close_settings_menu();
+        } else if (command == ui::SettingsMenuCommand::changed) {
+            if (yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard) {
+                set_gamepad_prompt_mode(true, settings_menu_.values().swap_ab);
+            }
+            if (!settings_configuration_path_.empty()) {
+                std::string detail;
+                if (!save_gamepad_configuration(
+                        settings_configuration_path_,
+                        settings_menu_.values(),
+                        settings_menu_.locks(),
+                        detail)) {
+                    settings_menu_.set_save_error(true);
+                    diagnostics::log_warning(
+                        "unable to save gamepad settings: " + detail);
+                } else {
+                    settings_menu_.set_save_error(false);
+                }
+            }
+        }
+        break;
+    }
     case LegacyGameView::error:
     case LegacyGameView::exited:
         break;
@@ -2686,6 +2819,14 @@ bool LegacyGameRuntime::render() {
         }
         return true;
     }
+    case LegacyGameView::settings:
+        if (settings_return_view_ == LegacyGameView::title) {
+            return render_title_view();
+        }
+        if (settings_return_view_ == LegacyGameView::scene) {
+            return scene_session_ != nullptr && scene_session_->render(framebuffer_);
+        }
+        return world_session_ != nullptr && world_session_->render(framebuffer_);
     case LegacyGameView::error: {
         bool base_rendered = false;
         if (error_return_view_ == LegacyGameView::title) {
@@ -3098,6 +3239,14 @@ bool LegacyGameRuntime::render_modern_ui_view(
             }
         }
         return true;
+    case LegacyGameView::settings:
+        return settings_menu_renderer_.render(
+            settings_menu_,
+            build_version_label_,
+            yes_no_prompt_style_,
+            palette,
+            modern_ui_renderer_,
+            framebuffer);
     case LegacyGameView::name_entry:
     case LegacyGameView::attributes:
     case LegacyGameView::error:
@@ -3754,6 +3903,13 @@ void LegacyGameRuntime::handle_scene_result(const scene::SceneStepResult& result
         begin_scene_effect(SceneEffectKind::fade_to_black, result.wait_ticks);
         break;
     case scene::SceneStepKind::open_ui: {
+        if (opening_settings_from_scene_) {
+            opening_settings_from_scene_ = false;
+            settings_return_view_ = LegacyGameView::scene;
+            settings_menu_.open();
+            set_view(LegacyGameView::settings, "open settings from scene");
+            break;
+        }
         update_menu_counts();
         const auto return_view = world_menu_item_event_active_
             ? LegacyGameView::world

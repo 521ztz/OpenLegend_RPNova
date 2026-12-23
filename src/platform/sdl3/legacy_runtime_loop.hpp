@@ -9,6 +9,7 @@
 
 #include "openlegend/attributes.hpp"
 #include "openlegend/app/runtime_configuration.hpp"
+#include "openlegend/input/gamepad_settings.hpp"
 #include "openlegend/input/isometric_move_controller.hpp"
 #include "openlegend/input/name_input_method.hpp"
 #include "openlegend/model/new_game_plus_configuration.hpp"
@@ -36,9 +37,8 @@ struct LegacyRuntimeLoopSettings {
     std::vector<std::uint8_t> world_map_keys{static_cast<std::uint8_t>('M'), 0x09U};
     // [paths] mod；未配置时使用程序内置的原版设定。
     std::optional<std::filesystem::path> mod_configuration{};
-    bool swap_ab{};
-    bool wall_slide_enabled{true};
-    input::DpadMode dpad_mode{input::DpadMode::legacy_4way};
+    input::GamepadSettings gamepad_settings{};
+    input::GamepadSettingsLocks gamepad_settings_locks{};
     std::string build_version_label{};
 };
 

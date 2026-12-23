@@ -68,6 +68,7 @@ NODISCARD constexpr std::string_view game_view_name(
     case app::LegacyGameView::scene: return "scene";
     case app::LegacyGameView::battle: return "battle";
     case app::LegacyGameView::game_menu: return "game_menu";
+    case app::LegacyGameView::settings: return "settings";
     case app::LegacyGameView::error: return "error";
     case app::LegacyGameView::exited: return "exited";
     }
@@ -280,6 +281,10 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
             }
         }
         game.set_world_minimap_keys(settings.world_map_keys);
+        game.configure_gamepad_settings(
+            settings.gamepad_settings,
+            settings.gamepad_settings_locks,
+            settings.program_configuration_path);
         game.set_build_version_label(settings.build_version_label);
         const bool native_motion_enabled =
             settings.movement_step_duration > std::chrono::nanoseconds::zero();
@@ -293,9 +298,9 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
         LegacyInputCoordinator input_coordinator{
             game,
             initial_using_gamepad,
-            settings.swap_ab,
-            settings.wall_slide_enabled,
-            settings.dpad_mode};
+            settings.gamepad_settings.swap_ab,
+            settings.gamepad_settings.wall_slide_enabled,
+            settings.gamepad_settings.dpad_mode};
         input::KeyRepeatController key_repeat{
             settings.movement_repeat_delay,
             settings.menu_repeat_delay,

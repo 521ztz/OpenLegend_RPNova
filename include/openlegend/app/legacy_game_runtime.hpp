@@ -16,6 +16,7 @@
 #include "openlegend/attributes.hpp"
 #include "openlegend/app/runtime_configuration.hpp"
 #include "openlegend/battle/battle_session.hpp"
+#include "openlegend/input/gamepad_settings.hpp"
 #include "openlegend/input/isometric_move_controller.hpp"
 #include "openlegend/model/runtime_snapshot.hpp"
 #include "openlegend/motion/authoritative_motion.hpp"
@@ -39,6 +40,8 @@
 #include "openlegend/ui/new_game_name_editor.hpp"
 #include "openlegend/ui/modern_ui_renderer.hpp"
 #include "openlegend/ui/save_list_renderer.hpp"
+#include "openlegend/ui/settings_menu.hpp"
+#include "openlegend/ui/settings_menu_renderer.hpp"
 #include "openlegend/ui/title_menu.hpp"
 #include "openlegend/world/world_map.hpp"
 
@@ -115,6 +118,7 @@ enum class LegacyGameView {
     scene,
     battle,
     game_menu,
+    settings,
     error,
     exited,
 };
@@ -324,6 +328,27 @@ public:
 
     bool toggle_quick_status_items();
 
+    void configure_gamepad_settings(
+        const input::GamepadSettings& settings,
+        const input::GamepadSettingsLocks& locks,
+        std::filesystem::path program_configuration_path);
+
+    NODISCARD const input::GamepadSettings& gamepad_settings() const noexcept {
+        return settings_menu_.values();
+    }
+
+    NODISCARD const input::GamepadSettingsLocks& gamepad_settings_locks() const noexcept {
+        return settings_menu_.locks();
+    }
+
+    NODISCARD bool settings_save_failed() const noexcept {
+        return settings_menu_.save_error();
+    }
+
+    NODISCARD bool can_open_settings_menu() const noexcept;
+
+    bool toggle_settings_menu();
+
     void set_yes_no_prompt_style(text::YesNoPromptStyle style) noexcept;
 
     NODISCARD text::YesNoPromptStyle yes_no_prompt_style() const noexcept {
@@ -481,6 +506,7 @@ private:
         scene_ui,
         scene_weather_disable,
         quick_status_items,
+        settings_menu,
     };
 
     NODISCARD bool translated_key_input_blocked() const noexcept;
@@ -504,6 +530,10 @@ private:
         const world::WorldStepResult& result);
 
     void open_world_menu();
+
+    void close_settings_menu();
+
+    NODISCARD bool can_open_settings_menu_from_current_state() const noexcept;
 
     NODISCARD bool world_or_scene_input_active() const noexcept;
 
@@ -650,6 +680,8 @@ private:
     ui::TitleMenuController title_menu_;
     std::unique_ptr<ui::TitleMenuRenderer> title_renderer_;
     ui::GameMenuController game_menu_;
+    ui::SettingsMenuController settings_menu_;
+    ui::SettingsMenuRenderer settings_menu_renderer_;
     ui::DeathMenuController death_menu_;
     std::array<ui::SaveListEntry, ui::kSaveListPageSize> save_list_entries_{};
     std::unique_ptr<battle::BattleRenderer> game_menu_status_renderer_;
@@ -685,6 +717,7 @@ private:
     std::int16_t legacy_battle_magic_slot_{};
     LegacyGameView view_{LegacyGameView::title};
     LegacyGameView menu_return_view_{LegacyGameView::world};
+    LegacyGameView settings_return_view_{LegacyGameView::title};
     LegacyGameView error_return_view_{LegacyGameView::title};
     PendingIo pending_io_{PendingIo::none};
     bool pending_io_wait_presented_{};
@@ -735,6 +768,7 @@ private:
     std::optional<std::int16_t> scene_leave_event_script_id_;
     bool leave_protagonist_notice_pending_{};
     bool world_menu_item_event_active_{};
+    bool opening_settings_from_scene_{};
     bool scene_interact_requested_{};
     bool scene_ui_requested_{};
     bool scene_idle_skip_requested_{};
@@ -747,6 +781,7 @@ private:
     bool clear_scene_exit_key_states_requested_{};
     std::optional<std::uint16_t> last_save_slot_;
     std::filesystem::path save_slot_configuration_path_;
+    std::filesystem::path settings_configuration_path_;
     std::string save_slot_mod_key_;
     bool ending_complete_{};
     bool fade_music_on_exit_{};

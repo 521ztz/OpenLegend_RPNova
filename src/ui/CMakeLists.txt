@@ -9,6 +9,8 @@ add_library(
         new_game_attributes.cpp
         new_game_name_editor.cpp
         save_list_renderer.cpp
+        settings_menu.cpp
+        settings_menu_renderer.cpp
         title_menu.cpp
 )
 target_include_directories(

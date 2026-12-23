@@ -59,9 +59,17 @@ input::YesNoPromptMode LegacyInputCoordinator::current_prompt_mode() const noexc
     return input::YesNoPromptMode::none;
 }
 
+void LegacyInputCoordinator::sync_gamepad_settings() noexcept {
+    const auto& settings = game_.gamepad_settings();
+    isometric_move_.set_wall_slide_enabled(settings.wall_slide_enabled);
+    isometric_move_.set_dpad_mode(settings.dpad_mode);
+    gamepad_yes_no_.set_swap_ab(settings.swap_ab);
+}
+
 void LegacyInputCoordinator::sync_gamepad_prompt_state(
     const std::chrono::steady_clock::time_point now,
     input::KeyRepeatController* key_repeat) noexcept {
+    sync_gamepad_settings();
     const auto prompt_mode = current_prompt_mode();
     const bool walking =
         game_.gamepad_walking_context() && prompt_mode == input::YesNoPromptMode::none;
@@ -163,7 +171,10 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
             static_cast<void>(game_.toggle_quick_status_items());
             break;
         case input::GamepadSpecialAction::open_settings_menu:
-            diagnostics::log_info("gamepad start pressed (settings menu hook)");
+            diagnostics::log_info(
+                "gamepad start pressed view=" +
+                std::to_string(static_cast<int>(game_.view())) +
+                " toggled=" + (game_.toggle_settings_menu() ? "true" : "false"));
             break;
         case input::GamepadSpecialAction::open_cheat_menu:
             diagnostics::log_info("gamepad select long-press triggered (cheat menu hook)");
@@ -201,6 +212,7 @@ void LegacyInputCoordinator::dispatch_gamepad_actions(
 bool LegacyInputCoordinator::waits_for_menu_input() const noexcept {
     if (game_.view() == app::LegacyGameView::title ||
         game_.view() == app::LegacyGameView::game_menu ||
+        game_.view() == app::LegacyGameView::settings ||
         game_.battle_menu_uses_key_states() ||
         game_.death_menu_accepts_input()) {
         return true;
@@ -574,6 +586,11 @@ void LegacyInputCoordinator::dispatch_key_down(
 
     // 世界小地图打开时长按缩放键连续缩放：原版键盘只在由松开变按下时产生按键，
     // 系统重复事件先按松开处理再重新按下。
+    if (repeat && game_.view() == app::LegacyGameView::settings &&
+        (key == compat::HostKey::left || key == compat::HostKey::right ||
+         key == compat::HostKey::keypad_4 || key == compat::HostKey::keypad_6)) {
+        return;
+    }
     if (repeat && game_.world_minimap_open() &&
         (key == compat::HostKey::minus || key == compat::HostKey::equals ||
          key == compat::HostKey::keypad_minus || key == compat::HostKey::keypad_plus)) {
