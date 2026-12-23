@@ -102,6 +102,18 @@ public:
         return active_sector_;
     }
 
+    NODISCARD std::uint8_t alternation_index() const noexcept {
+        return alternation_index_;
+    }
+
+    NODISCARD bool last_step_slid() const noexcept {
+        return last_step_slid_;
+    }
+
+    NODISCARD static float stick_angle_degrees(float x, float y) noexcept;
+
+    NODISCARD static ScreenSector raw_sector_for_stick(float x, float y) noexcept;
+
     NODISCARD std::optional<GridDirection> active_menu_direction() const noexcept {
         return active_menu_direction_;
     }
@@ -123,6 +135,7 @@ public:
         if (const auto single = diagonal_direction(active_sector_);
             single.has_value()) {
             const auto result = std::forward<ProbeFn>(probe)(*single);
+            last_step_slid_ = false;
             return result == MoveProbeResult::walkable
                 ? MoveDecision{MoveAction::step, *single, false}
                 : MoveDecision{MoveAction::face_only, *single, false};
@@ -133,20 +146,25 @@ public:
         const auto primary_probe = probe(primary);
         if (primary_probe == MoveProbeResult::walkable) {
             alternation_index_ ^= 1U;
+            last_step_slid_ = false;
             return MoveDecision{MoveAction::step, primary, false};
         }
         if (primary_probe == MoveProbeResult::blocked_object ||
             !wall_slide_enabled_) {
+            last_step_slid_ = false;
             return MoveDecision{MoveAction::face_only, primary, false};
         }
         const auto secondary_probe = probe(secondary);
         if (secondary_probe == MoveProbeResult::walkable) {
             // Keep alternation_index_ unchanged so primary is retried once past the wall.
+            last_step_slid_ = true;
             return MoveDecision{MoveAction::step, secondary, true};
         }
         if (secondary_probe == MoveProbeResult::blocked_object) {
+            last_step_slid_ = false;
             return MoveDecision{MoveAction::face_only, secondary, false};
         }
+        last_step_slid_ = false;
         return MoveDecision{MoveAction::face_only, primary, false};
     }
 
@@ -166,6 +184,7 @@ private:
     ScreenSector active_sector_{ScreenSector::none};
     std::optional<GridDirection> active_menu_direction_;
     std::uint8_t alternation_index_{};
+    bool last_step_slid_{};
 };
 
 }  // namespace openlegend::input

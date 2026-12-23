@@ -163,6 +163,51 @@ void LegacyInputCoordinator::sync_stick_input(
     }
 }
 
+void LegacyInputCoordinator::log_stick_step_diagnostics(
+    const std::chrono::steady_clock::time_point now,
+    const std::uint8_t alt_before,
+    const bool slid,
+    const std::optional<input::GridDirection> queued_before,
+    const std::optional<input::GridDirection> dispatched_dir,
+    const std::pair<int, int> start_pos,
+    const std::pair<int, int> end_pos,
+    const input::KeyRepeatController* const key_repeat) const {
+    const auto dir_name = [](const std::optional<input::GridDirection> d) -> std::string_view {
+        if (!d.has_value()) {
+            return "none";
+        }
+        switch (*d) {
+        case input::GridDirection::up: return "up";
+        case input::GridDirection::right: return "right";
+        case input::GridDirection::left: return "left";
+        case input::GridDirection::down: return "down";
+        }
+        return "unknown";
+    };
+    const auto t_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        now.time_since_epoch()).count();
+    const auto angle = input::IsometricMoveController::stick_angle_degrees(
+        left_stick_x_, left_stick_y_);
+    const auto raw_sector = input::IsometricMoveController::raw_sector_for_stick(
+        left_stick_x_, left_stick_y_);
+    diagnostics::log_info(
+        "stick_step t_ms=" + std::to_string(t_ms) +
+        " raw=" + std::to_string(raw_left_stick_x_) + "," +
+        std::to_string(raw_left_stick_y_) +
+        " angle=" + std::to_string(angle) +
+        " raw_sector=" + std::to_string(static_cast<int>(raw_sector)) +
+        " active_sector=" + std::to_string(static_cast<int>(isometric_move_.active_sector())) +
+        " alt=" + std::to_string(alt_before) + "->" +
+        std::to_string(isometric_move_.alternation_index()) +
+        " slid=" + (slid ? "1" : "0") +
+        " queued=" + std::string{dir_name(queued_before)} +
+        " repeat_held=" +
+        (key_repeat != nullptr ? key_repeat->held_movement_keys_summary() : std::string{"n/a"}) +
+        " dir=" + std::string{dir_name(dispatched_dir)} +
+        " start=" + std::to_string(start_pos.first) + "," + std::to_string(start_pos.second) +
+        " end=" + std::to_string(end_pos.first) + "," + std::to_string(end_pos.second));
+}
+
 void LegacyInputCoordinator::dispatch_gamepad_special_actions(
     const std::vector<input::GamepadSpecialAction>& actions) {
     for (const auto action : actions) {
@@ -253,8 +298,10 @@ void LegacyInputCoordinator::process_host_events(
             const float normalized = std::clamp(
                 static_cast<float>(event.axis_value) / 32767.0f, -1.0f, 1.0f);
             if (event.gamepad_axis == compat::GamepadAxis::left_x) {
+                raw_left_stick_x_ = event.axis_value;
                 left_stick_x_ = normalized;
             } else if (event.gamepad_axis == compat::GamepadAxis::left_y) {
+                raw_left_stick_y_ = event.axis_value;
                 left_stick_y_ = normalized;
             }
             if (std::hypot(left_stick_x_, left_stick_y_) >=
@@ -408,6 +455,9 @@ void LegacyInputCoordinator::apply_game_input(const SdlRuntimePlatform& platform
                isometric_move_.active_sector() != input::ScreenSector::none &&
                game_.ready_for_movement_step()) {
         std::optional<input::GridDirection> iso_direction;
+        const auto alt_before = isometric_move_.alternation_index();
+        const auto queued_before = game_.queued_movement_direction();
+        const auto start_pos = game_.current_map_position();
         const auto decision = isometric_move_.resolve_step(
             [this](const input::GridDirection dir) {
                 return game_.probe_movement_step(dir);
@@ -428,6 +478,17 @@ void LegacyInputCoordinator::apply_game_input(const SdlRuntimePlatform& platform
             iso_down,
             iso_right,
             keyboard_.edge(input::legacy_key::escape));
+        if (stick_diagnostics_enabled_ && iso_direction.has_value()) {
+            log_stick_step_diagnostics(
+                now,
+                alt_before,
+                decision.slid,
+                queued_before,
+                iso_direction,
+                start_pos,
+                game_.current_map_position(),
+                nullptr);
+        }
         if (directional_input_consumed && !iso_direction.has_value() &&
             keyboard_.edge(input::legacy_key::escape)) {
             keyboard_.consume_edge(input::legacy_key::escape);

@@ -72,6 +72,8 @@ public:
     NODISCARD bool is_gamepad_button_down(
         compat::GamepadButton button) const noexcept;
 
+    NODISCARD std::pair<std::int16_t, std::int16_t> left_stick_raw() const noexcept;
+
     NODISCARD bool poll_event(compat::HostEvent& event) override;
 
     NODISCARD bool synchronize_name_text_input(

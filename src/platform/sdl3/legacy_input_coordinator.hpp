@@ -39,6 +39,10 @@ public:
         isometric_move_.set_dpad_mode(mode);
     }
 
+    void set_stick_diagnostics_enabled(bool enabled) noexcept {
+        stick_diagnostics_enabled_ = enabled;
+    }
+
     NODISCARD std::optional<std::chrono::nanoseconds> time_until_gamepad_hold(
         std::chrono::steady_clock::time_point now) const noexcept {
         return gamepad_yes_no_.time_until_hold_complete(now);
@@ -111,11 +115,24 @@ private:
     void dispatch_gamepad_special_actions(
         const std::vector<input::GamepadSpecialAction>& actions);
 
+    void log_stick_step_diagnostics(
+        std::chrono::steady_clock::time_point now,
+        std::uint8_t alt_before,
+        bool slid,
+        std::optional<input::GridDirection> queued_before,
+        std::optional<input::GridDirection> dispatched_dir,
+        std::pair<int, int> start_pos,
+        std::pair<int, int> end_pos,
+        const input::KeyRepeatController* key_repeat) const;
+
     app::LegacyGameRuntime& game_;
     input::LegacyKeyboard keyboard_;
     input::GamepadYesNoController gamepad_yes_no_;
     input::IsometricMoveController isometric_move_;
     bool using_gamepad_{};
+    bool stick_diagnostics_enabled_{false};
+    std::int16_t raw_left_stick_x_{};
+    std::int16_t raw_left_stick_y_{};
     float left_stick_x_{};
     float left_stick_y_{};
     compat::HostKey active_stick_menu_key_{compat::HostKey::unknown};

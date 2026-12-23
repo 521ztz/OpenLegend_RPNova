@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include "openlegend/attributes.hpp"
 #include "openlegend/compat/runtime_platform.hpp"
@@ -50,6 +51,8 @@ public:
         TimePoint now) const noexcept;
 
     void defer_movement_repeat(TimePoint now) noexcept;
+
+    NODISCARD std::string held_movement_keys_summary() const;
 
 private:
     static constexpr std::size_t kHeldKeyCapacity = 16U;

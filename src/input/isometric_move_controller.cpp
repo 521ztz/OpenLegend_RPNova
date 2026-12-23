@@ -120,7 +120,21 @@ void IsometricMoveController::set_active_sector(
     if (active_sector_ != sector) {
         active_sector_ = sector;
         alternation_index_ = 0U;
+        last_step_slid_ = false;
     }
+}
+
+float IsometricMoveController::stick_angle_degrees(
+    const float x, const float y) noexcept {
+    return angle_degrees(x, y);
+}
+
+ScreenSector IsometricMoveController::raw_sector_for_stick(
+    const float x, const float y) noexcept {
+    if (std::hypot(x, y) < kExitDeadzone) {
+        return ScreenSector::none;
+    }
+    return nearest_sector(angle_degrees(x, y));
 }
 
 ScreenSector IsometricMoveController::update_stick(

@@ -1,6 +1,8 @@
 #include "openlegend/attributes.hpp"
 #include "openlegend/input/key_repeat.hpp"
 
+#include <string_view>
+
 namespace openlegend::input {
 namespace {
 
@@ -311,6 +313,37 @@ void KeyRepeatController::block_menu_keys() noexcept {
         held_menu_key_count_,
         blocked_keys_,
         blocked_key_count_);
+}
+
+std::string KeyRepeatController::held_movement_keys_summary() const {
+    if (held_movement_key_count_ == 0U) {
+        return "none";
+    }
+    const auto key_name = [](const compat::HostKey key) noexcept -> std::string_view {
+        switch (key) {
+        case compat::HostKey::left: return "left";
+        case compat::HostKey::right: return "right";
+        case compat::HostKey::up: return "up";
+        case compat::HostKey::down: return "down";
+        case compat::HostKey::keypad_4: return "kp4";
+        case compat::HostKey::keypad_6: return "kp6";
+        case compat::HostKey::keypad_8: return "kp8";
+        case compat::HostKey::keypad_2: return "kp2";
+        case compat::HostKey::page_up: return "pgup";
+        case compat::HostKey::page_down: return "pgdn";
+        case compat::HostKey::home: return "home";
+        case compat::HostKey::end: return "end";
+        default: return "other";
+        }
+    };
+    std::string out;
+    for (std::size_t index = 0U; index < held_movement_key_count_; ++index) {
+        if (index > 0U) {
+            out.push_back(',');
+        }
+        out.append(key_name(held_movement_keys_[index]));
+    }
+    return out;
 }
 
 }  // namespace openlegend::input

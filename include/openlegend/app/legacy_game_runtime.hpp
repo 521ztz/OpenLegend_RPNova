@@ -322,6 +322,15 @@ public:
 
     NODISCARD bool ready_for_movement_step() const noexcept;
 
+    void clear_queued_movement_direction() noexcept {
+        queued_motion_direction_.reset();
+    }
+
+    NODISCARD std::optional<input::GridDirection>
+    queued_movement_direction() const noexcept;
+
+    NODISCARD std::pair<int, int> current_map_position() const noexcept;
+
     NODISCARD bool gamepad_walking_context() const noexcept;
 
     NODISCARD bool gamepad_paging_active() const noexcept;

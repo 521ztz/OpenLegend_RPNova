@@ -1365,6 +1365,25 @@ bool LegacyGameRuntime::ready_for_movement_step() const noexcept {
     return false;
 }
 
+std::optional<input::GridDirection>
+LegacyGameRuntime::queued_movement_direction() const noexcept {
+    if (!queued_motion_direction_.has_value()) {
+        return std::nullopt;
+    }
+    return static_cast<input::GridDirection>(
+        static_cast<std::uint8_t>(*queued_motion_direction_));
+}
+
+std::pair<int, int> LegacyGameRuntime::current_map_position() const noexcept {
+    if (view_ == LegacyGameView::world && world_session_ != nullptr) {
+        return {world_session_->world_x(), world_session_->world_y()};
+    }
+    if (view_ == LegacyGameView::scene && scene_session_ != nullptr) {
+        return {scene_session_->scene_x(), scene_session_->scene_y()};
+    }
+    return {0, 0};
+}
+
 bool LegacyGameRuntime::gamepad_walking_context() const noexcept {
     if (!world_or_scene_input_active() || world_minimap_open_) {
         return false;

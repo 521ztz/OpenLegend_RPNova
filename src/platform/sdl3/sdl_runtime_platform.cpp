@@ -407,6 +407,26 @@ bool SdlRuntimePlatform::is_gamepad_button_down(
     return false;
 }
 
+std::pair<std::int16_t, std::int16_t> SdlRuntimePlatform::left_stick_raw() const noexcept {
+    std::int16_t best_x = 0;
+    std::int16_t best_y = 0;
+    std::int64_t best_mag2 = -1;
+    for (SDL_Gamepad* gamepad : gamepads_) {
+        const auto rx = static_cast<std::int16_t>(
+            SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX));
+        const auto ry = static_cast<std::int16_t>(
+            SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY));
+        const auto mag2 = static_cast<std::int64_t>(rx) * rx +
+            static_cast<std::int64_t>(ry) * ry;
+        if (mag2 > best_mag2) {
+            best_mag2 = mag2;
+            best_x = rx;
+            best_y = ry;
+        }
+    }
+    return {best_x, best_y};
+}
+
 bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
     SDL_Event sdl_event{};
     if (!SDL_PollEvent(&sdl_event)) {
