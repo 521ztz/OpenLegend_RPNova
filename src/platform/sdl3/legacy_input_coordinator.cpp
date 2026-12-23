@@ -747,8 +747,9 @@ void LegacyInputCoordinator::dispatch_key_down(
     }
     if (repeat && game_.view() == app::LegacyGameView::cheat_menu &&
         (key == compat::HostKey::page_up || key == compat::HostKey::page_down ||
-         key == compat::HostKey::enter || key == compat::HostKey::escape ||
-         key == compat::HostKey::space || key == compat::HostKey::keypad_insert)) {
+         key == compat::HostKey::enter || key == compat::HostKey::keypad_enter ||
+         key == compat::HostKey::escape || key == compat::HostKey::space ||
+         key == compat::HostKey::keypad_0 || key == compat::HostKey::insert)) {
         return;
     }
     if (repeat && game_.world_minimap_open() &&
