@@ -5,6 +5,15 @@
 namespace openlegend::input {
 
 void GamepadYesNoController::set_swap_ab(const bool swapped) noexcept {
+    if (held_buttons_mask_ != 0U) {
+        if (swapped == swap_ab_) {
+            pending_swap_ab_.reset();
+        } else {
+            pending_swap_ab_ = swapped;
+        }
+        return;
+    }
+    pending_swap_ab_.reset();
     if (swap_ab_ == swapped) {
         return;
     }
@@ -109,6 +118,11 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
             tracked != compat::HostKey::unknown) {
             active_normal_keys_[index] = compat::HostKey::unknown;
             actions.push_back(GamepadKeyAction{tracked, false, true});
+        }
+        if (held_buttons_mask_ == 0U && pending_swap_ab_.has_value()) {
+            swap_ab_ = *pending_swap_ab_;
+            pending_swap_ab_.reset();
+            delete_hold_active_ = false;
         }
         return actions;
     }
@@ -247,6 +261,10 @@ void GamepadYesNoController::reset() noexcept {
     prompt_started_at_ = {};
     held_buttons_mask_ = 0U;
     require_release_mask_ = 0U;
+    if (pending_swap_ab_.has_value()) {
+        swap_ab_ = *pending_swap_ab_;
+        pending_swap_ab_.reset();
+    }
     active_normal_keys_.fill(compat::HostKey::unknown);
     delete_hold_active_ = false;
     delete_hold_started_at_ = {};

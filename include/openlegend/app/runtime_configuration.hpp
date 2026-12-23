@@ -14,6 +14,7 @@
 
 #include "openlegend/attributes.hpp"
 #include "openlegend/diagnostics/log.hpp"
+#include "openlegend/input/gamepad_settings.hpp"
 #include "openlegend/input/name_input_method.hpp"
 #include "openlegend/model/new_game_plus_configuration.hpp"
 
@@ -267,6 +268,46 @@ NODISCARD InputConfigurationLoadResult load_input_configuration(
 NODISCARD std::string_view input_configuration_status_message(
     InputConfigurationStatus status) noexcept;
 
+enum class GamepadConfigurationStatus {
+    ready,
+    read_failed,
+    parse_failed,
+    invalid_gamepad_table,
+    invalid_wall_slide,
+    invalid_dpad_mode,
+    invalid_swap_ab,
+};
+
+struct GamepadConfigurationLoadResult {
+    static constexpr std::string_view toml_table_name = "gamepad";
+    static constexpr std::string_view wall_slide_toml_key = "wall_slide";
+    static constexpr std::string_view dpad_mode_toml_key = "dpad_mode";
+    static constexpr std::string_view swap_ab_toml_key = "swap_ab";
+    static constexpr std::array<std::string_view, 3U> toml_field_order{
+        wall_slide_toml_key,
+        dpad_mode_toml_key,
+        swap_ab_toml_key,
+    };
+
+    GamepadConfigurationStatus status{GamepadConfigurationStatus::ready};
+    input::GamepadSettings values{};
+    input::GamepadSettingsLocks locks{};
+    bool loaded_from_file{};
+    std::string detail;
+};
+
+NODISCARD GamepadConfigurationLoadResult load_gamepad_configuration(
+    const std::filesystem::path& configuration_path);
+
+NODISCARD bool save_gamepad_configuration(
+    const std::filesystem::path& configuration_path,
+    const input::GamepadSettings& settings,
+    const input::GamepadSettingsLocks& locks,
+    std::string& detail);
+
+NODISCARD std::string_view gamepad_configuration_status_message(
+    GamepadConfigurationStatus status) noexcept;
+
 enum class TimingConfigurationStatus {
     ready,
     read_failed,
@@ -398,6 +439,7 @@ struct RuntimeConfiguration {
     PathsConfigurationLoadResult paths;
     LoggingConfigurationLoadResult logging;
     InputConfigurationLoadResult input;
+    GamepadConfigurationLoadResult gamepad;
     TimingConfigurationLoadResult timing;
     WindowConfigurationLoadResult window;
     DisplayConfigurationLoadResult display;

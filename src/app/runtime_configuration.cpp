@@ -286,7 +286,9 @@ void merge_configuration_tables(toml::table& destination, const toml::table& sou
 }
 
 NODISCARD ConfigurationDocument read_layered_configuration(
-    const std::filesystem::path& user_path, const std::filesystem::path& program_path) {
+    const std::filesystem::path& user_path,
+    const std::filesystem::path& program_path,
+    toml::table* user_values = nullptr) {
     auto program = read_configuration_document(program_path);
     if (program.status != ConfigurationDocumentStatus::ready) {
         program.detail = program_path.string() + ": " + program.detail;
@@ -296,6 +298,9 @@ NODISCARD ConfigurationDocument read_layered_configuration(
     if (user.status != ConfigurationDocumentStatus::ready) {
         user.detail = user_path.string() + ": " + user.detail;
         return user;
+    }
+    if (user_values != nullptr) {
+        *user_values = user.values;
     }
     merge_configuration_tables(program.values, user.values);
     return program;
@@ -656,6 +661,99 @@ NODISCARD InputConfigurationLoadResult input_configuration_from_document(
     return result;
 }
 
+NODISCARD std::string_view dpad_mode_to_string(const input::DpadMode mode) noexcept {
+    switch (mode) {
+    case input::DpadMode::legacy_4way:
+        return "legacy_4way";
+    case input::DpadMode::isometric_8way:
+        return "isometric_8way";
+    }
+    return "legacy_4way";
+}
+
+NODISCARD std::optional<input::DpadMode> parse_dpad_mode(
+    const std::string_view value) noexcept {
+    if (value == "legacy_4way") {
+        return input::DpadMode::legacy_4way;
+    }
+    if (value == "isometric_8way") {
+        return input::DpadMode::isometric_8way;
+    }
+    return std::nullopt;
+}
+
+NODISCARD input::GamepadSettingsLocks gamepad_locks_from_user_document(
+    const toml::table& user_document) noexcept {
+    input::GamepadSettingsLocks locks{};
+    const toml::node* gamepad_node =
+        user_document.get(GamepadConfigurationLoadResult::toml_table_name);
+    if (gamepad_node == nullptr) {
+        return locks;
+    }
+    const toml::table* gamepad = gamepad_node->as_table();
+    if (gamepad == nullptr) {
+        return locks;
+    }
+    locks.wall_slide =
+        gamepad->get(GamepadConfigurationLoadResult::wall_slide_toml_key) != nullptr;
+    locks.dpad_mode =
+        gamepad->get(GamepadConfigurationLoadResult::dpad_mode_toml_key) != nullptr;
+    locks.swap_ab =
+        gamepad->get(GamepadConfigurationLoadResult::swap_ab_toml_key) != nullptr;
+    return locks;
+}
+
+NODISCARD GamepadConfigurationLoadResult gamepad_configuration_from_document(
+    const toml::table& document) {
+    GamepadConfigurationLoadResult result;
+    const toml::node* gamepad_node =
+        document.get(GamepadConfigurationLoadResult::toml_table_name);
+    if (gamepad_node == nullptr) {
+        return result;
+    }
+    const toml::table* gamepad = gamepad_node->as_table();
+    if (gamepad == nullptr) {
+        result.status = GamepadConfigurationStatus::invalid_gamepad_table;
+        return result;
+    }
+    if (const toml::node* wall_slide_node =
+            gamepad->get(GamepadConfigurationLoadResult::wall_slide_toml_key);
+        wall_slide_node != nullptr) {
+        const auto value = wall_slide_node->value<bool>();
+        if (!value.has_value()) {
+            result.status = GamepadConfigurationStatus::invalid_wall_slide;
+            return result;
+        }
+        result.values.wall_slide_enabled = *value;
+    }
+    if (const toml::node* dpad_mode_node =
+            gamepad->get(GamepadConfigurationLoadResult::dpad_mode_toml_key);
+        dpad_mode_node != nullptr) {
+        const auto value = dpad_mode_node->value<std::string>();
+        const auto parsed = value.has_value() ? parse_dpad_mode(*value) : std::nullopt;
+        if (!parsed.has_value()) {
+            result.status = GamepadConfigurationStatus::invalid_dpad_mode;
+            if (value.has_value()) {
+                result.detail = *value;
+            }
+            return result;
+        }
+        result.values.dpad_mode = *parsed;
+    }
+    if (const toml::node* swap_ab_node =
+            gamepad->get(GamepadConfigurationLoadResult::swap_ab_toml_key);
+        swap_ab_node != nullptr) {
+        const auto value = swap_ab_node->value<bool>();
+        if (!value.has_value()) {
+            result.status = GamepadConfigurationStatus::invalid_swap_ab;
+            return result;
+        }
+        result.values.swap_ab = *value;
+    }
+    result.loaded_from_file = true;
+    return result;
+}
+
 NODISCARD TimingConfigurationLoadResult timing_configuration_from_document(
     const toml::table& document,
     const std::chrono::nanoseconds fallback_fade_frame_delay) {
@@ -914,6 +1012,57 @@ InputConfigurationLoadResult load_input_configuration(
         fallback_menu_repeat_interval);
 }
 
+GamepadConfigurationLoadResult load_gamepad_configuration(
+    const std::filesystem::path& configuration_path) {
+    const auto document = read_configuration_document(configuration_path);
+    if (document.status != ConfigurationDocumentStatus::ready) {
+        GamepadConfigurationLoadResult result;
+        result.status = configuration_load_status<GamepadConfigurationStatus>(document.status);
+        result.detail = document.detail;
+        return result;
+    }
+    return gamepad_configuration_from_document(document.values);
+}
+
+bool save_gamepad_configuration(
+    const std::filesystem::path& configuration_path,
+    const input::GamepadSettings& settings,
+    const input::GamepadSettingsLocks& locks,
+    std::string& detail) {
+    detail.clear();
+    if (configuration_path.empty()) {
+        detail = "program configuration path is empty";
+        return false;
+    }
+    auto loaded = read_configuration_document(configuration_path);
+    if (loaded.status != ConfigurationDocumentStatus::ready) {
+        detail = configuration_path.string() + ": " + loaded.detail;
+        return false;
+    }
+    if (locks.wall_slide && locks.dpad_mode && locks.swap_ab) {
+        return true;
+    }
+    const auto previous = loaded.values;
+    auto& gamepad = configuration_table(
+        loaded.values, GamepadConfigurationLoadResult::toml_table_name);
+    if (!locks.wall_slide) {
+        gamepad.insert_or_assign(
+            GamepadConfigurationLoadResult::wall_slide_toml_key,
+            settings.wall_slide_enabled);
+    }
+    if (!locks.dpad_mode) {
+        gamepad.insert_or_assign(
+            GamepadConfigurationLoadResult::dpad_mode_toml_key,
+            dpad_mode_to_string(settings.dpad_mode));
+    }
+    if (!locks.swap_ab) {
+        gamepad.insert_or_assign(
+            GamepadConfigurationLoadResult::swap_ab_toml_key,
+            settings.swap_ab);
+    }
+    return write_program_configuration(configuration_path, previous, loaded.values, detail);
+}
+
 TimingConfigurationLoadResult load_timing_configuration(
     const std::filesystem::path& configuration_path,
     const std::chrono::nanoseconds fallback_fade_frame_delay) {
@@ -982,7 +1131,9 @@ RuntimeConfiguration load_runtime_configuration(
     const std::filesystem::path& launch_directory,
     const RuntimeConfigurationDefaults& defaults) {
     const auto program_path = executable_directory / kDefaultConfigurationFilename;
-    const auto document = read_layered_configuration(configuration_path, program_path);
+    toml::table user_document;
+    const auto document =
+        read_layered_configuration(configuration_path, program_path, &user_document);
 
     RuntimeConfiguration configuration;
     configuration.program_configuration_path = program_path;
@@ -1056,6 +1207,8 @@ RuntimeConfiguration load_runtime_configuration(
             defaults.movement_repeat_delay,
             defaults.menu_repeat_delay,
             defaults.menu_repeat_interval);
+        configuration.gamepad = gamepad_configuration_from_document(document.values);
+        configuration.gamepad.locks = gamepad_locks_from_user_document(user_document);
         configuration.timing = timing_configuration_from_document(
             document.values, defaults.fade_frame_delay);
         configuration.window =
@@ -1098,6 +1251,10 @@ RuntimeConfiguration load_runtime_configuration(
     configuration.input.menu_repeat_delay = defaults.menu_repeat_delay;
     configuration.input.menu_repeat_interval = defaults.menu_repeat_interval;
     configuration.input.detail = document.detail;
+
+    configuration.gamepad.status =
+        configuration_load_status<GamepadConfigurationStatus>(document.status);
+    configuration.gamepad.detail = document.detail;
 
     configuration.timing.status =
         configuration_load_status<TimingConfigurationStatus>(document.status);
@@ -1225,6 +1382,27 @@ std::string_view input_configuration_status_message(
         return "[input] world_map_keys must be an array of key names (A-Z, 0-9, Tab, F1-F10)";
     }
     return "unknown input configuration status";
+}
+
+std::string_view gamepad_configuration_status_message(
+    const GamepadConfigurationStatus status) noexcept {
+    switch (status) {
+    case GamepadConfigurationStatus::ready:
+        return "ready";
+    case GamepadConfigurationStatus::read_failed:
+        return "cannot read openlegend.toml";
+    case GamepadConfigurationStatus::parse_failed:
+        return "cannot parse openlegend.toml";
+    case GamepadConfigurationStatus::invalid_gamepad_table:
+        return "[gamepad] must be a TOML table";
+    case GamepadConfigurationStatus::invalid_wall_slide:
+        return "[gamepad] wall_slide must be a boolean";
+    case GamepadConfigurationStatus::invalid_dpad_mode:
+        return "[gamepad] dpad_mode must be legacy_4way or isometric_8way";
+    case GamepadConfigurationStatus::invalid_swap_ab:
+        return "[gamepad] swap_ab must be a boolean";
+    }
+    return "unknown gamepad configuration status";
 }
 
 std::string_view timing_configuration_status_message(

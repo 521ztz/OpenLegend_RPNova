@@ -41,6 +41,14 @@ public:
 
     NODISCARD bool swap_ab() const noexcept { return swap_ab_; }
 
+    NODISCARD bool has_pending_swap_ab() const noexcept {
+        return pending_swap_ab_.has_value();
+    }
+
+    NODISCARD bool any_button_held() const noexcept {
+        return held_buttons_mask_ != 0U;
+    }
+
     void set_save_list_active(bool active) noexcept { save_list_active_ = active; }
 
     NODISCARD bool save_list_active() const noexcept { return save_list_active_; }
@@ -97,6 +105,7 @@ private:
         compat::GamepadButton button) const noexcept;
 
     bool swap_ab_{};
+    std::optional<bool> pending_swap_ab_;
     bool save_list_active_{};
     bool paging_active_{};
     bool minimap_open_{};
