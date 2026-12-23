@@ -14,8 +14,10 @@
 #include "openlegend/battle/battle_setup.hpp"
 #include "openlegend/compat/legacy_video.hpp"
 #include "openlegend/input/gamepad_yes_no_controller.hpp"
+#include "openlegend/input/isometric_move_controller.hpp"
 #include "openlegend/input/key_repeat.hpp"
 #include "openlegend/input/legacy_key.hpp"
+#include "openlegend/input/legacy_keyboard.hpp"
 #include "openlegend/model/cheat_limits.hpp"
 #include "openlegend/persistence/asset_fingerprints.hpp"
 #include "openlegend/persistence/ordinary_slot.hpp"
@@ -1181,8 +1183,13 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
     OL_CHECK(!runtime.cheat_menu().item_on_category_row());
     OL_CHECK(runtime.cheat_menu().item_index() == 0U);
-    // Left on page 0 stays page 0.
+    // Left on page 0 row 0 goes to top category row without changing category.
     static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
+    // Re-enter item 0 before jumping across pages.
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
     OL_CHECK(runtime.cheat_menu().item_index() == 0U);
     // Move to row 7 of page 0, jump all pages to last page (page 24 has 7 items: indices 192..198).
     for (int i = 0; i < 7; ++i) {
@@ -1361,6 +1368,349 @@ void test_item_menu_ui_flows_and_edge_cases(const std::filesystem::path& data_ro
     OL_CHECK(cheat_renderer.render(
         empty_menu, text::YesNoPromptStyle::gamepad_ab, runtime.framebuffer().palette(),
         ui_renderer, fb));
+}
+
+void test_item_list_left_right_navigation_rules(const std::filesystem::path& data_root) {
+    TempDir tmp("openlegend_cheat_items_lr");
+    const auto save_dir = tmp.path / "save";
+    std::filesystem::create_directories(save_dir);
+
+    app::LegacyGameRuntime runtime{data_root, save_dir, 2026U, app::GameResolution{426, 320}};
+    OL_CHECK(runtime.valid());
+    Access::load_new_game_snapshot(runtime);
+    OL_CHECK(Access::start_world(runtime));
+    auto* snap = Access::mutable_snapshot(runtime);
+
+    // Rule 1: Single-item category (highest priority) — Left/Right do nothing; Up returns to category row.
+    {
+        ui::CheatMenuController single_menu;
+        single_menu.open(
+            {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
+            {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
+        static_cast<void>(single_menu.handle_key(input::legacy_key::page_up));  // items tab
+        static_cast<void>(single_menu.handle_key(input::legacy_key::down));
+        OL_CHECK(!single_menu.item_on_category_row());
+        OL_CHECK(single_menu.item_index() == 0U);
+
+        static_cast<void>(single_menu.handle_key(input::legacy_key::left, false));
+        OL_CHECK(!single_menu.item_on_category_row());
+        OL_CHECK(single_menu.item_index() == 0U);
+        static_cast<void>(single_menu.handle_key(input::legacy_key::left, true));
+        OL_CHECK(!single_menu.item_on_category_row());
+        OL_CHECK(single_menu.item_index() == 0U);
+        static_cast<void>(single_menu.handle_key(input::legacy_key::right, false));
+        OL_CHECK(!single_menu.item_on_category_row());
+        OL_CHECK(single_menu.item_index() == 0U);
+        static_cast<void>(single_menu.handle_key(input::legacy_key::right, true));
+        OL_CHECK(!single_menu.item_on_category_row());
+        OL_CHECK(single_menu.item_index() == 0U);
+
+        static_cast<void>(single_menu.handle_key(input::legacy_key::up, false));
+        OL_CHECK(single_menu.item_on_category_row());
+        OL_CHECK(single_menu.item_category() == model::CheatItemCategory::all);
+    }
+
+    // Rule 2 & 3: Multi-page category (全部: 199 items, 25 pages, last page has 7 items < 8).
+    OL_CHECK(runtime.open_cheat_menu());
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    OL_CHECK(runtime.cheat_menu().tab() == ui::CheatMenuTab::items);
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
+    OL_CHECK(runtime.cheat_menu().filtered_item_count() == 199U);
+    OL_CHECK(runtime.cheat_menu().item_page_count() == 25U);
+
+    // First page other row (row 3): Left jumps to row 0; Left again enters category row (category unchanged).
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    for (int i = 0; i < 3; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    }
+    OL_CHECK(runtime.cheat_menu().item_index() == 3U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_index() == 0U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
+
+    // Middle page (page 1 row 3, index 11): Left -> page 0 row 3 (3); Right -> page 2 row 3 (19).
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    for (int i = 0; i < 3; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    }
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 11U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 3U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 19U);
+
+    // Last page < 8 items (page 24, indices 192..198).
+    for (int p = 0; p < 22; ++p) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    }
+    OL_CHECK(runtime.cheat_menu().item_current_page() == 24U);
+    OL_CHECK(runtime.cheat_menu().item_index() == 195U);  // page 24 row 3
+    // On last page, not on last row: Right jumps to last item (198).
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 198U);
+    // Already on last row: Right is a no-op.
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 198U);
+    // From page 23 row 7 (191): Right clamps cleanly to last item (198).
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 190U);  // page 23 row 6
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 191U);  // page 23 row 7
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 198U);
+
+    // Rule 4: Single page with > 1 items (防具: 5 items, indices 0..4).
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.open_cheat_menu());
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // 藥品
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // 武器
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));  // 防具
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::armor);
+    OL_CHECK(runtime.cheat_menu().filtered_item_count() == 5U);
+    OL_CHECK(runtime.cheat_menu().item_page_count() == 1U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 2U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_index() == 0U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false));
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::armor);
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 2U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 4U);
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 4U);
+
+    // Rule 5: Hold Left stops at page 0; jumping to row 0, entering category row, and switching
+    // category each require releasing and pressing again.
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+    OL_CHECK(runtime.open_cheat_menu());
+    static_cast<void>(runtime.handle_key(input::legacy_key::page_up, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    for (int i = 0; i < 3; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::down, false, false));
+    }
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    static_cast<void>(runtime.handle_key(input::legacy_key::right, false, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 19U);  // page 2 row 3
+
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, false));
+    OL_CHECK(runtime.cheat_menu().item_index() == 11U);  // page 1 row 3
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, true));
+    OL_CHECK(runtime.cheat_menu().item_index() == 3U);   // page 0 row 3
+    for (int i = 0; i < 5; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, true));
+    }
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_index() == 3U);
+
+    // Release & re-press Left -> jump to row 0; further repeats must stay at row 0.
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, false));
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_index() == 0U);
+    for (int i = 0; i < 5; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, true));
+    }
+    OL_CHECK(!runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_index() == 0U);
+
+    // Release & re-press Left -> enter category row (category unchanged); further repeats must not switch.
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, false));
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
+    for (int i = 0; i < 5; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, true));
+    }
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::all);
+
+    // Release & re-press Left -> switch category once to 天書; further repeats stay on 天書.
+    static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, false));
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::heavenly_book);
+    for (int i = 0; i < 5; ++i) {
+        static_cast<void>(runtime.handle_key(input::legacy_key::left, false, false, std::nullopt, true));
+    }
+    OL_CHECK(runtime.cheat_menu().item_on_category_row());
+    OL_CHECK(runtime.cheat_menu().item_category() == model::CheatItemCategory::heavenly_book);
+    static_cast<void>(runtime.handle_key(input::legacy_key::escape, false, false));
+
+    // Rule 6: D-pad and Left Stick produce identical state at every single step.
+    struct NavState {
+        bool on_cat{};
+        model::CheatItemCategory cat{};
+        std::size_t idx{};
+        bool operator==(const NavState&) const = default;
+    };
+    auto run_sequence = [&](const bool use_stick) {
+        std::vector<NavState> trace;
+        app::LegacyGameRuntime seq_rt{data_root, save_dir, 2027U, app::GameResolution{426, 320}};
+        OL_CHECK(seq_rt.valid());
+        Access::load_new_game_snapshot(seq_rt);
+        OL_CHECK(Access::start_world(seq_rt));
+        OL_CHECK(seq_rt.open_cheat_menu());
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::page_up, false, false));
+        // Move to page 2 row 3 (index 19).
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::down, false, false));
+        for (int i = 0; i < 3; ++i) {
+            static_cast<void>(seq_rt.handle_key(input::legacy_key::down, false, false));
+        }
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::right, false, false));
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::right, false, false));
+
+        input::GamepadYesNoController gamepad;
+        gamepad.set_swap_ab(false);
+        gamepad.set_paging_active(true);
+        input::IsometricMoveController stick;
+        input::KeyRepeatController repeat{
+            std::chrono::milliseconds{250},
+            std::chrono::milliseconds{300},
+            std::chrono::milliseconds{100}};
+        input::LegacyKeyboard keyboard;
+        auto now = std::chrono::steady_clock::time_point{std::chrono::seconds{1}};
+        repeat.set_context(input::DirectionRepeatContext::menu, now);
+        compat::HostKey active_stick_key = compat::HostKey::unknown;
+
+        auto dispatch = [&](const compat::HostKey key, const bool is_rep) {
+            keyboard.handle_host_key(key, true);
+            const auto translated = keyboard.last_key();
+            if (translated != 0U) {
+                static_cast<void>(seq_rt.handle_key(translated, false, false, std::nullopt, is_rep));
+            }
+            if (!is_rep) {
+                // Keep state realistic for next synthetic release.
+            }
+        };
+
+        auto press_dir = [&](const bool is_left) {
+            if (use_stick) {
+                const auto dir = stick.update_menu_stick(is_left ? -1.0f : 1.0f, 0.0f);
+                OL_CHECK(dir.has_value());
+                if (dir.has_value()) {
+                    active_stick_key = input::host_key_for_grid_direction(*dir);
+                    if (repeat.handle_key_down(active_stick_key, false, now)) {
+                        dispatch(active_stick_key, false);
+                    }
+                }
+            } else {
+                const auto btn = is_left ? compat::GamepadButton::dpad_left
+                                         : compat::GamepadButton::dpad_right;
+                const auto actions = gamepad.handle_button(btn, true, false, now);
+                for (const auto& act : actions) {
+                    if (act.pressed && repeat.handle_key_down(act.key, false, now)) {
+                        dispatch(act.key, false);
+                    }
+                }
+            }
+        };
+
+        auto release_dir = [&](const bool is_left) {
+            if (use_stick) {
+                static_cast<void>(stick.update_menu_stick(0.0f, 0.0f));
+                if (active_stick_key != compat::HostKey::unknown) {
+                    repeat.handle_key_up(active_stick_key, now);
+                    keyboard.handle_host_key(active_stick_key, false);
+                    active_stick_key = compat::HostKey::unknown;
+                }
+            } else {
+                const auto btn = is_left ? compat::GamepadButton::dpad_left
+                                         : compat::GamepadButton::dpad_right;
+                const auto actions = gamepad.handle_button(btn, false, false, now);
+                for (const auto& act : actions) {
+                    repeat.handle_key_up(act.key, now);
+                    keyboard.handle_host_key(act.key, false);
+                }
+            }
+        };
+
+        auto tick_repeats = [&](const int count) {
+            for (int i = 0; i < count; ++i) {
+                now += std::chrono::milliseconds{400};
+                if (const auto rep_key = repeat.take_menu_repeat(now); rep_key.has_value()) {
+                    keyboard.handle_host_key(*rep_key, false);
+                    dispatch(*rep_key, true);
+                }
+                trace.push_back({
+                    seq_rt.cheat_menu().item_on_category_row(),
+                    seq_rt.cheat_menu().item_category(),
+                    seq_rt.cheat_menu().item_index(),
+                });
+            }
+        };
+
+        auto record = [&]() {
+            trace.push_back({
+                seq_rt.cheat_menu().item_on_category_row(),
+                seq_rt.cheat_menu().item_category(),
+                seq_rt.cheat_menu().item_index(),
+            });
+        };
+
+        // Hold Left from page 2 row 3 -> stops at page 0 row 3.
+        press_dir(true); record();
+        tick_repeats(4);
+        release_dir(true);
+
+        // Press Left -> jumps to page 0 row 0; hold must stay.
+        press_dir(true); record();
+        tick_repeats(2);
+        release_dir(true);
+
+        // Press Left -> enters category row (still 全部); hold must not switch.
+        press_dir(true); record();
+        tick_repeats(2);
+        release_dir(true);
+
+        // Press Left -> switches to 天書; hold must stay on 天書.
+        press_dir(true); record();
+        tick_repeats(2);
+        release_dir(true);
+
+        // Enter 天書 list (14 items, 2 pages: 0..7 and 8..13), jump right to last row.
+        static_cast<void>(seq_rt.handle_key(input::legacy_key::down, false, false)); record();
+        press_dir(false); record();
+        press_dir(false); record();
+        release_dir(false);
+        return trace;
+    };
+
+    const auto dpad_trace = run_sequence(false);
+    const auto stick_trace = run_sequence(true);
+    OL_CHECK(dpad_trace.size() == stick_trace.size());
+    OL_CHECK(dpad_trace == stick_trace);
+
+    // Rule 7: Empty category safety (including repeat Left/Right on category row).
+    {
+        ui::CheatMenuController empty_menu;
+        empty_menu.open(
+            {{0U, u8"小俠"}}, 0U, snap->ranger.roles[0], 0, false,
+            {{0, model::CheatItemCategory::medicine, u8"康倍特", 1, false, false, false, {}}});
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::page_up));  // items tab
+        for (int i = 0; i < 5; ++i) {
+            static_cast<void>(empty_menu.handle_key(input::legacy_key::right, false));
+        }
+        OL_CHECK(empty_menu.item_category() == model::CheatItemCategory::hidden_weapon);
+        OL_CHECK(empty_menu.filtered_item_count() == 0U);
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::left, true));
+        OL_CHECK(empty_menu.item_category() == model::CheatItemCategory::hidden_weapon);
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::right, true));
+        OL_CHECK(empty_menu.item_category() == model::CheatItemCategory::hidden_weapon);
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::down, false));
+        static_cast<void>(empty_menu.handle_key(input::legacy_key::up, false));
+        OL_CHECK(empty_menu.item_on_category_row());
+    }
 }
 
 void write_composited_ppm(
@@ -1623,6 +1973,7 @@ int main() {
     test_menu_guards_scene_return_and_flows(data_root);
     test_item_catalog_and_inventory_rules(data_root);
     test_item_menu_ui_flows_and_edge_cases(data_root);
+    test_item_list_left_right_navigation_rules(data_root);
     capture_screenshots_if_requested(data_root);
     return openlegend::test::failures == 0 ? 0 : 1;
 }
