@@ -8,6 +8,7 @@
 #include "openlegend/model/cheat_limits.hpp"
 #include "openlegend/render/legacy_color.hpp"
 #include "openlegend/render/reference_layout.hpp"
+#include "openlegend/text/game_strings.hpp"
 #include "openlegend/ui/modern_ui_renderer.hpp"
 
 namespace openlegend::ui {
@@ -41,6 +42,17 @@ NODISCARD int measure_utf8_width(
 NODISCARD std::u8string to_utf8_decimal(const std::int64_t value) {
     const auto text = std::to_string(value);
     return std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size());
+}
+
+NODISCARD std::u8string format_item_id(const std::int16_t item_id) {
+    std::u8string out = u8"#";
+    if (item_id >= 0 && item_id < 10) {
+        out.append(u8"00");
+    } else if (item_id >= 10 && item_id < 100) {
+        out.push_back(u8'0');
+    }
+    out.append(to_utf8_decimal(item_id));
+    return out;
 }
 
 NODISCARD std::u8string_view attribute_label(const model::CheatAttribute attr) noexcept {
@@ -169,11 +181,14 @@ bool CheatMenuRenderer::render(
         return false;
     }
 
-    const int tabs_x = box_x + pad_x + scale(40);
+    const int tabs_x = box_x + pad_x + scale(36);
     const auto tab_attr_color = menu.tab() == CheatMenuTab::attributes
         ? text_colors::selected
         : text_colors::menu_normal;
     const auto tab_silver_color = menu.tab() == CheatMenuTab::silver
+        ? text_colors::selected
+        : text_colors::menu_normal;
+    const auto tab_items_color = menu.tab() == CheatMenuTab::items
         ? text_colors::selected
         : text_colors::menu_normal;
     const std::u8string tab_attr_text = menu.tab() == CheatMenuTab::attributes
@@ -182,14 +197,22 @@ bool CheatMenuRenderer::render(
     const std::u8string tab_silver_text = menu.tab() == CheatMenuTab::silver
         ? u8"[銀兩]"
         : u8" 銀兩 ";
+    const std::u8string tab_items_text = menu.tab() == CheatMenuTab::items
+        ? u8"[物品]"
+        : u8" 物品 ";
     const auto header_metrics = ui_renderer.font_metrics(framebuffer, kHeaderFont);
     if (!ui_renderer.draw_text_utf8(
             framebuffer, tabs_x, header_y, tab_attr_text, tab_attr_color, palette, kHeaderFont)) {
         return false;
     }
-    const int tab_silver_x = tabs_x + measure_utf8_width(tab_attr_text, header_metrics) + scale(4);
+    const int tab_silver_x = tabs_x + measure_utf8_width(tab_attr_text, header_metrics) + scale(3);
     if (!ui_renderer.draw_text_utf8(
             framebuffer, tab_silver_x, header_y, tab_silver_text, tab_silver_color, palette, kHeaderFont)) {
+        return false;
+    }
+    const int tab_items_x = tab_silver_x + measure_utf8_width(tab_silver_text, header_metrics) + scale(3);
+    if (!ui_renderer.draw_text_utf8(
+            framebuffer, tab_items_x, header_y, tab_items_text, tab_items_color, palette, kHeaderFont)) {
         return false;
     }
 
@@ -197,7 +220,7 @@ bool CheatMenuRenderer::render(
         ? u8"L1/R1切頁 B確認 A返回"
         : u8"L1/R1切頁 A確認 B返回";
     const int hint_space = std::max(
-        1, inner_right - (tab_silver_x + measure_utf8_width(tab_silver_text, header_metrics) + scale(4)));
+        1, inner_right - (tab_items_x + measure_utf8_width(tab_items_text, header_metrics) + scale(4)));
     const auto hint_font = fit_font(top_hint, hint_space, ui_renderer, framebuffer, 8U);
     const int hint_width = measure_utf8_width(top_hint, ui_renderer.font_metrics(framebuffer, hint_font));
     const int hint_x = std::max(box_x + pad_x, inner_right - hint_width);
@@ -386,6 +409,221 @@ bool CheatMenuRenderer::render(
             text_colors::menu_normal,
             palette,
             kSmallFont));
+    } else if (menu.tab() == CheatMenuTab::items) {
+        // Category selector row at top of items tab.
+        const int cat_y = box_y + scale(25);
+        const bool cat_focused = menu.item_on_category_row();
+        if (cat_focused &&
+            !ui_renderer.draw_text_utf8(
+                framebuffer, cursor_x, cat_y, u8">", text_colors::selected, palette, kRowFont)) {
+            return false;
+        }
+        std::u8string full_cat_line;
+        for (std::size_t i = 0U; i < text::game_strings::item_category_labels.size(); ++i) {
+            if (i > 0U) {
+                full_cat_line.push_back(u8' ');
+            }
+            const bool active = static_cast<std::size_t>(menu.item_category()) == i;
+            if (active) {
+                full_cat_line.push_back(u8'[');
+            }
+            full_cat_line.append(text::game_strings::item_category_labels[i]);
+            if (active) {
+                full_cat_line.push_back(u8']');
+            }
+        }
+        const int cat_avail_w = std::max(1, inner_right - label_x);
+        const auto cat_font = fit_font(full_cat_line, cat_avail_w, ui_renderer, framebuffer, 9U);
+        const auto cat_metrics = ui_renderer.font_metrics(framebuffer, cat_font);
+        int cx = label_x;
+        for (std::size_t i = 0U; i < text::game_strings::item_category_labels.size(); ++i) {
+            const bool active = static_cast<std::size_t>(menu.item_category()) == i;
+            std::u8string segment;
+            if (active) {
+                segment.push_back(u8'[');
+            }
+            segment.append(text::game_strings::item_category_labels[i]);
+            if (active) {
+                segment.push_back(u8']');
+            }
+            const auto seg_color = active
+                ? text_colors::selected
+                : (cat_focused ? text_colors::notice : text_colors::menu_normal);
+            if (!ui_renderer.draw_text_utf8(
+                    framebuffer, cx, cat_y, segment, seg_color, palette, cat_font)) {
+                return false;
+            }
+            cx += measure_utf8_width(segment, cat_metrics) + static_cast<int>(cat_metrics.ascii_width);
+        }
+
+        // Subtle separator below category row.
+        const int cat_sep_y = box_y + scale(39);
+        static_cast<void>(framebuffer.blend_rectangle(
+            box_x + pad_x,
+            cat_sep_y,
+            static_cast<std::uint16_t>(inner_width),
+            1U,
+            compat::Rgba8{150U, 150U, 130U, 90U}));
+
+        // Paged item list (8 rows per page).
+        const int list_top_y = box_y + scale(43);
+        const auto filtered_count = menu.filtered_item_count();
+        if (filtered_count == 0U) {
+            const std::u8string_view empty_text = u8"此分類沒有可用物品";
+            const auto empty_font = fit_font(empty_text, inner_width, ui_renderer, framebuffer, 9U);
+            const int empty_w = measure_utf8_width(
+                empty_text, ui_renderer.font_metrics(framebuffer, empty_font));
+            if (!ui_renderer.draw_text_utf8(
+                    framebuffer,
+                    box_x + (box_width - empty_w) / 2,
+                    list_top_y + scale(44),
+                    empty_text,
+                    text_colors::menu_normal,
+                    palette,
+                    empty_font)) {
+                return false;
+            }
+        } else {
+            const auto page = menu.item_current_page();
+            const auto page_start = page * CheatMenuController::kItemsPerPage;
+            const int name_x = box_x + scale(44);
+            const int name_max_w = std::max(1, scale(112));
+            const int tag_x = box_x + scale(158);
+            const int qty_left_min = box_x + scale(198);
+
+            for (std::size_t vis = 0U; vis < CheatMenuController::kItemsPerPage; ++vis) {
+                const auto idx = page_start + vis;
+                if (idx >= filtered_count) {
+                    break;
+                }
+                const auto* entry = menu.filtered_item_at(idx);
+                if (entry == nullptr) {
+                    continue;
+                }
+                const bool selected = !menu.item_on_category_row() && menu.item_index() == idx;
+                const int row_y = list_top_y + static_cast<int>(vis) * row_step;
+
+                if (selected &&
+                    !ui_renderer.draw_text_utf8(
+                        framebuffer, cursor_x, row_y, u8">", text_colors::selected, palette, kRowFont)) {
+                    return false;
+                }
+
+                // Item ID (#000..#199).
+                const auto id_text = format_item_id(entry->item_id);
+                static_cast<void>(ui_renderer.draw_text_utf8(
+                    framebuffer,
+                    label_x,
+                    row_y + scale(1),
+                    id_text,
+                    selected ? text_colors::selected : text_colors::disabled,
+                    palette,
+                    render::rgba::FontSize{8U}));
+
+                // Item name.
+                const auto name_font = fit_font(entry->name, name_max_w, ui_renderer, framebuffer, 9U);
+                if (!ui_renderer.draw_text_utf8(
+                        framebuffer,
+                        name_x,
+                        row_y,
+                        entry->name,
+                        selected ? text_colors::selected : text_colors::notice,
+                        palette,
+                        name_font)) {
+                    return false;
+                }
+
+                // Status / warning compact tag.
+                std::u8string_view tag;
+                if (entry->equipped) {
+                    tag = u8"[裝備]";
+                } else if (entry->practicing) {
+                    tag = u8"[修煉]";
+                } else if (entry->in_use) {
+                    tag = u8"[使用]";
+                } else if (entry->category == model::CheatItemCategory::heavenly_book) {
+                    tag = u8"[天書]";
+                } else if (entry->category == model::CheatItemCategory::other) {
+                    tag = u8"[劇情]";
+                }
+                if (!tag.empty()) {
+                    static_cast<void>(ui_renderer.draw_text_utf8(
+                        framebuffer,
+                        tag_x,
+                        row_y + scale(1),
+                        tag,
+                        text_colors::moderate_injury,
+                        palette,
+                        render::rgba::FontSize{8U}));
+                }
+
+                // Quantity right-aligned.
+                std::u8string qty_text = u8"數量:";
+                qty_text.append(to_utf8_decimal(entry->quantity));
+                const bool over_max = entry->quantity > model::kCheatItemMax;
+                if (over_max) {
+                    qty_text.append(u8"(超上限)");
+                }
+                const auto qty_color = over_max
+                    ? text_colors::moderate_injury
+                    : (selected ? text_colors::selected
+                                : (entry->quantity > 0 ? text_colors::notice
+                                                       : text_colors::menu_normal));
+                const int qty_space = std::max(1, value_right_x - qty_left_min);
+                const auto qty_font = fit_font(qty_text, qty_space, ui_renderer, framebuffer, 9U);
+                const int qty_w = measure_utf8_width(
+                    qty_text, ui_renderer.font_metrics(framebuffer, qty_font));
+                if (!ui_renderer.draw_text_utf8(
+                        framebuffer,
+                        std::max(qty_left_min, value_right_x - qty_w),
+                        row_y,
+                        qty_text,
+                        qty_color,
+                        palette,
+                        qty_font)) {
+                    return false;
+                }
+            }
+        }
+
+        // Page indicator row right above footer.
+        const render::rgba::FontSize kSmallFont{7U};
+        const auto cat_idx = static_cast<std::size_t>(menu.item_category());
+        std::u8string cat_summary = u8"分類：";
+        if (cat_idx < text::game_strings::item_category_labels.size()) {
+            cat_summary.append(text::game_strings::item_category_labels[cat_idx]);
+        }
+        cat_summary.append(u8" (");
+        cat_summary.append(to_utf8_decimal(static_cast<std::int64_t>(filtered_count)));
+        cat_summary.append(u8"項)");
+        static_cast<void>(ui_renderer.draw_text_utf8(
+            framebuffer,
+            box_x + pad_x,
+            box_y + scale(156),
+            cat_summary,
+            text_colors::menu_normal,
+            palette,
+            kSmallFont));
+
+        const auto total_pages = menu.item_page_count();
+        std::u8string page_text = u8"第 ";
+        page_text.append(to_utf8_decimal(total_pages == 0U ? 0 : static_cast<std::int64_t>(menu.item_current_page() + 1U)));
+        page_text.push_back(u8'/');
+        page_text.append(to_utf8_decimal(static_cast<std::int64_t>(total_pages)));
+        page_text.append(u8" 頁");
+        if (total_pages > 1U) {
+            page_text.append(u8"  左右翻頁");
+        }
+        const int page_w = measure_utf8_width(
+            page_text, ui_renderer.font_metrics(framebuffer, kSmallFont));
+        static_cast<void>(ui_renderer.draw_text_utf8(
+            framebuffer,
+            std::max(box_x + pad_x, inner_right - page_w),
+            box_y + scale(156),
+            page_text,
+            text_colors::menu_normal,
+            palette,
+            kSmallFont));
     } else {
         // Silver tab.
         const int top_y = box_y + scale(32);
@@ -506,6 +744,15 @@ bool CheatMenuRenderer::render(
         line1_color = text_colors::moderate_injury;
     } else if (menu.tab() == CheatMenuTab::attributes && menu.attr_cursor() == 0U) {
         line1 = u8"左右切換隊員，下鍵編輯屬性";
+    } else if (menu.tab() == CheatMenuTab::items) {
+        if (menu.item_on_category_row()) {
+            line1 = u8"左右切換分類，下鍵進入清單";
+        } else if (menu.filtered_item_count() == 0U) {
+            line1 = u8"此分類無物品，請按左右切換其他分類";
+        } else {
+            line1 = swapped ? u8"上下選物品，左右翻頁，按 B 調整數量"
+                            : u8"上下選物品，左右翻頁，按 A 調整數量";
+        }
     } else if (menu.has_pending_changes()) {
         line1 = swapped ? u8"尚有未套用修改，按 B 套用，按 A 放棄詢問"
                         : u8"尚有未套用修改，按 A 套用，按 B 放棄詢問";
@@ -534,7 +781,109 @@ bool CheatMenuRenderer::render(
     }
 
     // Modal overlay confirmation box with opaque interior so underlying text never bleeds through.
-    if (menu.modal() != CheatMenuModal::none) {
+    if (menu.modal() == CheatMenuModal::edit_item_quantity) {
+        const int mw = std::min(fb_width - 8, scale(264));
+        const int mh = std::min(fb_height - 8, scale(102));
+        const int mx = (fb_width - mw) / 2;
+        const int my = (fb_height - mh) / 2;
+        if (!framebuffer.blend_rectangle(
+                0,
+                0,
+                static_cast<std::uint16_t>(fb_width),
+                static_cast<std::uint16_t>(fb_height),
+                compat::Rgba8{0U, 0U, 0U, 200U}) ||
+            !framebuffer.blend_rectangle(
+                mx,
+                my,
+                static_cast<std::uint16_t>(mw),
+                static_cast<std::uint16_t>(mh),
+                compat::Rgba8{12U, 14U, 22U, 250U})) {
+            return false;
+        }
+        if (!ui_renderer.draw_box(
+                framebuffer,
+                mx,
+                my,
+                static_cast<std::uint16_t>(mw),
+                static_cast<std::uint16_t>(mh),
+                palette)) {
+            return false;
+        }
+        const int m_pad = scale(10);
+        const int m_inner = std::max(1, mw - 2 * m_pad);
+
+        std::u8string title = format_item_id(menu.editing_item_id());
+        title.push_back(u8' ');
+        title.append(menu.editing_item_name());
+        if (menu.editing_item_category() == model::CheatItemCategory::heavenly_book) {
+            title.append(u8" [天書]");
+        } else if (menu.editing_item_category() == model::CheatItemCategory::other) {
+            title.append(u8" [劇情]");
+        }
+
+        const auto orig = menu.editing_item_original();
+        const auto draft = menu.editing_item_draft();
+        std::u8string qty_line;
+        auto qty_color = text_colors::notice;
+        if (draft != orig) {
+            qty_line = u8"數量：";
+            qty_line.append(to_utf8_decimal(orig));
+            qty_line.append(u8" -> ");
+            qty_line.append(to_utf8_decimal(draft));
+            qty_color = text_colors::selected;
+        } else if (orig > model::kCheatItemMax) {
+            qty_line = u8"目前數量：";
+            qty_line.append(to_utf8_decimal(orig));
+            qty_line.append(u8" (超過999，未改保留)");
+            qty_color = text_colors::moderate_injury;
+        } else {
+            qty_line = u8"目前數量：";
+            qty_line.append(to_utf8_decimal(orig));
+            qty_line.append(u8" (範圍 0-999)");
+        }
+
+        std::u8string info_line;
+        auto info_color = text_colors::menu_normal;
+        if (!menu.editing_item_in_use_reason().empty()) {
+            info_line = menu.editing_item_in_use_reason();
+            info_color = text_colors::moderate_injury;
+        } else if (model::cheat_item_requires_story_warning(menu.editing_item_category())) {
+            info_line = u8"注意：此類物品可能影響劇情，套用前會再確認";
+            info_color = text_colors::moderate_injury;
+        } else {
+            info_line = u8"設為 0 會移除此物品";
+        }
+
+        const std::u8string_view step_hint = u8"左右 +/-1   上下 +/-10（按住可連續調整）";
+        const std::u8string_view modal_hint = swapped ? u8"B套用  A取消" : u8"A套用  B取消";
+
+        const auto title_font = fit_font(title, m_inner, ui_renderer, framebuffer, 10U);
+        const auto qty_font = fit_font(qty_line, m_inner, ui_renderer, framebuffer, 10U);
+        const auto info_font = fit_font(info_line, m_inner, ui_renderer, framebuffer, 8U);
+        const auto step_font = fit_font(step_hint, m_inner, ui_renderer, framebuffer, 8U);
+        const auto mhint_font = fit_font(modal_hint, m_inner, ui_renderer, framebuffer, 9U);
+        const int mhint_w = measure_utf8_width(
+            modal_hint, ui_renderer.font_metrics(framebuffer, mhint_font));
+
+        if (!ui_renderer.draw_text_utf8(
+                framebuffer, mx + m_pad, my + scale(10), title, text_colors::selected, palette, title_font) ||
+            !ui_renderer.draw_text_utf8(
+                framebuffer, mx + m_pad, my + scale(29), qty_line, qty_color, palette, qty_font) ||
+            !ui_renderer.draw_text_utf8(
+                framebuffer, mx + m_pad, my + scale(47), info_line, info_color, palette, info_font) ||
+            !ui_renderer.draw_text_utf8(
+                framebuffer, mx + m_pad, my + scale(64), step_hint, text_colors::menu_normal, palette, step_font) ||
+            !ui_renderer.draw_text_utf8(
+                framebuffer,
+                mx + (mw - mhint_w) / 2,
+                my + scale(82),
+                modal_hint,
+                text_colors::selected,
+                palette,
+                mhint_font)) {
+            return false;
+        }
+    } else if (menu.modal() != CheatMenuModal::none) {
         const int mw = std::min(fb_width - 8, scale(256));
         const int mh = std::min(fb_height - 8, scale(86));
         const int mx = (fb_width - mw) / 2;
@@ -578,8 +927,11 @@ bool CheatMenuRenderer::render(
         const int mhint_w = measure_utf8_width(
             modal_hint, ui_renderer.font_metrics(framebuffer, mhint_font));
 
+        const auto title_color = menu.modal() == CheatMenuModal::confirm_story_item
+            ? text_colors::moderate_injury
+            : text_colors::selected;
         if (!ui_renderer.draw_text_utf8(
-                framebuffer, mx + m_pad, my + scale(10), menu.modal_title(), text_colors::selected, palette, title_font) ||
+                framebuffer, mx + m_pad, my + scale(10), menu.modal_title(), title_color, palette, title_font) ||
             !ui_renderer.draw_text_utf8(
                 framebuffer, mx + m_pad, my + scale(29), menu.modal_line1(), text_colors::notice, palette, body1_font) ||
             !ui_renderer.draw_text_utf8(

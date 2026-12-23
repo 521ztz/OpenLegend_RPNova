@@ -145,7 +145,8 @@ void LegacyInputCoordinator::release_stick_menu_key(
     const auto key = active_stick_menu_key_;
     active_stick_menu_key_ = compat::HostKey::unknown;
     if (game_.view() == app::LegacyGameView::cheat_menu &&
-        (key == compat::HostKey::left || key == compat::HostKey::right)) {
+        (key == compat::HostKey::left || key == compat::HostKey::right ||
+         key == compat::HostKey::up || key == compat::HostKey::down)) {
         game_.reset_cheat_menu_repeat();
     }
     key_repeat.handle_key_up(key, now);
@@ -277,7 +278,9 @@ void LegacyInputCoordinator::dispatch_gamepad_actions(
             }
             if (game_.view() == app::LegacyGameView::cheat_menu &&
                 (action.key == compat::HostKey::left || action.key == compat::HostKey::right ||
-                 action.key == compat::HostKey::keypad_4 || action.key == compat::HostKey::keypad_6)) {
+                 action.key == compat::HostKey::up || action.key == compat::HostKey::down ||
+                 action.key == compat::HostKey::keypad_4 || action.key == compat::HostKey::keypad_6 ||
+                 action.key == compat::HostKey::keypad_8 || action.key == compat::HostKey::keypad_2)) {
                 game_.reset_cheat_menu_repeat();
             }
             keyboard_.handle_host_key(action.key, false);
@@ -393,7 +396,9 @@ void LegacyInputCoordinator::process_host_events(
             key_repeat.handle_key_up(event.key, input_now);
             if (game_.view() == app::LegacyGameView::cheat_menu &&
                 (event.key == compat::HostKey::left || event.key == compat::HostKey::right ||
-                 event.key == compat::HostKey::keypad_4 || event.key == compat::HostKey::keypad_6)) {
+                 event.key == compat::HostKey::up || event.key == compat::HostKey::down ||
+                 event.key == compat::HostKey::keypad_4 || event.key == compat::HostKey::keypad_6 ||
+                 event.key == compat::HostKey::keypad_8 || event.key == compat::HostKey::keypad_2)) {
                 game_.reset_cheat_menu_repeat();
             }
             keyboard_.handle_host_key(event.key, false);

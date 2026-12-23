@@ -13,6 +13,10 @@ namespace openlegend::model {
 inline constexpr std::int16_t kCheatSilverItemId = 174;
 inline constexpr std::int64_t kCheatSilverMin = 0;
 inline constexpr std::int64_t kCheatSilverMax = 30'000;
+inline constexpr std::int64_t kCheatItemMin = 0;
+inline constexpr std::int64_t kCheatItemMax = 999;
+inline constexpr std::int16_t kCheatFirstHeavenlyBookItemId = 144;
+inline constexpr std::int16_t kCheatLastHeavenlyBookItemId = 157;
 inline constexpr std::int64_t kCheatPhysicalPowerMin = 0;
 inline constexpr std::int64_t kCheatPhysicalPowerMax = 100;
 inline constexpr std::int64_t kCheatMpTypeMin = 0;
@@ -20,6 +24,52 @@ inline constexpr std::int64_t kCheatMpTypeMax = 2;
 inline constexpr std::int64_t kCheatAttackTwiceMin = 0;
 inline constexpr std::int64_t kCheatAttackTwiceMax = 1;
 inline constexpr std::size_t kCheatBackupRetentionCount = 10U;
+
+// Matches text::game_strings::kItemCategoryLabels indices 0..7.
+enum class CheatItemCategory : std::uint8_t {
+    all = 0,
+    medicine = 1,
+    weapon = 2,
+    armor = 3,
+    manual = 4,
+    hidden_weapon = 5,
+    other = 6,
+    heavenly_book = 7,
+    count = 8,
+};
+
+inline constexpr std::size_t kCheatItemCategoryCount =
+    static_cast<std::size_t>(CheatItemCategory::count);
+
+NODISCARD constexpr CheatItemCategory classify_cheat_item(
+    const std::int16_t item_id,
+    const std::int16_t item_type,
+    const std::int16_t equipment_type) noexcept {
+    if (item_id >= kCheatFirstHeavenlyBookItemId &&
+        item_id <= kCheatLastHeavenlyBookItemId) {
+        return CheatItemCategory::heavenly_book;
+    }
+    if (item_type == 3) {
+        return CheatItemCategory::medicine;
+    }
+    if (item_type == 1) {
+        return equipment_type == 1 ? CheatItemCategory::armor
+                                   : CheatItemCategory::weapon;
+    }
+    if (item_type == 2) {
+        return CheatItemCategory::manual;
+    }
+    if (item_type == 4) {
+        return CheatItemCategory::hidden_weapon;
+    }
+    return CheatItemCategory::other;
+}
+
+NODISCARD constexpr bool cheat_item_requires_story_warning(
+    const CheatItemCategory category) noexcept {
+    return category == CheatItemCategory::other ||
+        category == CheatItemCategory::heavenly_book;
+}
 
 enum class CheatAttribute : std::uint8_t {
     level = 0,

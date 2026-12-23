@@ -61,7 +61,8 @@ void CheatMenuController::open(
     const std::size_t selected_member_index,
     const model::RoleState& role,
     const std::int64_t silver,
-    const bool new_game_plus) {
+    const bool new_game_plus,
+    std::vector<CheatItemEntry> items) {
     tab_ = CheatMenuTab::attributes;
     modal_ = CheatMenuModal::none;
     pending_action_ = CheatMenuAction::none;
@@ -76,6 +77,17 @@ void CheatMenuController::open(
     original_silver_ = silver;
     draft_silver_ = silver;
     new_game_plus_ = new_game_plus;
+    all_items_ = std::move(items);
+    item_category_ = model::CheatItemCategory::all;
+    item_on_category_row_ = true;
+    item_index_ = 0U;
+    rebuild_filtered_items(true);
+    editing_item_id_ = 0;
+    editing_item_name_.clear();
+    editing_item_category_ = model::CheatItemCategory::other;
+    editing_item_original_ = 0;
+    editing_item_draft_ = 0;
+    editing_item_in_use_reason_.clear();
     attr_cursor_ = 0U;
     attr_scroll_ = 0U;
     silver_cursor_ = 0U;
@@ -100,12 +112,97 @@ void CheatMenuController::set_member_role(
 
 void CheatMenuController::sync_after_apply(
     const model::RoleState& role,
-    const std::int64_t silver) {
+    const std::int64_t silver,
+    std::vector<CheatItemEntry> items) {
     original_role_ = role;
     draft_role_ = role;
     original_silver_ = silver;
     draft_silver_ = silver;
+    all_items_ = std::move(items);
+    rebuild_filtered_items(false);
     reset_repeat();
+}
+
+const CheatItemEntry* CheatMenuController::filtered_item_at(
+    const std::size_t filtered_idx) const noexcept {
+    if (filtered_idx >= filtered_item_indices_.size()) {
+        return nullptr;
+    }
+    const auto raw_idx = filtered_item_indices_[filtered_idx];
+    return raw_idx < all_items_.size() ? &all_items_[raw_idx] : nullptr;
+}
+
+std::size_t CheatMenuController::item_page_count() const noexcept {
+    if (filtered_item_indices_.empty()) {
+        return 0U;
+    }
+    return (filtered_item_indices_.size() + kItemsPerPage - 1U) / kItemsPerPage;
+}
+
+std::size_t CheatMenuController::item_current_page() const noexcept {
+    if (filtered_item_indices_.empty()) {
+        return 0U;
+    }
+    return std::min(item_index_, filtered_item_indices_.size() - 1U) / kItemsPerPage;
+}
+
+void CheatMenuController::rebuild_filtered_items(const bool reset_cursor) noexcept {
+    filtered_item_indices_.clear();
+    filtered_item_indices_.reserve(all_items_.size());
+    for (std::size_t i = 0U; i < all_items_.size(); ++i) {
+        if (item_category_ == model::CheatItemCategory::all ||
+            all_items_[i].category == item_category_) {
+            filtered_item_indices_.push_back(i);
+        }
+    }
+    if (filtered_item_indices_.empty()) {
+        item_index_ = 0U;
+        item_on_category_row_ = true;
+    } else if (reset_cursor) {
+        item_index_ = 0U;
+    } else {
+        item_index_ = std::min(item_index_, filtered_item_indices_.size() - 1U);
+    }
+}
+
+void CheatMenuController::adjust_item_quantity(
+    const std::uint8_t translated_key) noexcept {
+    using namespace input::legacy_key;
+    std::int64_t delta = 0;
+    if (translated_key == right) {
+        delta = 1;
+    } else if (translated_key == left) {
+        delta = -1;
+    } else if (translated_key == up) {
+        delta = 10;
+    } else if (translated_key == down) {
+        delta = -10;
+    } else {
+        return;
+    }
+
+    if (delta > 0) {
+        if (editing_item_draft_ >= model::kCheatItemMax) {
+            // Preserve untouched values above 999 and cap edits at 999.
+            return;
+        }
+        if (editing_item_draft_ < model::kCheatItemMin) {
+            editing_item_draft_ = model::kCheatItemMin;
+        } else {
+            editing_item_draft_ = std::min<std::int64_t>(
+                model::kCheatItemMax, editing_item_draft_ + delta);
+        }
+    } else {
+        if (editing_item_draft_ <= model::kCheatItemMin) {
+            return;
+        }
+        if (editing_item_draft_ > model::kCheatItemMax) {
+            editing_item_draft_ = model::kCheatItemMax;
+        } else {
+            editing_item_draft_ = std::max<std::int64_t>(
+                model::kCheatItemMin, editing_item_draft_ + delta);
+        }
+    }
 }
 
 void CheatMenuController::show_notice(std::u8string text, const bool is_error) {
@@ -337,6 +434,56 @@ CheatMenuCommand CheatMenuController::handle_key(
     using namespace input::legacy_key;
 
     if (modal_ != CheatMenuModal::none) {
+        if (modal_ == CheatMenuModal::edit_item_quantity) {
+            if (translated_key == left || translated_key == right ||
+                translated_key == up || translated_key == down) {
+                adjust_item_quantity(translated_key);
+                return CheatMenuCommand::none;
+            }
+            if (is_repeat) {
+                return CheatMenuCommand::none;
+            }
+            if (translated_key == escape) {
+                modal_ = CheatMenuModal::none;
+                reset_repeat();
+                return CheatMenuCommand::none;
+            }
+            if (is_confirm_key(translated_key)) {
+                if (editing_item_draft_ == editing_item_original_) {
+                    modal_ = CheatMenuModal::none;
+                    reset_repeat();
+                    return CheatMenuCommand::none;
+                }
+                if (editing_item_draft_ == 0 && !editing_item_in_use_reason_.empty()) {
+                    modal_ = CheatMenuModal::none;
+                    show_notice(editing_item_in_use_reason_, true);
+                    reset_repeat();
+                    return CheatMenuCommand::none;
+                }
+                if (model::cheat_item_requires_story_warning(editing_item_category_)) {
+                    modal_ = CheatMenuModal::confirm_story_item;
+                    pending_action_ = CheatMenuAction::apply_item_edit;
+                    modal_title_ = editing_item_category_ == model::CheatItemCategory::heavenly_book
+                        ? u8"天書劇情警告"
+                        : u8"劇情物品警告";
+                    modal_line1_ = editing_item_category_ == model::CheatItemCategory::heavenly_book
+                        ? u8"增減天書可能影響劇情進度，確定要修改嗎？"
+                        : u8"「其他」含劇情物品，增減可能影響劇情。";
+                    std::u8string preview = editing_item_name_;
+                    preview.append(u8"：");
+                    preview.append(to_utf8_decimal(editing_item_original_));
+                    preview.append(u8" -> ");
+                    preview.append(to_utf8_decimal(editing_item_draft_));
+                    modal_line2_ = std::move(preview);
+                    reset_repeat();
+                    return CheatMenuCommand::none;
+                }
+                modal_ = CheatMenuModal::none;
+                reset_repeat();
+                return CheatMenuCommand::apply_item_edit;
+            }
+            return CheatMenuCommand::none;
+        }
         if (is_repeat) {
             return CheatMenuCommand::none;
         }
@@ -349,6 +496,11 @@ CheatMenuCommand CheatMenuController::handle_key(
         if (is_confirm_key(translated_key)) {
             if (modal_ == CheatMenuModal::confirm_discard) {
                 return execute_discard_target();
+            }
+            if (modal_ == CheatMenuModal::confirm_story_item) {
+                modal_ = CheatMenuModal::none;
+                pending_action_ = CheatMenuAction::none;
+                return CheatMenuCommand::apply_item_edit;
             }
             if (modal_ == CheatMenuModal::confirm_action) {
                 const auto action = pending_action_;
@@ -363,6 +515,8 @@ CheatMenuCommand CheatMenuController::handle_key(
                     return CheatMenuCommand::apply_role_edits;
                 case CheatMenuAction::apply_silver_edit:
                     return CheatMenuCommand::apply_silver_edit;
+                case CheatMenuAction::apply_item_edit:
+                    return CheatMenuCommand::apply_item_edit;
                 case CheatMenuAction::none:
                     return CheatMenuCommand::none;
                 }
@@ -379,9 +533,12 @@ CheatMenuCommand CheatMenuController::handle_key(
         if (is_repeat) {
             return CheatMenuCommand::none;
         }
-        const auto next_tab = tab_ == CheatMenuTab::attributes
-            ? CheatMenuTab::silver
-            : CheatMenuTab::attributes;
+        constexpr std::size_t kTabCount = static_cast<std::size_t>(CheatMenuTab::count);
+        const auto current = static_cast<std::size_t>(tab_);
+        const auto next_idx = translated_key == page_down
+            ? ((current + 1U) % kTabCount)
+            : ((current + kTabCount - 1U) % kTabCount);
+        const auto next_tab = static_cast<CheatMenuTab>(next_idx);
         if (has_pending_changes()) {
             begin_discard_confirmation(DiscardTarget::switch_tab, next_tab);
             return CheatMenuCommand::none;
@@ -461,6 +618,97 @@ CheatMenuCommand CheatMenuController::handle_key(
                 attr_cursor_ = 1U;
                 ensure_attr_scroll_visible();
             }
+            return CheatMenuCommand::none;
+        }
+        return CheatMenuCommand::none;
+    }
+
+    if (tab_ == CheatMenuTab::items) {
+        if (item_on_category_row_) {
+            if (translated_key == left || translated_key == right) {
+                const auto current = static_cast<std::size_t>(item_category_);
+                const auto next_cat = translated_key == right
+                    ? ((current + 1U) % model::kCheatItemCategoryCount)
+                    : ((current + model::kCheatItemCategoryCount - 1U) %
+                       model::kCheatItemCategoryCount);
+                item_category_ = static_cast<model::CheatItemCategory>(next_cat);
+                rebuild_filtered_items(true);
+                clear_notice();
+                return CheatMenuCommand::none;
+            }
+            if (translated_key == down && !filtered_item_indices_.empty()) {
+                item_on_category_row_ = false;
+                item_index_ = 0U;
+                return CheatMenuCommand::none;
+            }
+            if (translated_key == up && !is_repeat && !filtered_item_indices_.empty()) {
+                item_on_category_row_ = false;
+                item_index_ = filtered_item_indices_.size() - 1U;
+                return CheatMenuCommand::none;
+            }
+            if (is_confirm_key(translated_key) && !is_repeat && !filtered_item_indices_.empty()) {
+                item_on_category_row_ = false;
+                item_index_ = 0U;
+                return CheatMenuCommand::none;
+            }
+            return CheatMenuCommand::none;
+        }
+
+        if (filtered_item_indices_.empty()) {
+            item_on_category_row_ = true;
+            item_index_ = 0U;
+            return CheatMenuCommand::none;
+        }
+
+        if (translated_key == up) {
+            if (item_index_ > 0U) {
+                --item_index_;
+            } else {
+                item_on_category_row_ = true;
+            }
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == down) {
+            if (item_index_ + 1U < filtered_item_indices_.size()) {
+                ++item_index_;
+            } else if (!is_repeat) {
+                item_on_category_row_ = true;
+            }
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == left) {
+            const auto page = item_index_ / kItemsPerPage;
+            const auto row = item_index_ % kItemsPerPage;
+            if (page > 0U) {
+                item_index_ = (page - 1U) * kItemsPerPage + row;
+            }
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == right) {
+            const auto page = item_index_ / kItemsPerPage;
+            const auto row = item_index_ % kItemsPerPage;
+            const auto total_pages = item_page_count();
+            if (page + 1U < total_pages) {
+                item_index_ = std::min(
+                    (page + 1U) * kItemsPerPage + row,
+                    filtered_item_indices_.size() - 1U);
+            }
+            return CheatMenuCommand::none;
+        }
+        if (is_confirm_key(translated_key) && !is_repeat) {
+            const auto* entry = filtered_item_at(item_index_);
+            if (entry == nullptr) {
+                return CheatMenuCommand::none;
+            }
+            editing_item_id_ = entry->item_id;
+            editing_item_name_ = entry->name;
+            editing_item_category_ = entry->category;
+            editing_item_original_ = entry->quantity;
+            editing_item_draft_ = entry->quantity;
+            editing_item_in_use_reason_ = entry->in_use_reason;
+            modal_ = CheatMenuModal::edit_item_quantity;
+            clear_notice();
+            reset_repeat();
             return CheatMenuCommand::none;
         }
         return CheatMenuCommand::none;

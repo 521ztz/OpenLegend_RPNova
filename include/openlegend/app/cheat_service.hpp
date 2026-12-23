@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -57,6 +58,21 @@ struct CheatRoleEdit {
     NODISCARD bool operator==(const CheatRoleEdit&) const = default;
 };
 
+struct CheatItemUsage {
+    std::size_t role_index{};
+    std::u8string role_name;
+    bool equipped{};
+    bool practicing{};
+};
+
+struct CheatItemCatalogEntry {
+    std::int16_t item_id{};
+    model::CheatItemCategory category{model::CheatItemCategory::other};
+    std::u8string name;
+    std::int64_t quantity{};
+    std::optional<CheatItemUsage> usage;
+};
+
 struct CheatApplyResult {
     bool ok{};
     bool changed{};
@@ -72,7 +88,20 @@ NODISCARD CheatBackupResult create_cheat_backup(
     const std::filesystem::path& save_root,
     const CheatBackupOptions& options = {});
 
+NODISCARD std::int64_t current_item_count(
+    const model::RuntimeRangerHeader& header,
+    std::int16_t item_id) noexcept;
+
 NODISCARD std::int64_t current_silver(const model::RuntimeRangerHeader& header) noexcept;
+
+NODISCARD std::optional<CheatItemUsage> find_item_usage(
+    const model::RuntimeRangerState& ranger,
+    std::int16_t item_id);
+
+NODISCARD std::u8string format_item_in_use_reason(const CheatItemUsage& usage);
+
+NODISCARD std::vector<CheatItemCatalogEntry> build_cheat_item_catalog(
+    const model::RuntimeRangerState& ranger);
 
 NODISCARD bool is_party_member(
     const model::RuntimeRangerHeader& header,
@@ -91,6 +120,12 @@ NODISCARD CheatApplyResult apply_silver(
     model::RuntimeGameSnapshot& snapshot,
     std::int64_t target_amount,
     bool fill_to_max_mode,
+    const CheatValidationContext& context);
+
+NODISCARD CheatApplyResult apply_item_quantity(
+    model::RuntimeGameSnapshot& snapshot,
+    std::int16_t item_id,
+    std::int64_t target_amount,
     const CheatValidationContext& context);
 
 NODISCARD CheatApplyResult apply_role_edits(

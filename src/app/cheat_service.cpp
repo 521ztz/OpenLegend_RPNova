@@ -14,6 +14,7 @@
 
 #include "openlegend/model/checked_arithmetic.hpp"
 #include "openlegend/persistence/toml_snapshot.hpp"
+#include "openlegend/text/big5.hpp"
 
 namespace openlegend::app {
 namespace {
@@ -390,6 +391,97 @@ NODISCARD bool has_inventory_slot_for(
     return false;
 }
 
+NODISCARD std::optional<std::size_t> find_first_inventory_slot(
+    const model::RuntimeRangerHeader& header,
+    const std::int16_t item_id) noexcept {
+    for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
+        if (header.inventory_item(slot).value == item_id) {
+            return slot;
+        }
+    }
+    return std::nullopt;
+}
+
+NODISCARD std::span<const std::uint8_t> raw_item_name_bytes(
+    const model::ItemRecord& item) noexcept {
+    const std::size_t offset = item.word(model::item_word::show_introduction) == 0
+        ? model::item_word::name_byte
+        : model::item_word::secondary_name_begin * 2U;
+    const std::size_t max_bytes = item.word(model::item_word::show_introduction) == 0
+        ? model::item_word::name_bytes
+        : model::item_word::secondary_name_count * 2U;
+    const auto field = std::span<const std::uint8_t>{item.bytes}.subspan(offset, max_bytes);
+    const auto end = std::find(field.begin(), field.end(), std::uint8_t{0U});
+    return field.first(static_cast<std::size_t>(end - field.begin()));
+}
+
+NODISCARD bool is_ideographic_space_at(
+    const std::u8string_view text,
+    const std::size_t index) noexcept {
+    return index + 2U < text.size() &&
+        static_cast<std::uint8_t>(text[index]) == 0xE3U &&
+        static_cast<std::uint8_t>(text[index + 1U]) == 0x80U &&
+        static_cast<std::uint8_t>(text[index + 2U]) == 0x80U;
+}
+
+NODISCARD std::optional<std::u8string> decode_valid_item_name(
+    const model::ItemRecord& item) {
+    const auto raw = raw_item_name_bytes(item);
+    if (raw.empty()) {
+        return std::nullopt;
+    }
+    auto decoded = text::decode_big5(text::Big5TextView{raw});
+    if (!decoded.has_value()) {
+        return std::nullopt;
+    }
+    // Trim trailing ASCII whitespace and full-width ideographic space (U+3000).
+    while (!decoded->empty()) {
+        const auto last = static_cast<std::uint8_t>(decoded->back());
+        if (last == ' ' || last == '\t' || last == '\r' || last == '\n') {
+            decoded->pop_back();
+            continue;
+        }
+        if (decoded->size() >= 3U && is_ideographic_space_at(*decoded, decoded->size() - 3U)) {
+            decoded->resize(decoded->size() - 3U);
+            continue;
+        }
+        break;
+    }
+    bool has_visible_char = false;
+    for (std::size_t i = 0U; i < decoded->size();) {
+        const auto byte = static_cast<std::uint8_t>((*decoded)[i]);
+        if (byte < 0x20U) {
+            return std::nullopt;
+        }
+        if (byte == ' ') {
+            ++i;
+            continue;
+        }
+        if (is_ideographic_space_at(*decoded, i)) {
+            i += 3U;
+            continue;
+        }
+        has_visible_char = true;
+        if (byte < 0x80U) {
+            ++i;
+        } else if ((byte & 0xE0U) == 0xC0U) {
+            i += 2U;
+        } else if ((byte & 0xF0U) == 0xE0U) {
+            i += 3U;
+        } else {
+            i += 4U;
+        }
+    }
+    if (!has_visible_char) {
+        return std::nullopt;
+    }
+    return decoded;
+}
+
+NODISCARD std::string utf8_to_std_string(const std::u8string_view text) {
+    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+}
+
 }  // namespace
 
 std::filesystem::path default_cheat_backup_root(
@@ -582,10 +674,12 @@ CheatBackupResult create_cheat_backup(
     return result;
 }
 
-std::int64_t current_silver(const model::RuntimeRangerHeader& header) noexcept {
+std::int64_t current_item_count(
+    const model::RuntimeRangerHeader& header,
+    const std::int16_t item_id) noexcept {
     std::int64_t total = 0;
     for (std::size_t slot = 0U; slot < model::kInventoryCount; ++slot) {
-        if (header.inventory_item(slot).value == model::kCheatSilverItemId) {
+        if (header.inventory_item(slot).value == item_id) {
             const auto sum = model::checked_add(total, header.inventory_count(slot));
             if (!sum.has_value()) {
                 return std::numeric_limits<std::int64_t>::max();
@@ -594,6 +688,103 @@ std::int64_t current_silver(const model::RuntimeRangerHeader& header) noexcept {
         }
     }
     return total;
+}
+
+std::int64_t current_silver(const model::RuntimeRangerHeader& header) noexcept {
+    return current_item_count(header, model::kCheatSilverItemId);
+}
+
+std::optional<CheatItemUsage> find_item_usage(
+    const model::RuntimeRangerState& ranger,
+    const std::int16_t item_id) {
+    if (item_id < 0 || static_cast<std::size_t>(item_id) >= ranger.items.size()) {
+        return std::nullopt;
+    }
+    const auto& item = ranger.items[static_cast<std::size_t>(item_id)];
+    const auto user_id = item.word(model::item_word::user);
+    if (user_id >= 0 && static_cast<std::size_t>(user_id) < ranger.roles.size()) {
+        const auto idx = static_cast<std::size_t>(user_id);
+        const auto& role = ranger.roles[idx];
+        bool equipped = role.equipment[0].value == item_id ||
+            role.equipment[1].value == item_id;
+        bool practicing = role.practice_item.value == item_id;
+        if (!equipped && !practicing) {
+            const auto item_type = item.word(model::item_word::item_type);
+            if (item_type == 1) {
+                equipped = true;
+            } else if (item_type == 2) {
+                practicing = true;
+            }
+        }
+        return CheatItemUsage{idx, role.name, equipped, practicing};
+    }
+
+    // Only check party members and roles that have joined; unjoined NPCs in
+    // RANGER.GRP carry default equipment IDs while item_word::user is -1.
+    for (std::size_t idx = 0U; idx < ranger.roles.size(); ++idx) {
+        const auto& role = ranger.roles[idx];
+        if (!is_party_member(ranger.header, idx) && !role.ever_joined) {
+            continue;
+        }
+        if (role.equipment[0].value == item_id || role.equipment[1].value == item_id) {
+            return CheatItemUsage{idx, role.name, true, false};
+        }
+        if (role.practice_item.value == item_id) {
+            return CheatItemUsage{idx, role.name, false, true};
+        }
+    }
+    return std::nullopt;
+}
+
+std::u8string format_item_in_use_reason(const CheatItemUsage& usage) {
+    const std::u8string_view who = usage.role_name.empty()
+        ? std::u8string_view{u8"角色"}
+        : std::u8string_view{usage.role_name};
+    std::u8string reason = u8"此物品正被";
+    reason.append(who);
+    if (usage.equipped) {
+        reason.append(u8"裝備，不可設為0");
+    } else if (usage.practicing) {
+        reason.append(u8"修煉，不可設為0");
+    } else {
+        reason.append(u8"使用，不可設為0");
+    }
+    return reason;
+}
+
+std::vector<CheatItemCatalogEntry> build_cheat_item_catalog(
+    const model::RuntimeRangerState& ranger) {
+    std::vector<CheatItemCatalogEntry> catalog;
+    catalog.reserve(ranger.items.size());
+    for (std::size_t idx = 0U; idx < ranger.items.size(); ++idx) {
+        if (idx > static_cast<std::size_t>(std::numeric_limits<std::int16_t>::max())) {
+            break;
+        }
+        const auto item_id = static_cast<std::int16_t>(idx);
+        if (item_id == model::kCheatSilverItemId) {
+            continue;
+        }
+        const auto& item = ranger.items[idx];
+        if (item.word(model::item_word::id) != item_id) {
+            continue;
+        }
+        auto name = decode_valid_item_name(item);
+        if (!name.has_value()) {
+            continue;
+        }
+        const auto category = model::classify_cheat_item(
+            item_id,
+            item.word(model::item_word::item_type),
+            item.word(model::item_word::equipment_type));
+        catalog.push_back(CheatItemCatalogEntry{
+            .item_id = item_id,
+            .category = category,
+            .name = std::move(*name),
+            .quantity = current_item_count(ranger.header, item_id),
+            .usage = find_item_usage(ranger, item_id),
+        });
+    }
+    return catalog;
 }
 
 bool is_party_member(
@@ -754,6 +945,89 @@ CheatApplyResult apply_silver(
     // Do NOT trust RuntimeRangerHeader::add_inventory() return value alone:
     // verify the actual resulting silver count matches the requested target.
     const auto actual = current_silver(candidate.ranger.header);
+    if (actual != target_amount) {
+        return {false, false, "物品欄已滿或數量不符，未作任何修改"};
+    }
+
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, true, {}};
+}
+
+CheatApplyResult apply_item_quantity(
+    model::RuntimeGameSnapshot& snapshot,
+    const std::int16_t item_id,
+    const std::int64_t target_amount,
+    const CheatValidationContext& context) {
+    if (item_id < 0 || static_cast<std::size_t>(item_id) >= snapshot.ranger.items.size() ||
+        item_id == model::kCheatSilverItemId ||
+        snapshot.ranger.items[static_cast<std::size_t>(item_id)].word(model::item_word::id) != item_id) {
+        return {false, false, "無效的物品編號"};
+    }
+
+    auto candidate = snapshot;
+    const auto existing = current_item_count(candidate.ranger.header, item_id);
+    if (target_amount == existing) {
+        return {true, false, {}};
+    }
+    if (target_amount < model::kCheatItemMin || target_amount > model::kCheatItemMax) {
+        return {false, false, "物品數量超出 0 至 999 範圍"};
+    }
+
+    const model::ItemId id{item_id};
+    if (target_amount == 0) {
+        if (const auto usage = find_item_usage(candidate.ranger, item_id); usage.has_value()) {
+            return {false, false, utf8_to_std_string(format_item_in_use_reason(*usage))};
+        }
+        for (std::size_t guard = 0U; guard < model::kInventoryCount; ++guard) {
+            const auto slot = find_first_inventory_slot(candidate.ranger.header, item_id);
+            if (!slot.has_value()) {
+                break;
+            }
+            const auto count = candidate.ranger.header.inventory_count(*slot);
+            if (count <= 0) {
+                return {false, false, "物品欄位數量異常，未作任何修改"};
+            }
+            if (!candidate.ranger.header.change_first_inventory(id, -count)) {
+                return {false, false, "移除物品時發生溢位"};
+            }
+        }
+    } else if (existing > 0 && target_amount > existing) {
+        // Never call add_inventory() on an existing item: upstream adds to every duplicate slot.
+        const auto delta = model::checked_subtract(target_amount, existing);
+        if (!delta.has_value() || !candidate.ranger.header.change_first_inventory(id, *delta)) {
+            return {false, false, "調整物品數量時發生溢位"};
+        }
+    } else if (existing > 0 && target_amount < existing) {
+        std::int64_t remaining_to_remove = existing - target_amount;
+        for (std::size_t guard = 0U; guard < model::kInventoryCount && remaining_to_remove > 0; ++guard) {
+            const auto slot = find_first_inventory_slot(candidate.ranger.header, item_id);
+            if (!slot.has_value()) {
+                break;
+            }
+            const auto count = candidate.ranger.header.inventory_count(*slot);
+            if (count <= 0) {
+                return {false, false, "物品欄位數量異常，未作任何修改"};
+            }
+            const auto step = std::min(count, remaining_to_remove);
+            if (!candidate.ranger.header.change_first_inventory(id, -step)) {
+                return {false, false, "調整物品數量時發生溢位"};
+            }
+            remaining_to_remove -= step;
+        }
+    } else {
+        if (!has_inventory_slot_for(candidate.ranger.header, id)) {
+            return {false, false, "物品欄已滿（200格），無法新增物品"};
+        }
+        static_cast<void>(candidate.ranger.header.add_inventory(id, target_amount));
+    }
+
+    // Do NOT trust RuntimeRangerHeader::add_inventory() return value alone:
+    // verify the actual resulting total matches the requested target.
+    const auto actual = current_item_count(candidate.ranger.header, item_id);
     if (actual != target_amount) {
         return {false, false, "物品欄已滿或數量不符，未作任何修改"};
     }

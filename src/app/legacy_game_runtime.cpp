@@ -1750,6 +1750,32 @@ bool LegacyGameRuntime::can_open_cheat_menu() const noexcept {
     return false;
 }
 
+namespace {
+
+NODISCARD std::vector<ui::CheatItemEntry> build_cheat_menu_items(
+    const model::RuntimeRangerState& ranger) {
+    auto catalog = build_cheat_item_catalog(ranger);
+    std::vector<ui::CheatItemEntry> items;
+    items.reserve(catalog.size());
+    for (auto& entry : catalog) {
+        ui::CheatItemEntry item;
+        item.item_id = entry.item_id;
+        item.category = entry.category;
+        item.name = std::move(entry.name);
+        item.quantity = entry.quantity;
+        if (entry.usage.has_value()) {
+            item.in_use = true;
+            item.equipped = entry.usage->equipped;
+            item.practicing = entry.usage->practicing;
+            item.in_use_reason = format_item_in_use_reason(*entry.usage);
+        }
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
+}  // namespace
+
 void LegacyGameRuntime::enter_cheat_menu(const LegacyGameView return_view) {
     const auto* snapshot = game_state_.snapshot();
     if (snapshot == nullptr) {
@@ -1778,7 +1804,8 @@ void LegacyGameRuntime::enter_cheat_menu(const LegacyGameView return_view) {
         0U,
         first_role,
         current_silver(snapshot->ranger.header),
-        snapshot->configuration.enabled);
+        snapshot->configuration.enabled,
+        build_cheat_menu_items(snapshot->ranger));
     set_view(LegacyGameView::cheat_menu, "open cheat menu");
 }
 
@@ -1823,6 +1850,14 @@ void LegacyGameRuntime::execute_cheat_action(
     auto* snapshot = game_state_.snapshot();
     if (snapshot == nullptr || cheat_menu_.party_members().empty()) {
         return;
+    }
+    if (action == ui::CheatMenuAction::apply_item_edit &&
+        cheat_menu_.editing_item_draft() == 0) {
+        if (const auto usage = find_item_usage(snapshot->ranger, cheat_menu_.editing_item_id());
+            usage.has_value()) {
+            cheat_menu_.show_notice(format_item_in_use_reason(*usage), true);
+            return;
+        }
     }
     if (!skip_backup && !cheat_backup_done_this_open_) {
         const auto backup = create_cheat_backup(save_root_path_, cheat_backup_options_);
@@ -1876,6 +1911,16 @@ void LegacyGameRuntime::execute_cheat_action(
         success_message = u8"已套用屬性修改";
         break;
     }
+    case ui::CheatMenuAction::apply_item_edit:
+        result = apply_item_quantity(
+            *snapshot,
+            cheat_menu_.editing_item_id(),
+            cheat_menu_.editing_item_draft(),
+            ctx);
+        success_message = cheat_menu_.editing_item_draft() == 0
+            ? u8"已移除物品（返回大地圖存檔保留）"
+            : u8"已套用物品數量修改（返回大地圖存檔保留）";
+        break;
     case ui::CheatMenuAction::none:
         return;
     }
@@ -1890,7 +1935,8 @@ void LegacyGameRuntime::execute_cheat_action(
     update_menu_counts();
     cheat_menu_.sync_after_apply(
         snapshot->ranger.roles[role_index],
-        current_silver(snapshot->ranger.header));
+        current_silver(snapshot->ranger.header),
+        build_cheat_menu_items(snapshot->ranger));
     cheat_menu_.show_notice(std::move(success_message), false);
 }
 
@@ -1921,6 +1967,9 @@ void LegacyGameRuntime::handle_cheat_menu_command(const ui::CheatMenuCommand com
         break;
     case ui::CheatMenuCommand::apply_fill_silver:
         execute_cheat_action(ui::CheatMenuAction::fill_silver, false);
+        break;
+    case ui::CheatMenuCommand::apply_item_edit:
+        execute_cheat_action(ui::CheatMenuAction::apply_item_edit, false);
         break;
     case ui::CheatMenuCommand::confirm_without_backup:
         execute_cheat_action(cheat_menu_.pending_action(), true);
@@ -1994,7 +2043,8 @@ LegacyGameRuntime::direction_repeat_context() const noexcept {
         return DirectionRepeatContext::menu;
     }
     if (view_ == LegacyGameView::cheat_menu) {
-        return cheat_menu_.modal() == ui::CheatMenuModal::none
+        return (cheat_menu_.modal() == ui::CheatMenuModal::none ||
+                cheat_menu_.modal() == ui::CheatMenuModal::edit_item_quantity)
             ? DirectionRepeatContext::menu
             : DirectionRepeatContext::none;
     }
