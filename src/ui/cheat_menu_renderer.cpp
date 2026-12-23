@@ -1153,7 +1153,7 @@ bool CheatMenuRenderer::render(
             lv_line.append(to_utf8_decimal(orig_lv));
             lv_line.append(menu.new_game_plus() ? u8" (多周目上限100級)" : u8" (原版上限10級)");
         }
-        const std::u8string_view info_line = u8"設定第L級寫入 (L-1)*100，未改保留原熟練度";
+        const std::u8string_view info_line = u8"設定第 L 級寫入 (L-1)*100，未改保留原熟練度";
         const std::u8string_view step_hint = u8"左右 +/-1   上下 +/-10（按住可連續調整）";
         const std::u8string_view modal_hint = swapped ? u8"B套用  A取消" : u8"A套用  B取消";
 
