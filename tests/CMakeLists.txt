@@ -328,7 +328,7 @@ target_compile_definitions(
 )
 target_include_directories(openlegend_save_file_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/support ${PROJECT_SOURCE_DIR}/src/persistence)
-target_link_libraries(openlegend_save_file_tests PRIVATE openlegend_persistence)
+target_link_libraries(openlegend_save_file_tests PRIVATE openlegend_persistence openlegend_diagnostics)
 add_test(NAME openlegend.persistence.save_files COMMAND openlegend_save_file_tests)
 
 add_executable(openlegend_toml_slot_tests unit/persistence/toml_slot_test.cpp)
