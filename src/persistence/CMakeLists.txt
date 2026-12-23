@@ -25,6 +25,7 @@ target_link_libraries(
         openlegend_project_options
         openlegend_project_warnings
     PRIVATE
+        openlegend_diagnostics
         zstd::libzstd_static
         tomlplusplus::tomlplusplus
 )

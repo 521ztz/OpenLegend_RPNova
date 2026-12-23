@@ -2,6 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#if !defined(_WIN32)
+#include <ctime>
+#endif
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -52,6 +55,22 @@ public:
 };
 
 NODISCARD SaveFileOperations& native_save_file_operations();
+
+#if !defined(_WIN32)
+using PublishTimestampSetter = int (*)(const char* path, const struct timespec times[2]);
+
+class ScopedPublishTimestampSetter final {
+public:
+    explicit ScopedPublishTimestampSetter(PublishTimestampSetter setter) noexcept;
+    ~ScopedPublishTimestampSetter();
+
+    ScopedPublishTimestampSetter(const ScopedPublishTimestampSetter&) = delete;
+    ScopedPublishTimestampSetter& operator=(const ScopedPublishTimestampSetter&) = delete;
+
+private:
+    PublishTimestampSetter previous_{};
+};
+#endif
 
 NODISCARD SaveFileReadResult read_save_file(
     SaveFileOperations& operations, const std::filesystem::path& path,

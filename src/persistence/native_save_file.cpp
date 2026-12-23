@@ -1,9 +1,12 @@
 #include "save_file_operations.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <limits>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -19,6 +22,7 @@
 #endif
 
 #include "openlegend/attributes.hpp"
+#include "openlegend/diagnostics/log.hpp"
 
 namespace openlegend::persistence::detail {
 namespace {
@@ -103,6 +107,56 @@ private:
 
 void fail_posix(const char* operation) {
     throw std::system_error(errno, std::generic_category(), operation);
+}
+
+int default_publish_timestamp_setter(const char* path, const struct timespec times[2]) noexcept {
+    return ::utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW);
+}
+
+std::atomic<PublishTimestampSetter> g_publish_timestamp_setter{&default_publish_timestamp_setter};
+
+NODISCARD std::string utf8_path_string(const std::filesystem::path& path) {
+    const auto utf8 = path.u8string();
+    return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
+}
+
+NODISCARD struct timespec stat_mtime(const struct stat& info) noexcept {
+#if defined(__APPLE__)
+    return info.st_mtimespec;
+#else
+    return info.st_mtim;
+#endif
+}
+
+void preserve_published_mtime(
+    const std::filesystem::path& target,
+    const bool has_temporary_mtime,
+    const int stat_error,
+    const struct timespec temporary_mtime) noexcept {
+    try {
+        if (!has_temporary_mtime) {
+            diagnostics::log_warning(
+                "Published save file but failed to inspect temporary modification time for '" +
+                utf8_path_string(target) + "': " + std::generic_category().message(stat_error));
+            return;
+        }
+        struct timespec omit_atime{};
+        omit_atime.tv_nsec = UTIME_OMIT;
+        const std::array<struct timespec, 2> times{{omit_atime, temporary_mtime}};
+        const auto setter = g_publish_timestamp_setter.load(std::memory_order_acquire);
+        int result{};
+        do {
+            result = setter(target.c_str(), times.data());
+        } while (result < 0 && errno == EINTR);
+        if (result < 0) {
+            const int time_error = errno;
+            diagnostics::log_warning(
+                "Published save file but failed to update modification time for '" +
+                utf8_path_string(target) + "': " + std::generic_category().message(time_error));
+        }
+    } catch (...) {
+        diagnostics::log_warning("Published save file but failed to update modification time");
+    }
 }
 
 class NativeSaveFile final : public SaveFileHandle {
@@ -200,9 +254,21 @@ public:
         }
 #else
         static_cast<void>(replacing);
+        struct stat temporary_stat{};
+        int stat_result{};
+        do {
+            stat_result = ::lstat(temporary.c_str(), &temporary_stat);
+        } while (stat_result < 0 && errno == EINTR);
+        const bool has_temporary_mtime = (stat_result == 0);
+        const int stat_error = has_temporary_mtime ? 0 : errno;
         if (::rename(temporary.c_str(), target.c_str()) < 0) {
             fail_posix("replace save file");
         }
+        preserve_published_mtime(
+            target,
+            has_temporary_mtime,
+            stat_error,
+            has_temporary_mtime ? stat_mtime(temporary_stat) : timespec{});
 #endif
     }
 
@@ -280,5 +346,17 @@ SaveFileOperations& native_save_file_operations() {
     static NativeSaveFileOperations operations;
     return operations;
 }
+
+#if !defined(_WIN32)
+ScopedPublishTimestampSetter::ScopedPublishTimestampSetter(
+    const PublishTimestampSetter setter) noexcept
+    : previous_(g_publish_timestamp_setter.exchange(
+          setter != nullptr ? setter : &default_publish_timestamp_setter,
+          std::memory_order_acq_rel)) {}
+
+ScopedPublishTimestampSetter::~ScopedPublishTimestampSetter() {
+    g_publish_timestamp_setter.store(previous_, std::memory_order_release);
+}
+#endif
 
 }
