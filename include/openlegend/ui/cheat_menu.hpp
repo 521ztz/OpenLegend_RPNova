@@ -15,7 +15,8 @@ enum class CheatMenuTab : std::uint8_t {
     attributes = 0,
     silver = 1,
     items = 2,
-    count = 3,
+    magics = 3,
+    count = 4,
 };
 
 enum class CheatMenuModal : std::uint8_t {
@@ -25,6 +26,10 @@ enum class CheatMenuModal : std::uint8_t {
     confirm_no_save_backup,
     edit_item_quantity,
     confirm_story_item,
+    magic_slot_actions,
+    edit_magic_level,
+    select_magic,
+    confirm_magic_full,
 };
 
 enum class CheatMenuAction : std::uint8_t {
@@ -34,6 +39,12 @@ enum class CheatMenuAction : std::uint8_t {
     apply_role_edits,
     apply_silver_edit,
     apply_item_edit,
+    fill_practice_exp,
+    upgrade_all_magics_10,
+    apply_magic_level,
+    add_magic,
+    replace_magic,
+    remove_magic,
 };
 
 enum class CheatMenuCommand : std::uint8_t {
@@ -45,6 +56,12 @@ enum class CheatMenuCommand : std::uint8_t {
     apply_silver_edit,
     apply_fill_silver,
     apply_item_edit,
+    apply_fill_practice_exp,
+    apply_upgrade_all_magics_10,
+    apply_magic_level,
+    apply_add_magic,
+    apply_replace_magic,
+    apply_remove_magic,
     confirm_without_backup,
 };
 
@@ -71,11 +88,27 @@ struct CheatRoleEditEntry {
     NODISCARD bool operator==(const CheatRoleEditEntry&) const = default;
 };
 
+struct CheatMagicCatalogItem {
+    std::int16_t magic_id{};
+    std::u8string name;
+};
+
+struct CheatPracticeStatusView {
+    bool ready{};
+    std::u8string manual_name;
+    std::int64_t current_experience{};
+    std::int64_t required_experience{};
+    std::u8string reason;
+};
+
 class CheatMenuController {
 public:
     static constexpr std::size_t kVisibleAttributeRows = 8U;
     static constexpr std::size_t kAttributeRowCount = 1U + model::kCheatAttributeCount;  // full heal + 23 attrs
     static constexpr std::size_t kItemsPerPage = 8U;
+    static constexpr std::size_t kVisibleMagicRows = 8U;
+    static constexpr std::size_t kMagicRowCount = 2U + model::role_word::magic_count;  // fill practice + upgrade all 10 + 10 slots
+    static constexpr std::size_t kMagicsPerPage = 8U;
 
     void open(
         std::vector<CheatPartyMemberEntry> party_members,
@@ -83,16 +116,21 @@ public:
         const model::RoleState& role,
         std::int64_t silver,
         bool new_game_plus,
-        std::vector<CheatItemEntry> items = {});
+        std::vector<CheatItemEntry> items = {},
+        std::vector<CheatMagicCatalogItem> magics = {},
+        CheatPracticeStatusView practice_status = {});
 
     void set_member_role(
         std::size_t selected_member_index,
-        const model::RoleState& role);
+        const model::RoleState& role,
+        CheatPracticeStatusView practice_status = {});
 
     void sync_after_apply(
         const model::RoleState& role,
         std::int64_t silver,
-        std::vector<CheatItemEntry> items = {});
+        std::vector<CheatItemEntry> items = {},
+        std::vector<CheatMagicCatalogItem> magics = {},
+        CheatPracticeStatusView practice_status = {});
 
     void show_notice(std::u8string text, bool is_error = false);
 
@@ -181,6 +219,66 @@ public:
         return editing_item_in_use_reason_;
     }
 
+    // 0 = party selector row, 1 = fill practice exp, 2 = upgrade all to 10, 3..12 = magic slots 0..9
+    NODISCARD std::size_t magic_cursor() const noexcept { return magic_cursor_; }
+
+    NODISCARD std::size_t magic_scroll() const noexcept { return magic_scroll_; }
+
+    NODISCARD std::size_t magic_action_cursor() const noexcept { return magic_action_cursor_; }
+
+    NODISCARD std::size_t editing_magic_slot() const noexcept { return editing_magic_slot_; }
+
+    NODISCARD std::int16_t editing_magic_id() const noexcept { return editing_magic_id_; }
+
+    NODISCARD const std::u8string& editing_magic_name() const noexcept {
+        return editing_magic_name_;
+    }
+
+    NODISCARD std::int64_t editing_magic_original_level() const noexcept {
+        return editing_magic_original_level_;
+    }
+
+    NODISCARD std::int64_t editing_magic_draft_level() const noexcept {
+        return editing_magic_draft_level_;
+    }
+
+    NODISCARD std::int64_t editing_magic_original_proficiency() const noexcept {
+        return editing_magic_original_proficiency_;
+    }
+
+    NODISCARD bool magic_picker_replace() const noexcept { return magic_picker_replace_; }
+
+    NODISCARD std::size_t magic_picker_slot() const noexcept { return magic_picker_slot_; }
+
+    NODISCARD std::size_t magic_picker_index() const noexcept { return magic_picker_index_; }
+
+    NODISCARD std::size_t magic_picker_count() const noexcept { return all_magics_.size(); }
+
+    NODISCARD std::size_t magic_picker_page_count() const noexcept;
+
+    NODISCARD std::size_t magic_picker_current_page() const noexcept;
+
+    NODISCARD const CheatMagicCatalogItem* magic_picker_item_at(
+        std::size_t idx) const noexcept;
+
+    NODISCARD std::int16_t selected_picker_magic_id() const noexcept {
+        return selected_picker_magic_id_;
+    }
+
+    NODISCARD const std::u8string& magic_picker_error() const noexcept {
+        return magic_picker_error_;
+    }
+
+    NODISCARD const CheatPracticeStatusView& practice_status() const noexcept {
+        return practice_status_;
+    }
+
+    NODISCARD std::u8string magic_name_for_id(std::int16_t magic_id) const;
+
+    NODISCARD bool role_knows_magic(std::int16_t magic_id) const noexcept;
+
+    NODISCARD std::size_t role_learned_magic_count() const noexcept;
+
     NODISCARD std::uint32_t hold_repeat_count() const noexcept { return hold_repeat_count_; }
 
     NODISCARD bool has_role_changes() const noexcept;
@@ -221,6 +319,8 @@ private:
 
     void ensure_attr_scroll_visible() noexcept;
 
+    void ensure_magic_scroll_visible() noexcept;
+
     void discard_draft() noexcept;
 
     void begin_discard_confirmation(
@@ -243,6 +343,14 @@ private:
     void rebuild_filtered_items(bool reset_cursor) noexcept;
 
     void adjust_item_quantity(std::uint8_t translated_key) noexcept;
+
+    void adjust_magic_level(std::uint8_t translated_key) noexcept;
+
+    void open_magic_picker(bool replace, std::size_t slot_index);
+
+    CheatMenuCommand handle_magic_tab_key(std::uint8_t translated_key, bool is_repeat);
+
+    CheatMenuCommand handle_magic_modal_key(std::uint8_t translated_key, bool is_repeat);
 
     CheatMenuTab tab_{CheatMenuTab::attributes};
     CheatMenuModal modal_{CheatMenuModal::none};
@@ -276,6 +384,23 @@ private:
     std::size_t attr_cursor_{};
     std::size_t attr_scroll_{};
     std::size_t silver_cursor_{};
+
+    std::vector<CheatMagicCatalogItem> all_magics_;
+    CheatPracticeStatusView practice_status_{};
+    std::size_t magic_cursor_{};
+    std::size_t magic_scroll_{};
+    std::size_t magic_action_cursor_{};
+    std::size_t editing_magic_slot_{};
+    std::int16_t editing_magic_id_{};
+    std::u8string editing_magic_name_;
+    std::int64_t editing_magic_original_level_{1};
+    std::int64_t editing_magic_draft_level_{1};
+    std::int64_t editing_magic_original_proficiency_{};
+    bool magic_picker_replace_{};
+    std::size_t magic_picker_slot_{};
+    std::size_t magic_picker_index_{};
+    std::int16_t selected_picker_magic_id_{};
+    std::u8string magic_picker_error_;
 
     std::uint8_t last_adjust_key_{};
     std::uint32_t hold_repeat_count_{};

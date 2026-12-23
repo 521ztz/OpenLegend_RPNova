@@ -62,7 +62,9 @@ void CheatMenuController::open(
     const model::RoleState& role,
     const std::int64_t silver,
     const bool new_game_plus,
-    std::vector<CheatItemEntry> items) {
+    std::vector<CheatItemEntry> items,
+    std::vector<CheatMagicCatalogItem> magics,
+    CheatPracticeStatusView practice_status) {
     tab_ = CheatMenuTab::attributes;
     modal_ = CheatMenuModal::none;
     pending_action_ = CheatMenuAction::none;
@@ -88,6 +90,22 @@ void CheatMenuController::open(
     editing_item_original_ = 0;
     editing_item_draft_ = 0;
     editing_item_in_use_reason_.clear();
+    all_magics_ = std::move(magics);
+    practice_status_ = std::move(practice_status);
+    magic_cursor_ = 0U;
+    magic_scroll_ = 0U;
+    magic_action_cursor_ = 0U;
+    editing_magic_slot_ = 0U;
+    editing_magic_id_ = 0;
+    editing_magic_name_.clear();
+    editing_magic_original_level_ = 1;
+    editing_magic_draft_level_ = 1;
+    editing_magic_original_proficiency_ = 0;
+    magic_picker_replace_ = false;
+    magic_picker_slot_ = 0U;
+    magic_picker_index_ = 0U;
+    selected_picker_magic_id_ = 0;
+    magic_picker_error_.clear();
     attr_cursor_ = 0U;
     attr_scroll_ = 0U;
     silver_cursor_ = 0U;
@@ -100,26 +118,37 @@ void CheatMenuController::open(
 
 void CheatMenuController::set_member_role(
     const std::size_t selected_member_index,
-    const model::RoleState& role) {
+    const model::RoleState& role,
+    CheatPracticeStatusView practice_status) {
     selected_member_index_ = party_members_.empty()
         ? 0U
         : std::min(selected_member_index, party_members_.size() - 1U);
     requested_member_index_ = selected_member_index_;
     original_role_ = role;
     draft_role_ = role;
+    practice_status_ = std::move(practice_status);
     reset_repeat();
 }
 
 void CheatMenuController::sync_after_apply(
     const model::RoleState& role,
     const std::int64_t silver,
-    std::vector<CheatItemEntry> items) {
+    std::vector<CheatItemEntry> items,
+    std::vector<CheatMagicCatalogItem> magics,
+    CheatPracticeStatusView practice_status) {
     original_role_ = role;
     draft_role_ = role;
     original_silver_ = silver;
     draft_silver_ = silver;
     all_items_ = std::move(items);
     rebuild_filtered_items(false);
+    all_magics_ = std::move(magics);
+    practice_status_ = std::move(practice_status);
+    if (!all_magics_.empty()) {
+        magic_picker_index_ = std::min(magic_picker_index_, all_magics_.size() - 1U);
+    } else {
+        magic_picker_index_ = 0U;
+    }
     reset_repeat();
 }
 
@@ -144,6 +173,392 @@ std::size_t CheatMenuController::item_current_page() const noexcept {
         return 0U;
     }
     return std::min(item_index_, filtered_item_indices_.size() - 1U) / kItemsPerPage;
+}
+
+std::size_t CheatMenuController::magic_picker_page_count() const noexcept {
+    if (all_magics_.empty()) {
+        return 0U;
+    }
+    return (all_magics_.size() + kMagicsPerPage - 1U) / kMagicsPerPage;
+}
+
+std::size_t CheatMenuController::magic_picker_current_page() const noexcept {
+    if (all_magics_.empty()) {
+        return 0U;
+    }
+    return std::min(magic_picker_index_, all_magics_.size() - 1U) / kMagicsPerPage;
+}
+
+const CheatMagicCatalogItem* CheatMenuController::magic_picker_item_at(
+    const std::size_t idx) const noexcept {
+    return idx < all_magics_.size() ? &all_magics_[idx] : nullptr;
+}
+
+std::u8string CheatMenuController::magic_name_for_id(const std::int16_t magic_id) const {
+    for (const auto& entry : all_magics_) {
+        if (entry.magic_id == magic_id) {
+            return entry.name;
+        }
+    }
+    std::u8string fallback = u8"#";
+    fallback.append(to_utf8_decimal(magic_id));
+    return fallback;
+}
+
+bool CheatMenuController::role_knows_magic(const std::int16_t magic_id) const noexcept {
+    if (magic_id <= 0) {
+        return false;
+    }
+    for (const auto id : original_role_.magic_ids) {
+        if (id.value == magic_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::size_t CheatMenuController::role_learned_magic_count() const noexcept {
+    std::size_t count = 0U;
+    for (const auto id : original_role_.magic_ids) {
+        if (id.value > 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+void CheatMenuController::ensure_magic_scroll_visible() noexcept {
+    if (magic_cursor_ == 0U) {
+        magic_scroll_ = 0U;
+        return;
+    }
+    const auto list_index = magic_cursor_ - 1U;
+    if (list_index < magic_scroll_) {
+        magic_scroll_ = list_index;
+    } else if (list_index >= magic_scroll_ + kVisibleMagicRows) {
+        magic_scroll_ = list_index - kVisibleMagicRows + 1U;
+    }
+    const auto max_scroll = kMagicRowCount > kVisibleMagicRows
+        ? kMagicRowCount - kVisibleMagicRows
+        : 0U;
+    magic_scroll_ = std::min(magic_scroll_, max_scroll);
+}
+
+void CheatMenuController::adjust_magic_level(const std::uint8_t translated_key) noexcept {
+    using namespace input::legacy_key;
+    const auto max_level = model::cheat_magic_level_max(new_game_plus_);
+    if (editing_magic_original_level_ > max_level) {
+        // Values above current cap cannot be lowered or edited.
+        return;
+    }
+    std::int64_t delta = 0;
+    if (translated_key == right) {
+        delta = 1;
+    } else if (translated_key == left) {
+        delta = -1;
+    } else if (translated_key == up) {
+        delta = 10;
+    } else if (translated_key == down) {
+        delta = -10;
+    } else {
+        return;
+    }
+    editing_magic_draft_level_ = std::clamp<std::int64_t>(
+        editing_magic_draft_level_ + delta, model::kCheatMagicLevelMin, max_level);
+}
+
+void CheatMenuController::open_magic_picker(const bool replace, const std::size_t slot_index) {
+    magic_picker_replace_ = replace;
+    magic_picker_slot_ = slot_index;
+    magic_picker_index_ = 0U;
+    magic_picker_error_.clear();
+    modal_ = CheatMenuModal::select_magic;
+    reset_repeat();
+}
+
+CheatMenuCommand CheatMenuController::handle_magic_modal_key(
+    const std::uint8_t translated_key,
+    const bool is_repeat) {
+    using namespace input::legacy_key;
+    if (modal_ == CheatMenuModal::edit_magic_level) {
+        if (translated_key == left || translated_key == right ||
+            translated_key == up || translated_key == down) {
+            adjust_magic_level(translated_key);
+            return CheatMenuCommand::none;
+        }
+        if (is_repeat) {
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == escape) {
+            modal_ = CheatMenuModal::none;
+            reset_repeat();
+            return CheatMenuCommand::none;
+        }
+        if (is_confirm_key(translated_key)) {
+            modal_ = CheatMenuModal::none;
+            reset_repeat();
+            if (editing_magic_draft_level_ == editing_magic_original_level_) {
+                return CheatMenuCommand::none;
+            }
+            return CheatMenuCommand::apply_magic_level;
+        }
+        return CheatMenuCommand::none;
+    }
+
+    if (modal_ == CheatMenuModal::magic_slot_actions) {
+        if (is_repeat) {
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == up) {
+            magic_action_cursor_ = magic_action_cursor_ == 0U ? 2U : (magic_action_cursor_ - 1U);
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == down) {
+            magic_action_cursor_ = (magic_action_cursor_ + 1U) % 3U;
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == escape) {
+            modal_ = CheatMenuModal::none;
+            return CheatMenuCommand::none;
+        }
+        if (is_confirm_key(translated_key)) {
+            if (magic_action_cursor_ == 0U) {
+                editing_magic_original_proficiency_ =
+                    original_role_.magic_levels[editing_magic_slot_];
+                editing_magic_original_level_ =
+                    model::cheat_magic_level_from_proficiency(editing_magic_original_proficiency_);
+                editing_magic_draft_level_ = editing_magic_original_level_;
+                modal_ = CheatMenuModal::edit_magic_level;
+                reset_repeat();
+                return CheatMenuCommand::none;
+            }
+            if (magic_action_cursor_ == 1U) {
+                open_magic_picker(true, editing_magic_slot_);
+                return CheatMenuCommand::none;
+            }
+            if (role_learned_magic_count() <= 1U) {
+                modal_ = CheatMenuModal::none;
+                show_notice(u8"最後一種武功不可移除", true);
+                return CheatMenuCommand::none;
+            }
+            begin_action_confirmation(
+                CheatMenuAction::remove_magic,
+                u8"確認移除武功",
+                editing_magic_name_,
+                u8"移除後由後面武功往前補位。");
+            return CheatMenuCommand::none;
+        }
+        return CheatMenuCommand::none;
+    }
+
+    if (modal_ == CheatMenuModal::select_magic) {
+        if (translated_key == escape) {
+            if (!is_repeat) {
+                modal_ = CheatMenuModal::none;
+                magic_picker_error_.clear();
+                reset_repeat();
+            }
+            return CheatMenuCommand::none;
+        }
+        if (all_magics_.empty()) {
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == up) {
+            magic_picker_error_.clear();
+            if (magic_picker_index_ > 0U) {
+                --magic_picker_index_;
+            }
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == down) {
+            magic_picker_error_.clear();
+            if (magic_picker_index_ + 1U < all_magics_.size()) {
+                ++magic_picker_index_;
+            }
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == left) {
+            magic_picker_error_.clear();
+            if (all_magics_.size() <= 1U) {
+                return CheatMenuCommand::none;
+            }
+            const auto page = magic_picker_index_ / kMagicsPerPage;
+            const auto row = magic_picker_index_ % kMagicsPerPage;
+            if (page > 0U) {
+                magic_picker_index_ = (page - 1U) * kMagicsPerPage + row;
+            } else if (!is_repeat && magic_picker_index_ > 0U) {
+                magic_picker_index_ = 0U;
+            }
+            // Row 0 on page 0 is intentionally a no-op.
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == right) {
+            magic_picker_error_.clear();
+            if (all_magics_.size() <= 1U) {
+                return CheatMenuCommand::none;
+            }
+            const auto page = magic_picker_index_ / kMagicsPerPage;
+            const auto row = magic_picker_index_ % kMagicsPerPage;
+            const auto total_pages = magic_picker_page_count();
+            if (page + 1U < total_pages) {
+                magic_picker_index_ = std::min(
+                    (page + 1U) * kMagicsPerPage + row,
+                    all_magics_.size() - 1U);
+            } else if (magic_picker_index_ + 1U < all_magics_.size()) {
+                magic_picker_index_ = all_magics_.size() - 1U;
+            }
+            return CheatMenuCommand::none;
+        }
+        if (is_confirm_key(translated_key) && !is_repeat) {
+            const auto& chosen = all_magics_[magic_picker_index_];
+            if (role_knows_magic(chosen.magic_id)) {
+                magic_picker_error_ = u8"該武功已學會，不可重複";
+                return CheatMenuCommand::none;
+            }
+            selected_picker_magic_id_ = chosen.magic_id;
+            magic_picker_error_.clear();
+            if (magic_picker_replace_) {
+                modal_ = CheatMenuModal::none;
+                reset_repeat();
+                return CheatMenuCommand::apply_replace_magic;
+            }
+            if (role_learned_magic_count() == model::role_word::magic_count - 1U) {
+                modal_ = CheatMenuModal::confirm_magic_full;
+                pending_action_ = CheatMenuAction::add_magic;
+                modal_title_ = u8"武功格將全滿";
+                modal_line1_ = u8"劇情再教新武功會覆蓋第一格；";
+                modal_line2_ = u8"正在修煉但未學會的武功也不會學到。";
+                reset_repeat();
+                return CheatMenuCommand::none;
+            }
+            modal_ = CheatMenuModal::none;
+            reset_repeat();
+            return CheatMenuCommand::apply_add_magic;
+        }
+        return CheatMenuCommand::none;
+    }
+
+    if (modal_ == CheatMenuModal::confirm_magic_full) {
+        if (is_repeat) {
+            return CheatMenuCommand::none;
+        }
+        if (translated_key == escape) {
+            modal_ = CheatMenuModal::none;
+            pending_action_ = CheatMenuAction::none;
+            return CheatMenuCommand::none;
+        }
+        if (is_confirm_key(translated_key)) {
+            modal_ = CheatMenuModal::none;
+            pending_action_ = CheatMenuAction::none;
+            return CheatMenuCommand::apply_add_magic;
+        }
+        return CheatMenuCommand::none;
+    }
+
+    return CheatMenuCommand::none;
+}
+
+CheatMenuCommand CheatMenuController::handle_magic_tab_key(
+    const std::uint8_t translated_key,
+    const bool is_repeat) {
+    using namespace input::legacy_key;
+    constexpr std::size_t kTotalRows = 1U + kMagicRowCount;  // row 0 + 2 actions + 10 slots
+    if (translated_key == up) {
+        magic_cursor_ = magic_cursor_ == 0U ? (kTotalRows - 1U) : (magic_cursor_ - 1U);
+        ensure_magic_scroll_visible();
+        reset_repeat();
+        return CheatMenuCommand::none;
+    }
+    if (translated_key == down) {
+        magic_cursor_ = (magic_cursor_ + 1U) % kTotalRows;
+        ensure_magic_scroll_visible();
+        reset_repeat();
+        return CheatMenuCommand::none;
+    }
+    if (translated_key == left || translated_key == right) {
+        if (magic_cursor_ == 0U && !is_repeat && party_members_.size() > 1U) {
+            const auto next_member = translated_key == left
+                ? (selected_member_index_ == 0U
+                       ? party_members_.size() - 1U
+                       : selected_member_index_ - 1U)
+                : ((selected_member_index_ + 1U) % party_members_.size());
+            requested_member_index_ = next_member;
+            clear_notice();
+            return CheatMenuCommand::select_member;
+        }
+        return CheatMenuCommand::none;
+    }
+    if (is_confirm_key(translated_key) && !is_repeat) {
+        if (magic_cursor_ == 0U) {
+            magic_cursor_ = 1U;
+            ensure_magic_scroll_visible();
+            return CheatMenuCommand::none;
+        }
+        if (magic_cursor_ == 1U) {
+            if (!practice_status_.ready) {
+                show_notice(
+                    practice_status_.reason.empty()
+                        ? u8"目前無法補滿修煉經驗"
+                        : practice_status_.reason,
+                    true);
+                return CheatMenuCommand::none;
+            }
+            std::u8string preview = practice_status_.manual_name;
+            preview.append(u8"：");
+            preview.append(to_utf8_decimal(practice_status_.current_experience));
+            preview.append(u8" -> ");
+            preview.append(to_utf8_decimal(practice_status_.required_experience));
+            begin_action_confirmation(
+                CheatMenuAction::fill_practice_exp,
+                u8"確認補滿修煉經驗",
+                std::move(preview),
+                u8"只補滿修煉經驗，不會直接升級。");
+            return CheatMenuCommand::none;
+        }
+        if (magic_cursor_ == 2U) {
+            bool any_below_10 = false;
+            for (std::size_t slot = 0U; slot < original_role_.magic_ids.size(); ++slot) {
+                if (original_role_.magic_ids[slot].value > 0 &&
+                    model::cheat_magic_level_from_proficiency(original_role_.magic_levels[slot]) <
+                        model::kCheatMagicUpgradeAllLevel) {
+                    any_below_10 = true;
+                    break;
+                }
+            }
+            if (!any_below_10) {
+                show_notice(u8"所有已學武功皆已達 10 級以上", false);
+                return CheatMenuCommand::none;
+            }
+            begin_action_confirmation(
+                CheatMenuAction::upgrade_all_magics_10,
+                u8"確認全部升至 10 級",
+                u8"所有已學武功未滿10級者升至10級",
+                u8"（高於10級者不會降低）。");
+            return CheatMenuCommand::none;
+        }
+        const auto slot = magic_cursor_ - 3U;
+        if (slot < model::role_word::magic_count) {
+            const auto magic_id = original_role_.magic_ids[slot].value;
+            if (magic_id > 0) {
+                editing_magic_slot_ = slot;
+                editing_magic_id_ = magic_id;
+                editing_magic_name_ = magic_name_for_id(magic_id);
+                editing_magic_original_proficiency_ = original_role_.magic_levels[slot];
+                editing_magic_original_level_ =
+                    model::cheat_magic_level_from_proficiency(editing_magic_original_proficiency_);
+                editing_magic_draft_level_ = editing_magic_original_level_;
+                magic_action_cursor_ = 0U;
+                modal_ = CheatMenuModal::magic_slot_actions;
+                clear_notice();
+                reset_repeat();
+            } else {
+                open_magic_picker(false, slot);
+                clear_notice();
+            }
+        }
+        return CheatMenuCommand::none;
+    }
+    return CheatMenuCommand::none;
 }
 
 void CheatMenuController::rebuild_filtered_items(const bool reset_cursor) noexcept {
@@ -434,6 +849,12 @@ CheatMenuCommand CheatMenuController::handle_key(
     using namespace input::legacy_key;
 
     if (modal_ != CheatMenuModal::none) {
+        if (modal_ == CheatMenuModal::magic_slot_actions ||
+            modal_ == CheatMenuModal::edit_magic_level ||
+            modal_ == CheatMenuModal::select_magic ||
+            modal_ == CheatMenuModal::confirm_magic_full) {
+            return handle_magic_modal_key(translated_key, is_repeat);
+        }
         if (modal_ == CheatMenuModal::edit_item_quantity) {
             if (translated_key == left || translated_key == right ||
                 translated_key == up || translated_key == down) {
@@ -517,6 +938,18 @@ CheatMenuCommand CheatMenuController::handle_key(
                     return CheatMenuCommand::apply_silver_edit;
                 case CheatMenuAction::apply_item_edit:
                     return CheatMenuCommand::apply_item_edit;
+                case CheatMenuAction::fill_practice_exp:
+                    return CheatMenuCommand::apply_fill_practice_exp;
+                case CheatMenuAction::upgrade_all_magics_10:
+                    return CheatMenuCommand::apply_upgrade_all_magics_10;
+                case CheatMenuAction::apply_magic_level:
+                    return CheatMenuCommand::apply_magic_level;
+                case CheatMenuAction::add_magic:
+                    return CheatMenuCommand::apply_add_magic;
+                case CheatMenuAction::replace_magic:
+                    return CheatMenuCommand::apply_replace_magic;
+                case CheatMenuAction::remove_magic:
+                    return CheatMenuCommand::apply_remove_magic;
                 case CheatMenuAction::none:
                     return CheatMenuCommand::none;
                 }
@@ -729,6 +1162,10 @@ CheatMenuCommand CheatMenuController::handle_key(
             return CheatMenuCommand::none;
         }
         return CheatMenuCommand::none;
+    }
+
+    if (tab_ == CheatMenuTab::magics) {
+        return handle_magic_tab_key(translated_key, is_repeat);
     }
 
     // Silver tab

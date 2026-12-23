@@ -424,9 +424,8 @@ NODISCARD bool is_ideographic_space_at(
         static_cast<std::uint8_t>(text[index + 2U]) == 0x80U;
 }
 
-NODISCARD std::optional<std::u8string> decode_valid_item_name(
-    const model::ItemRecord& item) {
-    const auto raw = raw_item_name_bytes(item);
+NODISCARD std::optional<std::u8string> decode_valid_big5_name(
+    const std::span<const std::uint8_t> raw) {
     if (raw.empty()) {
         return std::nullopt;
     }
@@ -476,6 +475,19 @@ NODISCARD std::optional<std::u8string> decode_valid_item_name(
         return std::nullopt;
     }
     return decoded;
+}
+
+NODISCARD std::optional<std::u8string> decode_valid_item_name(
+    const model::ItemRecord& item) {
+    return decode_valid_big5_name(raw_item_name_bytes(item));
+}
+
+NODISCARD std::optional<std::u8string> decode_valid_magic_name(
+    const model::MagicRecord& magic) {
+    const auto field = std::span<const std::uint8_t>{magic.bytes}.subspan(
+        model::magic_word::name_byte, model::magic_word::name_bytes);
+    const auto end = std::find(field.begin(), field.end(), std::uint8_t{0U});
+    return decode_valid_big5_name(field.first(static_cast<std::size_t>(end - field.begin())));
 }
 
 NODISCARD std::string utf8_to_std_string(const std::u8string_view text) {
@@ -785,6 +797,349 @@ std::vector<CheatItemCatalogEntry> build_cheat_item_catalog(
         });
     }
     return catalog;
+}
+
+bool is_valid_cheat_magic(
+    const model::RuntimeRangerState& ranger,
+    const std::int16_t magic_id) {
+    if (magic_id <= 0 || static_cast<std::size_t>(magic_id) >= ranger.magics.size()) {
+        return false;
+    }
+    const auto& magic = ranger.magics[static_cast<std::size_t>(magic_id)];
+    if (magic.word(model::magic_word::id) != magic_id) {
+        return false;
+    }
+    const auto magic_type = magic.word(model::magic_word::magic_type);
+    const auto effect_id = magic.word(model::magic_word::effect_id);
+    if (magic_type < model::kCheatMagicTypeMin || magic_type > model::kCheatMagicTypeMax ||
+        effect_id < 0 || static_cast<std::size_t>(effect_id) >= model::kCheatBattleEffectCount) {
+        return false;
+    }
+    return decode_valid_magic_name(magic).has_value();
+}
+
+std::vector<CheatMagicCatalogEntry> build_cheat_magic_catalog(
+    const model::RuntimeRangerState& ranger) {
+    std::vector<CheatMagicCatalogEntry> catalog;
+    catalog.reserve(ranger.magics.size());
+    for (std::size_t idx = 1U; idx < ranger.magics.size(); ++idx) {
+        if (idx > static_cast<std::size_t>(std::numeric_limits<std::int16_t>::max())) {
+            break;
+        }
+        const auto magic_id = static_cast<std::int16_t>(idx);
+        if (!is_valid_cheat_magic(ranger, magic_id)) {
+            continue;
+        }
+        auto name = decode_valid_magic_name(ranger.magics[idx]);
+        if (!name.has_value()) {
+            continue;
+        }
+        catalog.push_back(CheatMagicCatalogEntry{
+            .magic_id = magic_id,
+            .name = std::move(*name),
+        });
+    }
+    return catalog;
+}
+
+std::size_t learned_magic_count(const model::RoleState& role) noexcept {
+    std::size_t count = 0U;
+    for (const auto magic_id : role.magic_ids) {
+        if (magic_id.value > 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool role_has_magic(
+    const model::RoleState& role,
+    const std::int16_t magic_id) noexcept {
+    if (magic_id <= 0) {
+        return false;
+    }
+    for (const auto entry : role.magic_ids) {
+        if (entry.value == magic_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<std::size_t> first_empty_magic_slot(
+    const model::RoleState& role) noexcept {
+    for (std::size_t slot = 0U; slot < role.magic_ids.size(); ++slot) {
+        if (role.magic_ids[slot].value <= 0) {
+            return slot;
+        }
+    }
+    return std::nullopt;
+}
+
+CheatPracticeFillInfo evaluate_practice_fill(
+    const model::RuntimeRangerState& ranger,
+    const std::size_t role_index,
+    const model::PracticeRules& practice_rules,
+    const bool new_game_plus) {
+    CheatPracticeFillInfo info{};
+    if (role_index >= ranger.roles.size() || !is_party_member(ranger.header, role_index)) {
+        info.status = CheatPracticeFillStatus::no_manual;
+        info.reason = u8"目標角色不在目前隊伍中";
+        return info;
+    }
+    const auto& role = ranger.roles[role_index];
+    info.current_experience = role.item_experience;
+    const auto practice_id = role.practice_item.value;
+    if (practice_id < 0 || static_cast<std::size_t>(practice_id) >= ranger.items.size()) {
+        info.status = CheatPracticeFillStatus::no_manual;
+        info.reason = u8"目前沒有正在修煉的秘笈";
+        return info;
+    }
+    const auto item_idx = static_cast<std::size_t>(practice_id);
+    const auto& item = ranger.items[item_idx];
+    if (item.word(model::item_word::item_type) != 2) {
+        info.status = CheatPracticeFillStatus::no_manual;
+        info.reason = u8"目前沒有正在修煉的秘笈";
+        return info;
+    }
+    if (auto name = decode_valid_item_name(item); name.has_value()) {
+        info.manual_name = std::move(*name);
+    } else {
+        const auto id_str = std::to_string(practice_id);
+        info.manual_name = u8"#";
+        info.manual_name.append(reinterpret_cast<const char8_t*>(id_str.data()), id_str.size());
+    }
+    const auto cost = model::manual_experience_requirement(role, item, item_idx, practice_rules);
+    if (!cost.has_value()) {
+        info.status = CheatPracticeFillStatus::cannot_calculate;
+        info.reason = u8"無法計算修煉所需經驗";
+        return info;
+    }
+    info.required_experience = cost->experience;
+    if (role.item_experience >= cost->experience) {
+        info.status = CheatPracticeFillStatus::already_full;
+        info.reason = u8"修煉經驗已補滿";
+        return info;
+    }
+    if (!new_game_plus && cost->experience > model::kCheatLegacyItemExperienceMax) {
+        info.status = CheatPracticeFillStatus::exceeds_legacy_limit;
+        info.reason = u8"原版存檔修煉所需經驗超過 65535，無法寫入";
+        return info;
+    }
+    info.status = CheatPracticeFillStatus::ready;
+    return info;
+}
+
+CheatApplyResult apply_fill_practice_experience(
+    model::RuntimeGameSnapshot& snapshot,
+    const std::size_t role_index,
+    const model::PracticeRules& practice_rules,
+    const CheatValidationContext& context) {
+    if (role_index >= snapshot.ranger.roles.size() ||
+        !is_party_member(snapshot.ranger.header, role_index)) {
+        return {false, false, "目標角色不在目前隊伍中"};
+    }
+    const auto info = evaluate_practice_fill(
+        snapshot.ranger, role_index, practice_rules, snapshot.configuration.enabled);
+    if (info.status != CheatPracticeFillStatus::ready) {
+        return {false, false, utf8_to_std_string(info.reason)};
+    }
+    auto candidate = snapshot;
+    auto& role = candidate.ranger.roles[role_index];
+    if (role.item_experience >= info.required_experience) {
+        return {false, false, "修煉經驗已補滿"};
+    }
+    role.item_experience = info.required_experience;
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, true, {}};
+}
+
+CheatApplyResult apply_upgrade_all_magics_to_10(
+    model::RuntimeGameSnapshot& snapshot,
+    const std::size_t role_index,
+    const CheatValidationContext& context) {
+    if (role_index >= snapshot.ranger.roles.size() ||
+        !is_party_member(snapshot.ranger.header, role_index)) {
+        return {false, false, "目標角色不在目前隊伍中"};
+    }
+    auto candidate = snapshot;
+    auto& role = candidate.ranger.roles[role_index];
+    constexpr auto kTargetProf =
+        model::cheat_magic_proficiency_for_level(model::kCheatMagicUpgradeAllLevel);
+    bool changed = false;
+    for (std::size_t slot = 0U; slot < role.magic_ids.size(); ++slot) {
+        if (role.magic_ids[slot].value <= 0) {
+            continue;
+        }
+        const auto current_level =
+            model::cheat_magic_level_from_proficiency(role.magic_levels[slot]);
+        if (current_level < model::kCheatMagicUpgradeAllLevel) {
+            role.magic_levels[slot] = kTargetProf;
+            changed = true;
+        }
+    }
+    if (!changed) {
+        return {true, false, {}};
+    }
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, true, {}};
+}
+
+CheatApplyResult apply_magic_slot_level(
+    model::RuntimeGameSnapshot& snapshot,
+    const std::size_t role_index,
+    const std::size_t slot_index,
+    const std::int64_t target_level,
+    const CheatValidationContext& context) {
+    if (role_index >= snapshot.ranger.roles.size() ||
+        !is_party_member(snapshot.ranger.header, role_index)) {
+        return {false, false, "目標角色不在目前隊伍中"};
+    }
+    if (slot_index >= model::role_word::magic_count) {
+        return {false, false, "無效的武功欄位"};
+    }
+    auto candidate = snapshot;
+    auto& role = candidate.ranger.roles[role_index];
+    if (role.magic_ids[slot_index].value <= 0) {
+        return {false, false, "此欄位沒有武功"};
+    }
+    const auto current_level =
+        model::cheat_magic_level_from_proficiency(role.magic_levels[slot_index]);
+    const auto max_level = model::cheat_magic_level_max(candidate.configuration.enabled);
+    if (target_level == current_level) {
+        return {true, false, {}};
+    }
+    if (current_level > max_level) {
+        return {false, false, "目前等級已高於上限，不可降低"};
+    }
+    if (target_level < model::kCheatMagicLevelMin || target_level > max_level) {
+        return {false, false, "武功等級超出允許範圍"};
+    }
+    role.magic_levels[slot_index] = model::cheat_magic_proficiency_for_level(target_level);
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, true, {}};
+}
+
+CheatApplyResult apply_add_magic(
+    model::RuntimeGameSnapshot& snapshot,
+    const std::size_t role_index,
+    const std::int16_t magic_id,
+    const CheatValidationContext& context) {
+    if (role_index >= snapshot.ranger.roles.size() ||
+        !is_party_member(snapshot.ranger.header, role_index)) {
+        return {false, false, "目標角色不在目前隊伍中"};
+    }
+    if (!is_valid_cheat_magic(snapshot.ranger, magic_id)) {
+        return {false, false, "無效的武功編號"};
+    }
+    auto candidate = snapshot;
+    auto& role = candidate.ranger.roles[role_index];
+    if (role_has_magic(role, magic_id)) {
+        return {false, false, "該武功已學會，不可重複"};
+    }
+    const auto empty_slot = first_empty_magic_slot(role);
+    if (!empty_slot.has_value()) {
+        return {false, false, "武功格已滿（10格），請先替換或移除"};
+    }
+    role.magic_ids[*empty_slot] = model::MagicId{magic_id};
+    role.magic_levels[*empty_slot] = 0;
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, true, {}};
+}
+
+CheatApplyResult apply_replace_magic(
+    model::RuntimeGameSnapshot& snapshot,
+    const std::size_t role_index,
+    const std::size_t slot_index,
+    const std::int16_t magic_id,
+    const CheatValidationContext& context) {
+    if (role_index >= snapshot.ranger.roles.size() ||
+        !is_party_member(snapshot.ranger.header, role_index)) {
+        return {false, false, "目標角色不在目前隊伍中"};
+    }
+    if (slot_index >= model::role_word::magic_count) {
+        return {false, false, "無效的武功欄位"};
+    }
+    if (!is_valid_cheat_magic(snapshot.ranger, magic_id)) {
+        return {false, false, "無效的武功編號"};
+    }
+    auto candidate = snapshot;
+    auto& role = candidate.ranger.roles[role_index];
+    if (role.magic_ids[slot_index].value <= 0) {
+        return {false, false, "此欄位沒有武功"};
+    }
+    if (role_has_magic(role, magic_id)) {
+        return {false, false, "該武功已學會，不可重複"};
+    }
+    role.magic_ids[slot_index] = model::MagicId{magic_id};
+    role.magic_levels[slot_index] = 0;
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, true, {}};
+}
+
+CheatApplyResult apply_remove_magic(
+    model::RuntimeGameSnapshot& snapshot,
+    const std::size_t role_index,
+    const std::size_t slot_index,
+    const CheatValidationContext& context) {
+    if (role_index >= snapshot.ranger.roles.size() ||
+        !is_party_member(snapshot.ranger.header, role_index)) {
+        return {false, false, "目標角色不在目前隊伍中"};
+    }
+    if (slot_index >= model::role_word::magic_count) {
+        return {false, false, "無效的武功欄位"};
+    }
+    auto candidate = snapshot;
+    auto& role = candidate.ranger.roles[role_index];
+    if (role.magic_ids[slot_index].value <= 0) {
+        return {false, false, "此欄位沒有武功"};
+    }
+    if (learned_magic_count(role) <= 1U) {
+        return {false, false, "最後一種武功不可移除"};
+    }
+    std::array<model::MagicId, model::role_word::magic_count> new_ids{};
+    std::array<std::int64_t, model::role_word::magic_level_count> new_levels{};
+    std::size_t out_slot = 0U;
+    for (std::size_t i = 0U; i < model::role_word::magic_count; ++i) {
+        if (i == slot_index || role.magic_ids[i].value <= 0) {
+            continue;
+        }
+        new_ids[out_slot] = role.magic_ids[i];
+        new_levels[out_slot] = role.magic_levels[i];
+        ++out_slot;
+    }
+    for (std::size_t i = out_slot; i < model::role_word::magic_count; ++i) {
+        new_ids[i] = model::MagicId{0};
+        new_levels[i] = 0;
+    }
+    role.magic_ids = new_ids;
+    role.magic_levels = new_levels;
+    std::string error;
+    if (!validate_snapshot_for_current_format(candidate, context, error)) {
+        return {false, false, std::move(error)};
+    }
+    snapshot = std::move(candidate);
+    return {true, true, {}};
 }
 
 bool is_party_member(

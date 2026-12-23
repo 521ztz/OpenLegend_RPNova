@@ -89,6 +89,10 @@ public:
 
     NODISCARD std::int64_t original_maximum_mp() const noexcept { return original_maximum_mp_; }
 
+    NODISCARD const model::PracticeRules& practice_rules() const noexcept {
+        return practice_rules_;
+    }
+
     NODISCARD std::span<const std::uint8_t> ranger_index_bytes() const noexcept {
         return ranger_.index_bytes;
     }
@@ -101,6 +105,7 @@ private:
     persistence::RangerLoadResult ranger_;
     std::int64_t original_maximum_hp_{};
     std::int64_t original_maximum_mp_{};
+    model::PracticeRules practice_rules_{};
     std::string error_;
 };
 

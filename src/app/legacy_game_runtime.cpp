@@ -513,6 +513,7 @@ LegacyStartupResources::LegacyStartupResources(const resource::DataRoot& data_ro
     }
     original_maximum_hp_ = progression.original_maximum_hp;
     original_maximum_mp_ = progression.original_maximum_mp;
+    practice_rules_ = progression.practice_rules;
 
     ranger_ = persistence::load_baseline_ranger(data_root.path());
     if (!ranger_) {
@@ -1774,6 +1775,32 @@ NODISCARD std::vector<ui::CheatItemEntry> build_cheat_menu_items(
     return items;
 }
 
+NODISCARD std::vector<ui::CheatMagicCatalogItem> build_cheat_menu_magics(
+    const model::RuntimeRangerState& ranger) {
+    auto catalog = build_cheat_magic_catalog(ranger);
+    std::vector<ui::CheatMagicCatalogItem> magics;
+    magics.reserve(catalog.size());
+    for (auto& entry : catalog) {
+        magics.push_back(ui::CheatMagicCatalogItem{entry.magic_id, std::move(entry.name)});
+    }
+    return magics;
+}
+
+NODISCARD ui::CheatPracticeStatusView build_cheat_practice_view(
+    const model::RuntimeRangerState& ranger,
+    const std::size_t role_index,
+    const model::PracticeRules& practice_rules,
+    const bool new_game_plus) {
+    auto info = evaluate_practice_fill(ranger, role_index, practice_rules, new_game_plus);
+    ui::CheatPracticeStatusView view;
+    view.ready = info.status == CheatPracticeFillStatus::ready;
+    view.manual_name = std::move(info.manual_name);
+    view.current_experience = info.current_experience;
+    view.required_experience = info.required_experience;
+    view.reason = std::move(info.reason);
+    return view;
+}
+
 }  // namespace
 
 void LegacyGameRuntime::enter_cheat_menu(const LegacyGameView return_view) {
@@ -1798,14 +1825,21 @@ void LegacyGameRuntime::enter_cheat_menu(const LegacyGameView return_view) {
     }
     cheat_return_view_ = return_view;
     cheat_backup_done_this_open_ = false;
-    const auto& first_role = snapshot->ranger.roles[members.front().role_index];
+    const auto first_role_index = members.front().role_index;
+    const auto& first_role = snapshot->ranger.roles[first_role_index];
     cheat_menu_.open(
         std::move(members),
         0U,
         first_role,
         current_silver(snapshot->ranger.header),
         snapshot->configuration.enabled,
-        build_cheat_menu_items(snapshot->ranger));
+        build_cheat_menu_items(snapshot->ranger),
+        build_cheat_menu_magics(snapshot->ranger),
+        build_cheat_practice_view(
+            snapshot->ranger,
+            first_role_index,
+            startup_resources_.practice_rules(),
+            snapshot->configuration.enabled));
     set_view(LegacyGameView::cheat_menu, "open cheat menu");
 }
 
@@ -1858,6 +1892,25 @@ void LegacyGameRuntime::execute_cheat_action(
             cheat_menu_.show_notice(format_item_in_use_reason(*usage), true);
             return;
         }
+    }
+    const auto precheck_member_idx = cheat_menu_.selected_member_index();
+    const auto precheck_role_index = cheat_menu_.party_members()[precheck_member_idx].role_index;
+    if (action == ui::CheatMenuAction::fill_practice_exp) {
+        const auto info = evaluate_practice_fill(
+            snapshot->ranger,
+            precheck_role_index,
+            startup_resources_.practice_rules(),
+            snapshot->configuration.enabled);
+        if (info.status != CheatPracticeFillStatus::ready) {
+            cheat_menu_.show_notice(info.reason, true);
+            return;
+        }
+    }
+    if (action == ui::CheatMenuAction::remove_magic &&
+        precheck_role_index < snapshot->ranger.roles.size() &&
+        learned_magic_count(snapshot->ranger.roles[precheck_role_index]) <= 1U) {
+        cheat_menu_.show_notice(u8"最後一種武功不可移除", true);
+        return;
     }
     if (!skip_backup && !cheat_backup_done_this_open_) {
         const auto backup = create_cheat_backup(save_root_path_, cheat_backup_options_);
@@ -1921,6 +1974,45 @@ void LegacyGameRuntime::execute_cheat_action(
             ? u8"已移除物品（返回大地圖存檔保留）"
             : u8"已套用物品數量修改（返回大地圖存檔保留）";
         break;
+    case ui::CheatMenuAction::fill_practice_exp:
+        result = apply_fill_practice_experience(
+            *snapshot, role_index, startup_resources_.practice_rules(), ctx);
+        success_message = u8"下次戰鬥取得經驗後結算";
+        break;
+    case ui::CheatMenuAction::upgrade_all_magics_10:
+        result = apply_upgrade_all_magics_to_10(*snapshot, role_index, ctx);
+        success_message = result.changed
+            ? u8"已將未滿10級武功升至10級"
+            : u8"所有已學武功皆已達 10 級以上";
+        break;
+    case ui::CheatMenuAction::apply_magic_level:
+        result = apply_magic_slot_level(
+            *snapshot,
+            role_index,
+            cheat_menu_.editing_magic_slot(),
+            cheat_menu_.editing_magic_draft_level(),
+            ctx);
+        success_message = u8"已調整武功等級";
+        break;
+    case ui::CheatMenuAction::add_magic:
+        result = apply_add_magic(
+            *snapshot, role_index, cheat_menu_.selected_picker_magic_id(), ctx);
+        success_message = u8"已加入武功";
+        break;
+    case ui::CheatMenuAction::replace_magic:
+        result = apply_replace_magic(
+            *snapshot,
+            role_index,
+            cheat_menu_.magic_picker_slot(),
+            cheat_menu_.selected_picker_magic_id(),
+            ctx);
+        success_message = u8"已替換武功";
+        break;
+    case ui::CheatMenuAction::remove_magic:
+        result = apply_remove_magic(
+            *snapshot, role_index, cheat_menu_.editing_magic_slot(), ctx);
+        success_message = u8"已移除武功";
+        break;
     case ui::CheatMenuAction::none:
         return;
     }
@@ -1936,7 +2028,13 @@ void LegacyGameRuntime::execute_cheat_action(
     cheat_menu_.sync_after_apply(
         snapshot->ranger.roles[role_index],
         current_silver(snapshot->ranger.header),
-        build_cheat_menu_items(snapshot->ranger));
+        build_cheat_menu_items(snapshot->ranger),
+        build_cheat_menu_magics(snapshot->ranger),
+        build_cheat_practice_view(
+            snapshot->ranger,
+            role_index,
+            startup_resources_.practice_rules(),
+            snapshot->configuration.enabled));
     cheat_menu_.show_notice(std::move(success_message), false);
 }
 
@@ -1952,7 +2050,14 @@ void LegacyGameRuntime::handle_cheat_menu_command(const ui::CheatMenuCommand com
             const auto next_idx = cheat_menu_.requested_member_index();
             const auto role_idx = cheat_menu_.party_members()[next_idx].role_index;
             if (role_idx < snapshot->ranger.roles.size()) {
-                cheat_menu_.set_member_role(next_idx, snapshot->ranger.roles[role_idx]);
+                cheat_menu_.set_member_role(
+                    next_idx,
+                    snapshot->ranger.roles[role_idx],
+                    build_cheat_practice_view(
+                        snapshot->ranger,
+                        role_idx,
+                        startup_resources_.practice_rules(),
+                        snapshot->configuration.enabled));
             }
         }
         break;
@@ -1970,6 +2075,24 @@ void LegacyGameRuntime::handle_cheat_menu_command(const ui::CheatMenuCommand com
         break;
     case ui::CheatMenuCommand::apply_item_edit:
         execute_cheat_action(ui::CheatMenuAction::apply_item_edit, false);
+        break;
+    case ui::CheatMenuCommand::apply_fill_practice_exp:
+        execute_cheat_action(ui::CheatMenuAction::fill_practice_exp, false);
+        break;
+    case ui::CheatMenuCommand::apply_upgrade_all_magics_10:
+        execute_cheat_action(ui::CheatMenuAction::upgrade_all_magics_10, false);
+        break;
+    case ui::CheatMenuCommand::apply_magic_level:
+        execute_cheat_action(ui::CheatMenuAction::apply_magic_level, false);
+        break;
+    case ui::CheatMenuCommand::apply_add_magic:
+        execute_cheat_action(ui::CheatMenuAction::add_magic, false);
+        break;
+    case ui::CheatMenuCommand::apply_replace_magic:
+        execute_cheat_action(ui::CheatMenuAction::replace_magic, false);
+        break;
+    case ui::CheatMenuCommand::apply_remove_magic:
+        execute_cheat_action(ui::CheatMenuAction::remove_magic, false);
         break;
     case ui::CheatMenuCommand::confirm_without_backup:
         execute_cheat_action(cheat_menu_.pending_action(), true);
@@ -2043,8 +2166,11 @@ LegacyGameRuntime::direction_repeat_context() const noexcept {
         return DirectionRepeatContext::menu;
     }
     if (view_ == LegacyGameView::cheat_menu) {
-        return (cheat_menu_.modal() == ui::CheatMenuModal::none ||
-                cheat_menu_.modal() == ui::CheatMenuModal::edit_item_quantity)
+        const auto modal = cheat_menu_.modal();
+        return (modal == ui::CheatMenuModal::none ||
+                modal == ui::CheatMenuModal::edit_item_quantity ||
+                modal == ui::CheatMenuModal::edit_magic_level ||
+                modal == ui::CheatMenuModal::select_magic)
             ? DirectionRepeatContext::menu
             : DirectionRepeatContext::none;
     }

@@ -23,7 +23,33 @@ inline constexpr std::int64_t kCheatMpTypeMin = 0;
 inline constexpr std::int64_t kCheatMpTypeMax = 2;
 inline constexpr std::int64_t kCheatAttackTwiceMin = 0;
 inline constexpr std::int64_t kCheatAttackTwiceMax = 1;
+inline constexpr std::int64_t kCheatMagicLevelMin = 1;
+inline constexpr std::int64_t kCheatMagicLevelLegacyMax = 10;
+inline constexpr std::int64_t kCheatMagicLevelNewGamePlusMax = 100;
+inline constexpr std::int64_t kCheatMagicUpgradeAllLevel = 10;
+inline constexpr std::int64_t kCheatMagicProficiencyPerLevel = 100;
+inline constexpr std::int16_t kCheatMagicTypeMin = 0;
+inline constexpr std::int16_t kCheatMagicTypeMax = 4;
+inline constexpr std::size_t kCheatBattleEffectCount = 53U;
+inline constexpr std::int64_t kCheatLegacyItemExperienceMax = 65'535;
 inline constexpr std::size_t kCheatBackupRetentionCount = 10U;
+
+NODISCARD constexpr std::int64_t cheat_magic_level_max(const bool new_game_plus) noexcept {
+    return new_game_plus ? kCheatMagicLevelNewGamePlusMax : kCheatMagicLevelLegacyMax;
+}
+
+NODISCARD constexpr std::int64_t cheat_magic_level_from_proficiency(
+    const std::int64_t proficiency) noexcept {
+    return proficiency < 0 ? kCheatMagicLevelMin
+                           : (proficiency / kCheatMagicProficiencyPerLevel + 1);
+}
+
+NODISCARD constexpr std::int64_t cheat_magic_proficiency_for_level(
+    const std::int64_t level) noexcept {
+    return level <= kCheatMagicLevelMin
+        ? 0
+        : (level - 1) * kCheatMagicProficiencyPerLevel;
+}
 
 // Matches text::game_strings::kItemCategoryLabels indices 0..7.
 enum class CheatItemCategory : std::uint8_t {
