@@ -1149,6 +1149,7 @@ bool BattleSession::begin_round(const std::uint32_t bios_tick) {
         return false;
     }
     current_actor_slot_ = 0U;
+    wait_deferred_current_turn_ = false;
     consume_actor_confirmation_state();
     while (current_actor_slot_ < static_cast<std::size_t>(setup_.combatant_count()) &&
            setup_.combatants()[current_actor_slot_]
@@ -2265,6 +2266,7 @@ bool BattleSession::begin_player_action_menu() {
     player_action_menu_.cursor = 0U;
     player_action_menu_.selected_action = -1;
     player_action_retain_callee_frame_ = false;
+    wait_deferred_current_turn_ = false;
     render_state_.secondary_cursor_visible = true;
     phase_ = BattleSessionPhase::player_action_initial_present;
     diagnostics::log_info(
@@ -3906,12 +3908,15 @@ bool BattleSession::dispatch_selected_player_action() {
     const auto action = static_cast<BattlePlayerAction>(
         player_action_menu_.selected_action);
     switch (action) {
-    case BattlePlayerAction::wait:
-        if (!setup_.defer_turn_to_end(current_actor_slot_).has_value()) {
+    case BattlePlayerAction::wait: {
+        const auto deferred_slot = setup_.defer_turn_to_end(current_actor_slot_);
+        if (!deferred_slot.has_value()) {
             error_ = setup_.error();
             return false;
         }
+        wait_deferred_current_turn_ = *deferred_slot != current_actor_slot_;
         return finish_player_action_call();
+    }
     case BattlePlayerAction::rest:
         if (!setup_.rest_actor(current_actor_slot_, random_).has_value()) {
             error_ = setup_.error();
@@ -4068,6 +4073,9 @@ bool BattleSession::finish_outcome_round() {
 }
 
 bool BattleSession::finish_current_actor(const BattlePlayerAction action) {
+    const bool deferred_wait =
+        action == BattlePlayerAction::wait && wait_deferred_current_turn_;
+    wait_deferred_current_turn_ = false;
     const auto outcome = setup_.evaluate_outcome();
     if (outcome != BattleOutcome::ongoing) {
         return begin_battle_outcome(outcome);
@@ -4076,7 +4084,12 @@ bool BattleSession::finish_current_actor(const BattlePlayerAction action) {
         error_ = setup_.error();
         return false;
     }
-    if (action != BattlePlayerAction::wait) {
+    if (!deferred_wait) {
+        if (action == BattlePlayerAction::wait &&
+            current_actor_slot_ < static_cast<std::size_t>(setup_.combatant_count())) {
+            setup_.combatants()[current_actor_slot_]
+                .words[combatant_word::action_done] = 1;
+        }
         ++current_actor_slot_;
     }
     if (current_actor_slot_ < static_cast<std::size_t>(setup_.combatant_count())) {

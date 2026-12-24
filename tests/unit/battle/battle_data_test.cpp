@@ -4948,6 +4948,10 @@ void run_rest_action_test(const openlegend::resource::DataRoot& data_root) {
 void run_wait_auto_render_test(const openlegend::resource::DataRoot& data_root) {
     using namespace openlegend::battle;
     auto wait_ranger = make_ranger({0, 2, 3, -1, -1, -1});
+    for (const auto role_id : {std::size_t{0U}, std::size_t{101U}, std::size_t{102U}, std::size_t{103U}, std::size_t{104U}}) {
+        wait_ranger.roles[role_id].set_word(openlegend::model::role_word::hp, 100);
+        wait_ranger.roles[role_id].set_word(openlegend::model::role_word::maximum_hp, 100);
+    }
     BattleData wait_data{data_root, 3};
     BattleSetup wait_setup{wait_data, wait_ranger};
     OL_CHECK(wait_setup.valid());

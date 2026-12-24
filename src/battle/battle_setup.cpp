@@ -983,6 +983,7 @@ void BattleSetup::swap_combatants(const std::size_t first, const std::size_t sec
     std::swap(combatants_[first].poison_overflow_damage, combatants_[second].poison_overflow_damage);
     std::swap(combatants_[first].experience_damage_taken,
         combatants_[second].experience_damage_taken);
+    std::swap(combatants_[first].waited_this_round, combatants_[second].waited_this_round);
     const auto saved = combatants_[first].words;
     for (std::size_t word = 0U; word < kBattleCombatantWords; ++word) {
         if (word != combatant_word::sprite) {
@@ -1057,6 +1058,9 @@ bool BattleSetup::prepare_round() {
     }
     for (std::size_t slot = 0U; slot < count; ++slot) {
         combatants_[slot].round_value = values[slot];
+    }
+    for (auto& combatant : combatants_) {
+        combatant.waited_this_round = false;
     }
     return true;
 }
@@ -5799,11 +5803,31 @@ std::optional<BattleAiMovementStep> BattleSetup::advance_ai_movement(
     };
 }
 
+bool BattleSetup::has_alive_combatant_after(const std::size_t actor_slot) const noexcept {
+    if (!valid() || actor_slot >= static_cast<std::size_t>(combatant_count_)) {
+        return false;
+    }
+    for (auto slot = actor_slot + 1U; slot < static_cast<std::size_t>(combatant_count_); ++slot) {
+        if (combatants_[slot].words[combatant_word::occupancy_hidden] != 0) {
+            continue;
+        }
+        const auto* role = combatant_role(slot);
+        if (role != nullptr && role->hp > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::optional<std::size_t> BattleSetup::defer_turn_to_end(const std::size_t actor_slot) {
     if (!valid() || actor_slot >= static_cast<std::size_t>(combatant_count_)) {
         error_ = "battle wait actor is outside combatant slots";
         return std::nullopt;
     }
+    if (combatants_[actor_slot].waited_this_round || !has_alive_combatant_after(actor_slot)) {
+        return actor_slot;
+    }
+    combatants_[actor_slot].waited_this_round = true;
     auto slot = actor_slot;
     while (slot + 1U < static_cast<std::size_t>(combatant_count_)) {
         swap_combatants(slot, slot + 1U);

@@ -49,6 +49,8 @@ struct BattleCombatant {
     std::int64_t poison_overflow_damage{};
     // 本场已计入攻击经验的累计伤害；作为目标时累计不超过其最大生命。
     std::int64_t experience_damage_taken{};
+    // 本回合是否已经使用过「等待」移至队尾（每名参战者每回合最多一次）。
+    bool waited_this_round{};
 
     NODISCARD bool operator==(const BattleCombatant&) const = default;
 };
@@ -1105,6 +1107,8 @@ public:
 
     NODISCARD std::optional<BattleAiMovementStep> advance_ai_movement(
         BattleAiMovementPlan& plan);
+
+    NODISCARD bool has_alive_combatant_after(std::size_t actor_slot) const noexcept;
 
     NODISCARD std::optional<std::size_t> defer_turn_to_end(std::size_t actor_slot);
 

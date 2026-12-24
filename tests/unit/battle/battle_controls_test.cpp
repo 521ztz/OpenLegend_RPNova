@@ -533,6 +533,488 @@ void test_battle_item_menu_render_hint(
     }
 }
 
+void select_wait_action(BattleSession& session) {
+    render::IndexedFramebuffer fb{320, 200};
+    OL_CHECK(session.phase() == BattleSessionPhase::player_action);
+    move_action_cursor(session, BattlePlayerAction::wait);
+    OL_CHECK(session.handle_key(kEnter) == BattleSessionInputResult::action_selected);
+    if (session.phase() == BattleSessionPhase::player_action_return_present) {
+        OL_CHECK(session.render(fb));
+        session.finish_presented_tick();
+    }
+}
+
+void select_rest_action(BattleSession& session) {
+    render::IndexedFramebuffer fb{320, 200};
+    OL_CHECK(session.phase() == BattleSessionPhase::player_action);
+    move_action_cursor(session, BattlePlayerAction::rest);
+    OL_CHECK(session.handle_key(kEnter) == BattleSessionInputResult::action_selected);
+    if (session.phase() == BattleSessionPhase::player_action_return_present) {
+        OL_CHECK(session.render(fb));
+        session.finish_presented_tick();
+    }
+}
+
+// Advances BattleSession past AI turns, actor_present, and player_action_initial_present
+// until either a player_action is ready or the round finishes (round_wait / round_start).
+BattleSessionPhase pump_until_player_or_round_end(
+    BattleSession& session,
+    std::uint32_t& tick,
+    std::vector<std::int16_t>* ai_acted_roles = nullptr) {
+    render::IndexedFramebuffer fb{320, 200};
+    for (int i = 0; i < 600; ++i) {
+        const auto phase = session.phase();
+        if (phase == BattleSessionPhase::player_action ||
+            phase == BattleSessionPhase::round_wait ||
+            phase == BattleSessionPhase::battle_outcome ||
+            phase == BattleSessionPhase::complete) {
+            return phase;
+        }
+        if (phase == BattleSessionPhase::ai_prelude_present && ai_acted_roles != nullptr) {
+            const auto role_id = session.setup().combatants()[session.current_actor_slot()]
+                                     .words[combatant_word::role_id];
+            ai_acted_roles->push_back(role_id);
+        }
+        if (phase == BattleSessionPhase::initial_fade_to_black) {
+            OL_CHECK(session.finish_initial_fade_to_black());
+            continue;
+        }
+        if (phase == BattleSessionPhase::initial_present ||
+            phase == BattleSessionPhase::initial_fade ||
+            phase == BattleSessionPhase::actor_present ||
+            phase == BattleSessionPhase::player_action_initial_present ||
+            phase == BattleSessionPhase::player_action_return_present ||
+            phase == BattleSessionPhase::ai_prelude_present ||
+            phase == BattleSessionPhase::ai_movement_step_present ||
+            phase == BattleSessionPhase::ai_effect_prelude_present ||
+            phase == BattleSessionPhase::ai_magic_frame_present ||
+            phase == BattleSessionPhase::ai_damage_frame_present ||
+            phase == BattleSessionPhase::ai_attack_commit_present ||
+            phase == BattleSessionPhase::ai_attack_level_present ||
+            phase == BattleSessionPhase::ai_item_effect_present) {
+            OL_CHECK(session.render(fb));
+            tick += 2U;
+            session.finish_presented_tick(tick);
+        } else {
+            tick += 2U;
+            session.advance(tick);
+        }
+    }
+    return session.phase();
+}
+
+void start_next_round(BattleSession& session, std::uint32_t& tick) {
+    OL_CHECK(session.phase() == BattleSessionPhase::round_wait);
+    tick += 10U;
+    session.advance(tick);
+    if (session.phase() == BattleSessionPhase::round_start) {
+        tick += 2U;
+        session.advance(tick);
+    }
+    OL_CHECK(session.phase() == BattleSessionPhase::actor_present);
+}
+
+void setup_party_battle_3(
+    model::RuntimeRangerState& ranger,
+    const std::vector<std::int16_t>& ally_role_ids) {
+    for (std::size_t s = 0U; s < model::kTeamMemberCount; ++s) {
+        ranger.header.set_team_member(
+            s,
+            s < ally_role_ids.size() ? model::CharacterId{ally_role_ids[s]}
+                                     : model::CharacterId{-1});
+    }
+    for (const auto id : ally_role_ids) {
+        auto& role = ranger.roles[static_cast<std::size_t>(id)];
+        role.hp = 500;
+        role.maximum_hp = 500;
+        role.mp = 200;
+        role.maximum_mp = 200;
+        role.physical_power = 40;
+        role.hurt = 0;
+        role.poison = 0;
+    }
+}
+
+void select_all_party_and_enter_battle(BattleSession& session, const std::size_t party_count) {
+    render::IndexedFramebuffer fb{320, 200};
+    if (session.phase() != BattleSessionPhase::party_selection) {
+        return;
+    }
+    // Cursor starts at row 0 (first party member). Select each distinct ally by stepping down.
+    for (std::size_t i = 0U; i < party_count; ++i) {
+        OL_CHECK(session.render(fb));
+        session.finish_presented_tick();
+        if (i > 0U) {
+            static_cast<void>(session.handle_key(kDown));
+            OL_CHECK(session.render(fb));
+            session.finish_presented_tick();
+        }
+        static_cast<void>(session.handle_key(kEnter));
+    }
+    // Move to the confirm button (previous from row 0 wraps, or step down/up) and activate.
+    for (int step = 0; step < 8 && session.phase() == BattleSessionPhase::party_selection; ++step) {
+        OL_CHECK(session.render(fb));
+        session.finish_presented_tick();
+        static_cast<void>(session.handle_key(kUp));
+        OL_CHECK(session.render(fb));
+        session.finish_presented_tick();
+        static_cast<void>(session.handle_key(kEnter));
+        if (session.phase() == BattleSessionPhase::party_selection) {
+            // Undo accidental toggle if we weren't on confirm yet.
+            OL_CHECK(session.render(fb));
+            session.finish_presented_tick();
+            static_cast<void>(session.handle_key(kEnter));
+        }
+    }
+    OL_CHECK(session.phase() != BattleSessionPhase::party_selection);
+}
+
+void test_wait_swap_and_prepare_round_tracking(
+    const resource::DataRoot& data_root,
+    const model::RangerState& baseline) {
+    auto ranger = make_runtime_ranger(baseline);
+    setup_party_battle_3(ranger, {0, 2, 3});
+    BattleData data{data_root, 3};
+    BattleSetup setup{data, ranger};
+    OL_CHECK(setup.valid());
+    OL_CHECK(setup.apply(PartySelectionAction::previous) == PartySelectionResult::changed);
+    OL_CHECK(setup.apply(PartySelectionAction::activate) == PartySelectionResult::complete);
+    OL_CHECK(setup.combatant_count() == 5);
+
+    // 1st wait on slot 0 (role 0) moves it to slot 4 and marks waited_this_round on that combatant.
+    OL_CHECK(!setup.combatants()[0U].waited_this_round);
+    OL_CHECK(setup.has_alive_combatant_after(0U));
+    const auto deferred = setup.defer_turn_to_end(0U);
+    OL_CHECK(deferred == 4U);
+    OL_CHECK(setup.combatants()[4U].words[combatant_word::role_id] == 0);
+    OL_CHECK(setup.combatants()[4U].waited_this_round);
+    OL_CHECK(!setup.combatants()[0U].waited_this_round);
+
+    // Calling defer_turn_to_end on the same combatant a 2nd time returns its slot with no swap.
+    const auto second_defer = setup.defer_turn_to_end(4U);
+    OL_CHECK(second_defer == 4U);
+
+    // Move role 0 back to slot 0 via sort_by_effective_speed (which uses swap_combatants)
+    // -> waited_this_round must travel with role 0!
+    for (int s = 0; s < setup.combatant_count(); ++s) {
+        auto* role = setup.combatant_role(static_cast<std::size_t>(s));
+        const auto rid = setup.combatants()[static_cast<std::size_t>(s)].words[combatant_word::role_id];
+        role->set_word(model::role_word::speed, rid == 0 ? 300 : 10);
+    }
+    OL_CHECK(setup.sort_by_effective_speed());
+    OL_CHECK(setup.combatants()[0U].words[combatant_word::role_id] == 0);
+    OL_CHECK(setup.combatants()[0U].waited_this_round);
+    OL_CHECK(!setup.combatants()[4U].waited_this_round);
+    // 2nd wait even at slot 0 (with alive combatants behind) MUST NOT defer.
+    OL_CHECK(setup.defer_turn_to_end(0U) == 0U);
+    OL_CHECK(setup.combatants()[0U].words[combatant_word::role_id] == 0);
+
+    // prepare_round clears waited_this_round for every combatant.
+    OL_CHECK(setup.prepare_round());
+    for (int s = 0; s < setup.combatant_count(); ++s) {
+        OL_CHECK(!setup.combatants()[static_cast<std::size_t>(s)].waited_this_round);
+    }
+    OL_CHECK(setup.defer_turn_to_end(0U) == 4U);
+
+    // First wait when no alive combatant follows must end turn directly without deferring.
+    OL_CHECK(setup.sort_by_effective_speed());
+    OL_CHECK(setup.prepare_round());
+    for (int s = 1; s < setup.combatant_count(); ++s) {
+        setup.combatant_role(static_cast<std::size_t>(s))->hp = 0;
+    }
+    OL_CHECK(!setup.has_alive_combatant_after(0U));
+    OL_CHECK(setup.defer_turn_to_end(0U) == 0U);
+    OL_CHECK(setup.combatants()[0U].words[combatant_word::role_id] == 0);
+    OL_CHECK(!setup.combatants()[0U].waited_this_round);
+}
+
+void test_wait_single_ally_enemy_behind_and_ahead(
+    const resource::DataRoot& data_root,
+    const model::RangerState& baseline) {
+    // Case A: 1 ally ahead of enemy (battle 4: ally 1, enemy 3).
+    {
+        auto ranger = make_runtime_ranger(baseline);
+        for (std::size_t s = 0U; s < model::kTeamMemberCount; ++s) {
+            ranger.header.set_team_member(s, s == 0U ? model::CharacterId{1} : model::CharacterId{-1});
+        }
+        ranger.roles[1U].hp = 500;
+        ranger.roles[1U].maximum_hp = 500;
+        ranger.roles[1U].physical_power = 40;
+        ranger.roles[1U].speed = 90;
+        ranger.roles[3U].hp = 500;
+        ranger.roles[3U].maximum_hp = 500;
+        ranger.roles[3U].speed = 20;
+        ranger.roles[3U].attack = 10;
+
+        random::LegacyRandom rng{1U};
+        std::uint32_t tick = 100U;
+        BattleSession session{data_root, ranger, rng, 4, false};
+        // Default all-off assist config.
+        OL_CHECK(!session.assist_config().any_enabled());
+
+        std::vector<std::int16_t> ai_roles;
+        OL_CHECK(pump_until_player_or_round_end(session, tick, &ai_roles) == BattleSessionPhase::player_action);
+        OL_CHECK(session.setup().combatants()[0U].words[combatant_word::role_id] == 1);
+
+        // 1st wait defers ally 1 behind enemy 3; physical_power must NOT restore!
+        select_wait_action(session);
+        OL_CHECK(ranger.roles[1U].physical_power == 40);
+        OL_CHECK(session.setup().combatants()[1U].words[combatant_word::role_id] == 1);
+        OL_CHECK(session.setup().combatants()[1U].waited_this_round);
+
+        // Enemy 3 acts next, then ally 1 gets 2nd chance in the same round.
+        OL_CHECK(pump_until_player_or_round_end(session, tick, &ai_roles) == BattleSessionPhase::player_action);
+        OL_CHECK(ai_roles.size() == 1U && ai_roles[0U] == 3);
+        OL_CHECK(session.setup().combatants()[session.current_actor_slot()].words[combatant_word::role_id] == 1);
+
+        // 2nd wait ends ally's turn -> round finishes cleanly!
+        select_wait_action(session);
+        OL_CHECK(ranger.roles[1U].physical_power == 40);
+        OL_CHECK(session.phase() == BattleSessionPhase::round_wait);
+
+        // Next round clears waited_this_round so ally can wait again.
+        start_next_round(session, tick);
+        OL_CHECK(pump_until_player_or_round_end(session, tick, &ai_roles) == BattleSessionPhase::player_action);
+        OL_CHECK(!session.setup().combatants()[session.current_actor_slot()].waited_this_round);
+        select_wait_action(session);
+        OL_CHECK(session.setup().combatants()[1U].waited_this_round);
+    }
+
+    // Case B: Enemy ahead of 1 ally -> 1st wait ends turn immediately (no alive behind).
+    {
+        auto ranger = make_runtime_ranger(baseline);
+        for (std::size_t s = 0U; s < model::kTeamMemberCount; ++s) {
+            ranger.header.set_team_member(s, s == 0U ? model::CharacterId{1} : model::CharacterId{-1});
+        }
+        ranger.roles[1U].hp = 500;
+        ranger.roles[1U].maximum_hp = 500;
+        ranger.roles[1U].physical_power = 40;
+        ranger.roles[1U].speed = 20;
+        ranger.roles[3U].hp = 500;
+        ranger.roles[3U].maximum_hp = 500;
+        ranger.roles[3U].speed = 90;
+        ranger.roles[3U].attack = 10;
+
+        random::LegacyRandom rng{1U};
+        std::uint32_t tick = 100U;
+        BattleSession session{data_root, ranger, rng, 4, false};
+        std::vector<std::int16_t> ai_roles;
+        OL_CHECK(pump_until_player_or_round_end(session, tick, &ai_roles) == BattleSessionPhase::player_action);
+        OL_CHECK(ai_roles.size() == 1U && ai_roles[0U] == 3);
+        select_wait_action(session);
+        OL_CHECK(session.phase() == BattleSessionPhase::round_wait);
+        OL_CHECK(ranger.roles[1U].physical_power == 40);
+    }
+
+    // Case C: Rest still restores physical power and ends turn immediately.
+    {
+        auto ranger = make_runtime_ranger(baseline);
+        for (std::size_t s = 0U; s < model::kTeamMemberCount; ++s) {
+            ranger.header.set_team_member(s, s == 0U ? model::CharacterId{1} : model::CharacterId{-1});
+        }
+        ranger.roles[1U].hp = 500;
+        ranger.roles[1U].maximum_hp = 500;
+        ranger.roles[1U].physical_power = 40;
+        ranger.roles[1U].speed = 90;
+        ranger.roles[3U].hp = 500;
+        ranger.roles[3U].maximum_hp = 500;
+        ranger.roles[3U].speed = 20;
+        random::LegacyRandom rng{1U};
+        std::uint32_t tick = 100U;
+        BattleSession session{data_root, ranger, rng, 4, false};
+        OL_CHECK(pump_until_player_or_round_end(session, tick) == BattleSessionPhase::player_action);
+        select_rest_action(session);
+        OL_CHECK(ranger.roles[1U].physical_power > 40);
+        OL_CHECK(session.current_actor_slot() == 1U);
+    }
+
+    // Case D: Wait 1st time -> move -> wait 2nd time in the same round ends turn directly.
+    {
+        auto ranger = make_runtime_ranger(baseline);
+        for (std::size_t s = 0U; s < model::kTeamMemberCount; ++s) {
+            ranger.header.set_team_member(s, s == 0U ? model::CharacterId{1} : model::CharacterId{-1});
+        }
+        ranger.roles[1U].hp = 500;
+        ranger.roles[1U].maximum_hp = 500;
+        ranger.roles[1U].physical_power = 40;
+        ranger.roles[1U].speed = 90;
+        ranger.roles[3U].hp = 500;
+        ranger.roles[3U].maximum_hp = 500;
+        ranger.roles[3U].speed = 20;
+        ranger.roles[3U].attack = 10;
+        random::LegacyRandom rng{1U};
+        std::uint32_t tick = 100U;
+        BattleSession session{data_root, ranger, rng, 4, false};
+        OL_CHECK(pump_until_player_or_round_end(session, tick) == BattleSessionPhase::player_action);
+        select_wait_action(session);
+        OL_CHECK(pump_until_player_or_round_end(session, tick) == BattleSessionPhase::player_action);
+        OL_CHECK(session.setup().combatants()[session.current_actor_slot()].waited_this_round);
+        // Move cursor one step (cancel leaves action_done == 0, simulating choosing move before 2nd wait).
+        move_action_cursor(session, BattlePlayerAction::movement);
+        OL_CHECK(session.handle_key(kEnter) == BattleSessionInputResult::action_selected);
+        OL_CHECK(session.phase() == BattleSessionPhase::player_movement_select);
+        render::IndexedFramebuffer fb{320, 200};
+        while (session.cursor_presentations_before_input() > 0U) {
+            OL_CHECK(session.render(fb));
+            session.finish_presented_tick();
+        }
+        OL_CHECK(session.handle_key(kEscape) == BattleSessionInputResult::cursor_cancelled);
+        OL_CHECK(session.render(fb));
+        session.finish_presented_tick();
+        OL_CHECK(session.phase() == BattleSessionPhase::player_action);
+        OL_CHECK(session.setup().combatants()[session.current_actor_slot()].waited_this_round);
+        // Now 2nd wait ends turn and finishes round immediately.
+        select_wait_action(session);
+        OL_CHECK(session.phase() == BattleSessionPhase::round_wait);
+    }
+}
+
+void test_wait_multi_ally_orders_and_deaths(
+    const resource::DataRoot& data_root,
+    const model::RangerState& baseline) {
+    auto run_order_scenario = [&](
+        const std::vector<std::int16_t>& allies,
+        const std::vector<std::int16_t>& speeds,
+        const std::int16_t enemy_speed,
+        const bool wait_only) {
+        auto ranger = make_runtime_ranger(baseline);
+        setup_party_battle_3(ranger, allies);
+        for (std::size_t i = 0U; i < allies.size(); ++i) {
+            ranger.roles[static_cast<std::size_t>(allies[i])].speed = speeds[i];
+        }
+        // Hide all enemies except role 101 so turn order is crisp and deterministic.
+        ranger.roles[101U].hp = 500;
+        ranger.roles[101U].maximum_hp = 500;
+        ranger.roles[101U].speed = enemy_speed;
+        ranger.roles[101U].attack = 10;
+        for (const auto eid : {102U, 103U, 104U}) {
+            ranger.roles[eid].hp = 0;
+        }
+        random::LegacyRandom rng{7U};
+        std::uint32_t tick = 200U;
+        BattleSession session{data_root, ranger, rng, 3, false};
+        select_all_party_and_enter_battle(session, allies.size());
+        // Wait for initial fade & round start, then hide dead enemies cleanly.
+        std::vector<std::int16_t> ai_roles;
+        std::vector<std::int16_t> finished_allies;
+        int safety = 0;
+        while (safety++ < 40) {
+            const auto phase = pump_until_player_or_round_end(session, tick, &ai_roles);
+            if (phase == BattleSessionPhase::round_wait) {
+                break;
+            }
+            OL_CHECK(phase == BattleSessionPhase::player_action);
+            const auto slot = session.current_actor_slot();
+            const auto rid = session.setup().combatants()[slot].words[combatant_word::role_id];
+            const bool already_waited = session.setup().combatants()[slot].waited_this_round;
+            if (!wait_only && already_waited) {
+                // On 2nd chance, rest/act cleanly instead of waiting.
+                select_rest_action(session);
+                finished_allies.push_back(rid);
+            } else {
+                select_wait_action(session);
+                if (already_waited || !session.setup().has_alive_combatant_after(slot)) {
+                    finished_allies.push_back(rid);
+                }
+            }
+        }
+        OL_CHECK(session.phase() == BattleSessionPhase::round_wait);
+        OL_CHECK(safety < 40);
+        // Every ally must finish once, and no ally finishes twice!
+        OL_CHECK(finished_allies.size() == allies.size());
+        for (const auto id : allies) {
+            OL_CHECK(std::ranges::count(finished_allies, id) == 1);
+        }
+        OL_CHECK(std::ranges::count(ai_roles, std::int16_t{101}) == 1);
+        // Next round clears waited_this_round.
+        start_next_round(session, tick);
+        for (int s = 0; s < session.setup().combatant_count(); ++s) {
+            OL_CHECK(!session.setup().combatants()[static_cast<std::size_t>(s)].waited_this_round);
+        }
+    };
+
+    // 2 allies + enemy ahead, behind, and interleaved.
+    run_order_scenario({0, 2}, {60, 40}, 90, true);
+    run_order_scenario({0, 2}, {90, 60}, 20, true);
+    run_order_scenario({0, 2}, {90, 20}, 60, true);
+    // 3 allies + enemy interleaved.
+    run_order_scenario({0, 2, 3}, {100, 70, 30}, 50, true);
+    // Wait once then act on 2nd chance.
+    run_order_scenario({0, 2}, {90, 60}, 20, false);
+
+    // Mid-round death case A: behind enemy falls before wait -> 1st wait ends turn immediately.
+    {
+        auto ranger = make_runtime_ranger(baseline);
+        setup_party_battle_3(ranger, {0, 2});
+        ranger.roles[0U].speed = 90;
+        ranger.roles[2U].speed = 60;
+        ranger.roles[101U].hp = 500;
+        ranger.roles[101U].speed = 20;
+        for (const auto eid : {102U, 103U, 104U}) {
+            ranger.roles[eid].hp = 0;
+        }
+        random::LegacyRandom rng{1U};
+        std::uint32_t tick = 300U;
+        BattleSession session{data_root, ranger, rng, 3, false};
+        select_all_party_and_enter_battle(session, 2U);
+        OL_CHECK(pump_until_player_or_round_end(session, tick) == BattleSessionPhase::player_action);
+        // Ally 0 waits (defers to end).
+        const auto first_id = session.setup().combatants()[session.current_actor_slot()].words[combatant_word::role_id];
+        select_wait_action(session);
+        OL_CHECK(pump_until_player_or_round_end(session, tick) == BattleSessionPhase::player_action);
+        // Now ally 2 is active, kill middle enemy (role 101) — NOT hiding it yet — and also kill first_id.
+        // Wait: kill role 101 only so ally 0 is still alive behind, and verify ally 0 is NOT skipped!
+        for (int s = 0; s < session.setup().combatant_count(); ++s) {
+            auto& c = session.setup().combatants()[static_cast<std::size_t>(s)];
+            if (c.words[combatant_word::role_id] == 101) {
+                session.setup().combatant_role(static_cast<std::size_t>(s))->hp = 0;
+                c.words[combatant_word::occupancy_hidden] = 1;
+            }
+        }
+        const auto mid_id = session.setup().combatants()[session.current_actor_slot()].words[combatant_word::role_id];
+        select_wait_action(session);
+        // Because enemy 101 is dead, victory triggers via evaluate_outcome()!
+        OL_CHECK(session.phase() == BattleSessionPhase::battle_outcome);
+        OL_CHECK(first_id != mid_id);
+    }
+
+    // Mid-round death case B: ally A waits, middle ally B dies, enemy acts, ally A still acts & ends round.
+    {
+        auto ranger = make_runtime_ranger(baseline);
+        setup_party_battle_3(ranger, {0, 2});
+        ranger.roles[0U].speed = 90;
+        ranger.roles[2U].speed = 60;
+        ranger.roles[101U].hp = 500;
+        ranger.roles[101U].speed = 20;
+        for (const auto eid : {102U, 103U, 104U}) {
+            ranger.roles[eid].hp = 0;
+        }
+        random::LegacyRandom rng{1U};
+        std::uint32_t tick = 350U;
+        BattleSession session{data_root, ranger, rng, 3, false};
+        select_all_party_and_enter_battle(session, 2U);
+        std::vector<std::int16_t> ai_roles;
+        OL_CHECK(pump_until_player_or_round_end(session, tick, &ai_roles) == BattleSessionPhase::player_action);
+        const auto first_id = session.setup().combatants()[session.current_actor_slot()].words[combatant_word::role_id];
+        // Kill middle ally (role 2) right before ally A defers so finish_current_actor skips it.
+        for (int s = 0; s < session.setup().combatant_count(); ++s) {
+            auto& c = session.setup().combatants()[static_cast<std::size_t>(s)];
+            if (c.words[combatant_word::role_id] != first_id && c.words[combatant_word::side] == 0) {
+                session.setup().combatant_role(static_cast<std::size_t>(s))->hp = 0;
+                c.words[combatant_word::occupancy_hidden] = 1;
+            }
+        }
+        select_wait_action(session);
+        // Engine must skip fallen middle ally, run enemy 101, then return turn to ally A.
+        OL_CHECK(pump_until_player_or_round_end(session, tick, &ai_roles) == BattleSessionPhase::player_action);
+        OL_CHECK(session.setup().combatants()[session.current_actor_slot()].words[combatant_word::role_id] == first_id);
+        OL_CHECK(std::ranges::count(ai_roles, std::int16_t{101}) == 1);
+        // 2nd wait ends round cleanly.
+        select_wait_action(session);
+        OL_CHECK(session.phase() == BattleSessionPhase::round_wait);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -541,5 +1023,8 @@ int main() {
     test_battle_item_tabs_paging_and_actions(data_root, baseline);
     test_shoulder_no_repeat_in_battle_item_menu();
     test_battle_item_menu_render_hint(data_root, baseline);
+    test_wait_swap_and_prepare_round_tracking(data_root, baseline);
+    test_wait_single_ally_enemy_behind_and_ahead(data_root, baseline);
+    test_wait_multi_ally_orders_and_deaths(data_root, baseline);
     return test::failures == 0 ? 0 : 1;
 }

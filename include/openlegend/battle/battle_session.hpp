@@ -794,6 +794,7 @@ private:
     std::unique_ptr<render::IndexedFramebuffer> player_action_frame_;
     bool player_action_retain_callee_frame_{};
     bool player_automatic_action_{};
+    bool wait_deferred_current_turn_{};
     BattleOutcome outcome_{BattleOutcome::ongoing};
     BattleStepResult result_{BattleStepResult::stay};
     std::optional<BattlePostBattleResult> post_battle_result_;
