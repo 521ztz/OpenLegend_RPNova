@@ -25,6 +25,7 @@
 #include "openlegend/ui/game_menu.hpp"
 #include "openlegend/ui/title_menu.hpp"
 #include "openlegend/world/world_map.hpp"
+#include "sdl_poll_event_filter.hpp"
 #include "test_support.hpp"
 
 namespace openlegend::app {
@@ -669,9 +670,81 @@ void test_exit_confirm_rendering_and_screenshots(const std::filesystem::path& da
     std::filesystem::remove_all(save_root);
 }
 
+void test_sdl_poll_event_sentinel_does_not_loop() {
+    struct FakeEvent {
+        std::uint32_t type{};
+    };
+    constexpr std::uint32_t kPollSentinel = 0x7F00U;
+    constexpr std::uint32_t kWakeupType = 0x8000U;
+    constexpr std::uint32_t kRealKeyDown = 0x0300U;
+
+    const auto get_type = [](const FakeEvent& ev) noexcept { return ev.type; };
+
+    // Case 1: Empty queue writes SDL_EVENT_POLL_SENTINEL and returns false.
+    {
+        auto poll_fn = [](FakeEvent& ev) noexcept {
+            ev.type = kPollSentinel;
+            return false;
+        };
+        FakeEvent ev{};
+        int calls = 0;
+        while (calls < 16 &&
+               openlegend::platform::sdl3::poll_next_non_wakeup_event(
+                   poll_fn, get_type, kWakeupType, ev)) {
+            ++calls;
+        }
+        OL_CHECK(calls == 0);
+    }
+
+    // Case 2: Wakeup event followed by empty queue (sentinel + false).
+    {
+        std::size_t idx = 0U;
+        const std::array<FakeEvent, 1U> queue{{{kWakeupType}}};
+        auto poll_fn = [&](FakeEvent& ev) noexcept {
+            if (idx < queue.size()) {
+                ev = queue[idx++];
+                return true;
+            }
+            ev.type = kPollSentinel;
+            return false;
+        };
+        FakeEvent ev{};
+        int calls = 0;
+        while (calls < 16 &&
+               openlegend::platform::sdl3::poll_next_non_wakeup_event(
+                   poll_fn, get_type, kWakeupType, ev)) {
+            ++calls;
+        }
+        OL_CHECK(calls == 0);
+    }
+
+    // Case 3: wakeup -> real event -> wakeup -> empty queue (sentinel + false).
+    {
+        std::size_t idx = 0U;
+        const std::array<FakeEvent, 3U> queue{{{kWakeupType}, {kRealKeyDown}, {kWakeupType}}};
+        auto poll_fn = [&](FakeEvent& ev) noexcept {
+            if (idx < queue.size()) {
+                ev = queue[idx++];
+                return true;
+            }
+            ev.type = kPollSentinel;
+            return false;
+        };
+        FakeEvent ev{};
+        std::vector<std::uint32_t> received;
+        while (received.size() < 16U &&
+               openlegend::platform::sdl3::poll_next_non_wakeup_event(
+                   poll_fn, get_type, kWakeupType, ev)) {
+            received.push_back(ev.type);
+        }
+        OL_CHECK(received.size() == 1U && received[0] == kRealKeyDown);
+    }
+}
+
 }  // namespace
 
 int main() {
+    test_sdl_poll_event_sentinel_does_not_loop();
     test_gamepad_exit_confirm_mode();
     const auto data_root = openlegend::test::game_data_root();
     test_runtime_system_back_flows_and_guards(data_root);

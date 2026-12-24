@@ -109,7 +109,7 @@ set_tests_properties(
 )
 
 add_executable(openlegend_system_back_exit_tests unit/app/system_back_exit_test.cpp)
-target_include_directories(openlegend_system_back_exit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_include_directories(openlegend_system_back_exit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support ${PROJECT_SOURCE_DIR}/src/platform/sdl3)
 target_link_libraries(
     openlegend_system_back_exit_tests
     PRIVATE openlegend_app openlegend_compat openlegend_input openlegend_model openlegend_persistence openlegend_render openlegend_scene openlegend_world openlegend_ui

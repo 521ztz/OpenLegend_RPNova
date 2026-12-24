@@ -15,6 +15,7 @@
 #include "openlegend/diagnostics/log.hpp"
 #include "openlegend/render/native_motion_projection.hpp"
 #include "openlegend/render/reference_layout.hpp"
+#include "sdl_poll_event_filter.hpp"
 
 namespace openlegend::platform::sdl3 {
 namespace {
@@ -262,6 +263,8 @@ SdlRuntimePlatform::~SdlRuntimePlatform() {
     SDL_DestroyTexture(texture_);
     SDL_DestroyRenderer(renderer_);
     SDL_DestroyWindow(window_);
+    g_system_back_event_type.store(0U, std::memory_order_release);
+    g_pending_system_back.store(0, std::memory_order_release);
     SDL_Quit();
 }
 
@@ -544,13 +547,11 @@ bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
 
     const auto wakeup_type = g_system_back_event_type.load(std::memory_order_acquire);
     SDL_Event sdl_event{};
-    while (SDL_PollEvent(&sdl_event)) {
-        if (wakeup_type != 0U && sdl_event.type == wakeup_type) {
-            continue;
-        }
-        break;
-    }
-    if (sdl_event.type == 0U || (wakeup_type != 0U && sdl_event.type == wakeup_type)) {
+    if (!poll_next_non_wakeup_event(
+            [](SDL_Event& out) { return SDL_PollEvent(&out); },
+            [](const SDL_Event& ev) noexcept { return ev.type; },
+            wakeup_type,
+            sdl_event)) {
         return false;
     }
 
