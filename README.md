@@ -213,7 +213,8 @@ OpenLegend/
 
 ## 版權及使用限制
 
-- 上游沒有提供授權條款（License），因此本倉庫設為私人，只作個人使用，不公開發布 APK，也不自行添加授權條款。
+- 上游沒有提供授權條款（License）。上游作者已於 2026-12-24 [回覆同意本項目使用及公開源代碼](https://github.com/Ouroboros/OpenLegend/issues/1)（原文：「随意使用, 注不注明都无所谓」）。
+- 本倉庫公開源代碼，不發布 APK，也不自行添加授權條款。其他人如要使用上游程式碼，請自行向上游作者確認。
 - 本倉庫不包含、也不分發原版遊戲資料。使用者須自行合法取得。
 - 遊戲名稱、文字、美術、音樂及原版程式的權利，屬原權利人所有。
 - 第三方元件按各自的授權使用：[SDL](https://github.com/libsdl-org/SDL/blob/release-3.4.12/LICENSE.txt)、[toml++](https://github.com/marzer/tomlplusplus/blob/v3.4.0/LICENSE)、[Zstandard](https://github.com/facebook/zstd/blob/v1.5.7/LICENSE)、[libADLMIDI](https://github.com/Wohlstand/libADLMIDI/blob/v1.6.1/LICENSE)。上游註明 libADLMIDI 按 GNU LGPL v3 授權，編譯時從其官方來源下載，並保留其獨立授權條件。

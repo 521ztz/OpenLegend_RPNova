@@ -431,7 +431,7 @@ void test_return_to_title_confirmation_render(const std::filesystem::path& data_
     std::filesystem::create_directories(save_root);
 
     const std::filesystem::path out_dir =
-        "/Users/macminim4/.gemini/antigravity/brain/4404aa2c-ae78-45c7-85f1-834405ac20b2/scratch/exit-confirm-screenshots";
+        std::filesystem::temp_directory_path() / "openlegend_exit_confirm_screenshots";
 
     for (const auto& [w, h, scale, export_png] : {
              std::tuple{320, 200, 1, false},
