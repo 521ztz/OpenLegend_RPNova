@@ -22,6 +22,7 @@ enum class GamepadSpecialAction : std::uint8_t {
     none,
     toggle_status_items,
     open_game_menu,
+    close_game_menu,
     open_settings_menu,
     close_settings_menu,
     open_cheat_menu,
@@ -93,6 +94,12 @@ public:
 
     NODISCARD bool start_allowed() const noexcept { return start_allowed_; }
 
+    void set_game_menu_close_allowed(bool allowed) noexcept;
+
+    NODISCARD bool game_menu_close_allowed() const noexcept {
+        return game_menu_close_allowed_;
+    }
+
     void set_walking_cancel_suppressed(bool suppressed) noexcept {
         walking_cancel_suppressed_ = suppressed;
     }
@@ -155,6 +162,7 @@ private:
     bool settings_menu_open_{};
     bool exit_confirm_open_{};
     bool start_allowed_{true};
+    bool game_menu_close_allowed_{};
     bool walking_cancel_suppressed_{};
     bool dpad_8way_walking_{};
     YesNoPromptMode mode_{YesNoPromptMode::none};

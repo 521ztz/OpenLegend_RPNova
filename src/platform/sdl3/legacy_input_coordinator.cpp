@@ -121,6 +121,7 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
     }
     exit_confirm_was_open_ = exit_confirm_open;
     gamepad_yes_no_.set_start_allowed(game_.can_open_settings_menu());
+    gamepad_yes_no_.set_game_menu_close_allowed(game_.can_close_game_menu_from_start());
     gamepad_yes_no_.set_walking_cancel_suppressed(
         game_.gamepad_cancel_suppressed_in_walking());
     gamepad_yes_no_.set_dpad_8way_walking(dpad_8way_active_);
@@ -283,6 +284,11 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
                 "gamepad start short-press view=" +
                 std::to_string(static_cast<int>(game_.view())) +
                 " opened_menu=" + (game_.open_game_menu_from_start() ? "true" : "false"));
+            break;
+        case input::GamepadSpecialAction::close_game_menu:
+            diagnostics::log_info(
+                "gamepad start close all game menus closed=" +
+                std::string{game_.close_game_menu_from_start() ? "true" : "false"});
             break;
         case input::GamepadSpecialAction::open_settings_menu:
             diagnostics::log_info(

@@ -431,6 +431,10 @@ public:
 
     bool open_game_menu_from_start();
 
+    NODISCARD bool can_close_game_menu_from_start() const noexcept;
+
+    bool close_game_menu_from_start();
+
     NODISCARD bool can_open_cheat_menu() const noexcept;
 
     bool open_cheat_menu();

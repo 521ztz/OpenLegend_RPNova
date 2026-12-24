@@ -109,6 +109,8 @@ public:
         quick_opened_ = false;
     }
 
+    void reset_all_layers() noexcept;
+
     void complete_party_action(
         std::int64_t amount,
         std::optional<std::int64_t> hurt_amount = std::nullopt) noexcept;

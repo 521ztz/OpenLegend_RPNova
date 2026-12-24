@@ -1914,6 +1914,50 @@ bool LegacyGameRuntime::open_game_menu_from_start() {
     return false;
 }
 
+bool LegacyGameRuntime::can_close_game_menu_from_start() const noexcept {
+    if (view_ != LegacyGameView::game_menu) {
+        return false;
+    }
+    if (menu_return_view_ != LegacyGameView::world &&
+        menu_return_view_ != LegacyGameView::scene) {
+        return false;
+    }
+    if (translated_key_input_blocked() || pending_io_ != PendingIo::none ||
+        pending_menu_item_dispatch_.has_value() ||
+        scene_effect_kind_ != SceneEffectKind::none ||
+        world_menu_event_phase_ != WorldMenuEventPhase::none ||
+        scene_leave_event_phase_ != SceneLeaveEventPhase::none ||
+        world_menu_item_event_active_ || leave_protagonist_notice_pending_) {
+        return false;
+    }
+    if (game_menu_.screen() == ui::GameMenuScreen::item_effect &&
+        !game_menu_item_stage_presented_) {
+        return false;
+    }
+    return true;
+}
+
+bool LegacyGameRuntime::close_game_menu_from_start() {
+    if (!can_close_game_menu_from_start()) {
+        return false;
+    }
+    pending_menu_item_slot_.reset();
+    pending_menu_item_id_.reset();
+    pending_menu_item_role_.reset();
+    pending_menu_item_effect_.reset();
+    pending_menu_item_dispatch_.reset();
+    game_menu_items_presented_ = false;
+    game_menu_item_stage_presented_ = false;
+    game_menu_.reset_all_layers();
+    const auto target = menu_return_view_;
+    set_view(target, "close all game menus from start");
+    if (target == LegacyGameView::scene && scene_session_ != nullptr &&
+        scene_session_->pending().kind == scene::SceneStepKind::open_ui) {
+        handle_scene_result(scene_session_->resume(scene::SceneResponse::acknowledge));
+    }
+    return true;
+}
+
 CheatValidationContext LegacyGameRuntime::cheat_validation_context() const noexcept {
     return CheatValidationContext{
         &startup_resources_.ranger(),

@@ -524,6 +524,23 @@ void GameMenuController::open_items(const bool quick_opened) noexcept {
     quick_opened_ = quick_opened;
 }
 
+void GameMenuController::reset_all_layers() noexcept {
+    screen_ = GameMenuScreen::main;
+    selection_ = 0U;
+    quick_opened_ = false;
+    pending_party_command_ = GameMenuCommand::none;
+    party_stage_ = GameMenuPartyStage::direct;
+    party_selection_ = 0U;
+    source_party_selection_ = 0U;
+    source_party_slot_ = 0U;
+    set_all_party_options();
+    party_action_amount_.reset();
+    party_action_hurt_amount_.reset();
+    status_page_ = 0U;
+    system_selection_ = 0U;
+    delete_return_screen_ = GameMenuScreen::load_slots;
+}
+
 void GameMenuController::set_all_party_options() noexcept {
     party_option_count_ = party_count_;
     for (std::uint8_t slot = 0U; slot < party_count_; ++slot) {

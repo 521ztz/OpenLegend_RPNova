@@ -233,6 +233,65 @@ struct LegacyGameRuntimeTestAccess {
         LegacyGameRuntime& runtime, const std::int16_t battle_id) {
         return runtime.start_battle(battle_id, false);
     }
+
+    static void set_pending_io(LegacyGameRuntime& runtime, const bool active) noexcept {
+        runtime.pending_io_ = active
+            ? LegacyGameRuntime::PendingIo::save
+            : LegacyGameRuntime::PendingIo::none;
+    }
+
+    static void set_pending_menu_item_dispatch(
+        LegacyGameRuntime& runtime, const bool active) {
+        if (active) {
+            runtime.pending_menu_item_dispatch_ = ui::GameMenuResult{
+                ui::GameMenuCommand::items, 0U, 0U};
+        } else {
+            runtime.pending_menu_item_dispatch_.reset();
+        }
+    }
+
+    static void set_menu_item_temp_state(
+        LegacyGameRuntime& runtime,
+        const bool stage_presented,
+        const bool seed_pending_slot) noexcept {
+        runtime.game_menu_item_stage_presented_ = stage_presented;
+        if (seed_pending_slot) {
+            runtime.pending_menu_item_slot_ = 0U;
+            runtime.pending_menu_item_id_ = 1;
+            runtime.pending_menu_item_role_ = 0;
+        } else {
+            runtime.pending_menu_item_slot_.reset();
+            runtime.pending_menu_item_id_.reset();
+            runtime.pending_menu_item_role_.reset();
+        }
+    }
+
+    static bool menu_item_temp_cleared(const LegacyGameRuntime& runtime) noexcept {
+        return !runtime.pending_menu_item_slot_.has_value() &&
+            !runtime.pending_menu_item_id_.has_value() &&
+            !runtime.pending_menu_item_role_.has_value() &&
+            !runtime.pending_menu_item_effect_.has_value() &&
+            !runtime.pending_menu_item_dispatch_.has_value() &&
+            !runtime.game_menu_items_presented_ &&
+            !runtime.game_menu_item_stage_presented_;
+    }
+
+    static void set_world_menu_item_event_active(
+        LegacyGameRuntime& runtime, const bool active) noexcept {
+        runtime.world_menu_item_event_active_ = active;
+    }
+
+    static void set_scene_leave_event_active(
+        LegacyGameRuntime& runtime, const bool active) noexcept {
+        runtime.scene_leave_event_phase_ = active
+            ? LegacyGameRuntime::SceneLeaveEventPhase::pre_script_present
+            : LegacyGameRuntime::SceneLeaveEventPhase::none;
+    }
+
+    static void set_scene_shop_presented(
+        LegacyGameRuntime& runtime, const bool presented) noexcept {
+        runtime.scene_shop_presented_ = presented;
+    }
 };
 
 }  // namespace openlegend::app
@@ -276,6 +335,7 @@ struct TestPipeline {
         gamepad.set_swap_ab(s.swap_ab);
         gamepad.set_settings_menu_open(game.view() == LegacyGameView::settings);
         gamepad.set_start_allowed(game.can_open_settings_menu());
+        gamepad.set_game_menu_close_allowed(game.can_close_game_menu_from_start());
         gamepad.set_walking_cancel_suppressed(game.gamepad_cancel_suppressed_in_walking());
         const auto prompt = game.awaiting_delete_confirmation()
             ? YesNoPromptMode::delete_confirmation
@@ -294,6 +354,8 @@ struct TestPipeline {
                 static_cast<void>(game.close_settings_menu_action());
             } else if (special == GamepadSpecialAction::open_game_menu) {
                 static_cast<void>(game.open_game_menu_from_start());
+            } else if (special == GamepadSpecialAction::close_game_menu) {
+                static_cast<void>(game.close_game_menu_from_start());
             } else if (special == GamepadSpecialAction::toggle_status_items) {
                 static_cast<void>(game.toggle_quick_status_items());
             }
@@ -407,6 +469,8 @@ struct TestPipeline {
                 static_cast<void>(game.close_settings_menu_action());
             } else if (special == GamepadSpecialAction::open_game_menu) {
                 static_cast<void>(game.open_game_menu_from_start());
+            } else if (special == GamepadSpecialAction::close_game_menu) {
+                static_cast<void>(game.close_game_menu_from_start());
             } else if (special == GamepadSpecialAction::toggle_status_items) {
                 static_cast<void>(game.toggle_quick_status_items());
             }
@@ -427,6 +491,8 @@ struct TestPipeline {
                 static_cast<void>(game.close_settings_menu_action());
             } else if (special == GamepadSpecialAction::open_game_menu) {
                 static_cast<void>(game.open_game_menu_from_start());
+            } else if (special == GamepadSpecialAction::close_game_menu) {
+                static_cast<void>(game.close_game_menu_from_start());
             } else if (special == GamepadSpecialAction::toggle_status_items) {
                 static_cast<void>(game.toggle_quick_status_items());
             }
@@ -453,6 +519,8 @@ struct TestPipeline {
                 static_cast<void>(game.close_settings_menu_action());
             } else if (special == GamepadSpecialAction::open_game_menu) {
                 static_cast<void>(game.open_game_menu_from_start());
+            } else if (special == GamepadSpecialAction::close_game_menu) {
+                static_cast<void>(game.close_game_menu_from_start());
             } else if (special == GamepadSpecialAction::toggle_status_items) {
                 static_cast<void>(game.toggle_quick_status_items());
             }
@@ -1179,9 +1247,237 @@ void test_scene_start_survives_idle_loop_frames(const std::filesystem::path& dat
     std::filesystem::remove_all(save_root);
 }
 
+void test_start_closes_all_game_menu_layers(const std::filesystem::path& data_root) {
+    using openlegend::ui::GameMenuItemConfirmation;
+    using openlegend::ui::GameMenuItemTargetKind;
+    using openlegend::ui::GameMenuNotice;
+    using openlegend::ui::GameMenuScreen;
+
+    const auto save_root =
+        std::filesystem::temp_directory_path() / "openlegend_start_close_all_layers";
+    std::filesystem::remove_all(save_root);
+    std::filesystem::create_directories(save_root);
+
+    LegacyGameRuntime runtime{
+        data_root, save_root, 12345U, openlegend::app::GameResolution{426, 320}};
+    OL_CHECK(runtime.valid());
+    Access::load_new_game_snapshot(runtime);
+    OL_CHECK(Access::start_world(runtime));
+    Access::clear_effects(runtime);
+    TestPipeline pipe{runtime};
+
+    const auto verify_close_from = [&](const LegacyGameView origin,
+                                       const auto& setup_fn) {
+        if (origin == LegacyGameView::scene) {
+            const auto pos = Access::enter_scene_at_walkable(
+                runtime, 70, openlegend::scene::SceneDirection::down);
+            OL_CHECK(pos.has_value());
+            pipe.step_runtime_frame(std::chrono::milliseconds{27});
+        } else {
+            OL_CHECK(runtime.view() == LegacyGameView::world);
+        }
+        // Open menu via short press Start.
+        pipe.press(GamepadButton::start);
+        OL_CHECK(runtime.view() == LegacyGameView::game_menu);
+        setup_fn();
+        pipe.sync();
+        OL_CHECK(runtime.can_close_game_menu_from_start());
+
+        // Single Start press closes ALL layers immediately.
+        pipe.press_button_down(GamepadButton::start);
+        OL_CHECK(runtime.view() == origin);
+        OL_CHECK(runtime.running());
+        OL_CHECK(Access::game_menu(runtime).screen() == GameMenuScreen::main);
+        OL_CHECK(Access::game_menu(runtime).selection() == 0U);
+        OL_CHECK(!Access::game_menu(runtime).quick_opened());
+        OL_CHECK(Access::menu_item_temp_cleared(runtime));
+        if (origin == LegacyGameView::scene) {
+            pipe.step_runtime_frame(std::chrono::milliseconds{27});
+            if (auto* ss = Access::scene_session(runtime); ss != nullptr) {
+                OL_CHECK(ss->pending().kind == openlegend::scene::SceneStepKind::stay);
+            }
+        }
+        // Holding past 0.6s must NOT open settings; releasing must NOT reopen menu.
+        pipe.now += std::chrono::milliseconds{700};
+        OL_CHECK(pipe.gamepad.poll_hold(pipe.now).empty());
+        OL_CHECK(pipe.gamepad.take_special_actions().empty());
+        OL_CHECK(runtime.view() == origin);
+        pipe.release_button(GamepadButton::start);
+        pipe.tick_frame();
+        OL_CHECK(runtime.view() == origin);
+
+        // Next open starts cleanly at main.
+        pipe.press(GamepadButton::start);
+        OL_CHECK(runtime.view() == LegacyGameView::game_menu);
+        OL_CHECK(Access::game_menu(runtime).screen() == GameMenuScreen::main);
+        pipe.press(GamepadButton::start);
+        OL_CHECK(runtime.view() == origin);
+    };
+
+    auto& gm = Access::game_menu(runtime);
+    // Test EVERY sub-screen in world (and representative full set in scene).
+    verify_close_from(LegacyGameView::world, [&] { gm.show_main(); });
+    verify_close_from(LegacyGameView::world, [&] { gm.open_items(false); });
+    verify_close_from(LegacyGameView::world, [&] { gm.open_items(true); });
+    verify_close_from(LegacyGameView::world, [&] { gm.open_status_panel(false); });
+    verify_close_from(LegacyGameView::world, [&] {
+        static_cast<void>(gm.handle_key(legacy_key::enter));  // medicine source
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        gm.begin_item_target_selection(GameMenuItemTargetKind::consumable);
+        Access::set_menu_item_temp_state(runtime, true, true);
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        gm.set_party_count(2U);
+        gm.set_party_abilities({20, 20, 0, 0, 0, 0}, {20, 20, 0, 0, 0, 0});
+        static_cast<void>(gm.handle_key(legacy_key::enter));  // medicine source
+        static_cast<void>(gm.handle_key(legacy_key::enter));  // medicine target
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        static_cast<void>(gm.handle_key(legacy_key::down));   // detox
+        static_cast<void>(gm.handle_key(legacy_key::enter));  // detox source
+        static_cast<void>(gm.handle_key(legacy_key::enter));  // detox target
+        static_cast<void>(gm.handle_key(legacy_key::enter));  // party_notice
+        OL_CHECK(gm.screen() == GameMenuScreen::party_notice);
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        gm.show_item_confirmation(GameMenuItemConfirmation::practice_reassign);
+        Access::set_menu_item_temp_state(runtime, true, true);
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        gm.show_item_effect();
+        Access::set_menu_item_temp_state(runtime, true, true);
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        gm.show_notice(GameMenuNotice::equipment_unsuitable);
+        Access::set_menu_item_temp_state(runtime, true, true);
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        static_cast<void>(gm.handle_key(legacy_key::up));     // system
+        static_cast<void>(gm.handle_key(legacy_key::enter));
+        OL_CHECK(gm.screen() == GameMenuScreen::system);
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        static_cast<void>(gm.handle_key(legacy_key::up));
+        static_cast<void>(gm.handle_key(legacy_key::enter));
+        static_cast<void>(gm.handle_key(legacy_key::enter));
+        OL_CHECK(gm.screen() == GameMenuScreen::load_slots);
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        static_cast<void>(gm.handle_key(legacy_key::up));
+        static_cast<void>(gm.handle_key(legacy_key::enter));
+        static_cast<void>(gm.handle_key(legacy_key::down));
+        static_cast<void>(gm.handle_key(legacy_key::enter));
+        OL_CHECK(gm.screen() == GameMenuScreen::save_slots);
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        static_cast<void>(gm.handle_key(legacy_key::up));
+        static_cast<void>(gm.handle_key(legacy_key::enter));
+        static_cast<void>(gm.handle_key(legacy_key::enter));
+        static_cast<void>(gm.handle_key(legacy_key::delete_save));
+        OL_CHECK(gm.screen() == GameMenuScreen::delete_confirmation);
+    });
+    verify_close_from(LegacyGameView::world, [&] {
+        static_cast<void>(gm.handle_key(legacy_key::up));
+        static_cast<void>(gm.handle_key(legacy_key::enter));
+        static_cast<void>(gm.handle_key(legacy_key::up));
+        static_cast<void>(gm.handle_key(legacy_key::enter));
+        OL_CHECK(gm.screen() == GameMenuScreen::quit_confirmation);
+    });
+    // Also test in-scene Start close from deep layer & with swap_ab = true.
+    Access::settings_menu(runtime).set_values(GamepadSettings{true, DpadMode::legacy_4way, true});
+    verify_close_from(LegacyGameView::scene, [&] {
+        gm.open_items(false);
+        gm.begin_item_target_selection(GameMenuItemTargetKind::equipment);
+        Access::set_menu_item_temp_state(runtime, true, true);
+    });
+    verify_close_from(LegacyGameView::scene, [&] { gm.open_status_panel(true); });
+    Access::settings_menu(runtime).set_values(GamepadSettings{true, DpadMode::legacy_4way, false});
+
+    // Return to world and verify B key still pops only one layer at a time.
+    OL_CHECK(Access::start_world(runtime));
+    Access::clear_effects(runtime);
+    pipe.sync();
+    pipe.press(GamepadButton::start);
+    OL_CHECK(runtime.view() == LegacyGameView::game_menu);
+    static_cast<void>(gm.handle_key(legacy_key::up));
+    static_cast<void>(gm.handle_key(legacy_key::enter));
+    static_cast<void>(gm.handle_key(legacy_key::enter));
+    OL_CHECK(gm.screen() == GameMenuScreen::load_slots);
+    pipe.press(GamepadButton::east);
+    OL_CHECK(runtime.view() == LegacyGameView::game_menu && gm.screen() == GameMenuScreen::system);
+    pipe.press(GamepadButton::east);
+    OL_CHECK(runtime.view() == LegacyGameView::game_menu && gm.screen() == GameMenuScreen::main);
+    pipe.press(GamepadButton::east);
+    OL_CHECK(runtime.view() == LegacyGameView::world);
+
+    // In-flight operations MUST NOT be interrupted by Start.
+    pipe.press(GamepadButton::start);
+    OL_CHECK(runtime.view() == LegacyGameView::game_menu);
+    Access::set_pending_io(runtime, true);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    pipe.press(GamepadButton::start);
+    OL_CHECK(runtime.view() == LegacyGameView::game_menu);
+    Access::set_pending_io(runtime, false);
+
+    Access::set_pending_menu_item_dispatch(runtime, true);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    pipe.press(GamepadButton::start);
+    OL_CHECK(runtime.view() == LegacyGameView::game_menu);
+    Access::set_pending_menu_item_dispatch(runtime, false);
+
+    gm.show_item_effect();
+    Access::set_menu_item_temp_state(runtime, false, true);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    pipe.press(GamepadButton::start);
+    OL_CHECK(runtime.view() == LegacyGameView::game_menu);
+    Access::set_menu_item_temp_state(runtime, false, false);
+
+    Access::set_world_menu_item_event_active(runtime, true);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    Access::set_world_menu_item_event_active(runtime, false);
+
+    Access::set_scene_leave_event_active(runtime, true);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    Access::set_scene_leave_event_active(runtime, false);
+
+    gm.reset_all_layers();
+    pipe.sync();
+    pipe.press(GamepadButton::start);
+    OL_CHECK(runtime.view() == LegacyGameView::world);
+
+    // Unchanged screens: title load/delete, death menu, cheat_menu, name_entry, shop.
+    Access::set_view(runtime, LegacyGameView::title);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    Access::set_view(runtime, LegacyGameView::cheat_menu);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    Access::set_view(runtime, LegacyGameView::name_entry);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    Access::set_view(runtime, LegacyGameView::scene);
+    Access::set_death_menu_active(runtime, true);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    Access::set_death_menu_active(runtime, false);
+    Access::set_scene_shop_presented(runtime, true);
+    pipe.sync();
+    OL_CHECK(!runtime.can_close_game_menu_from_start());
+    Access::set_scene_shop_presented(runtime, false);
+
+    std::filesystem::remove_all(save_root);
+}
+
 int main() {
     const auto data_root = openlegend::test::game_data_root();
     test_scene_start_survives_idle_loop_frames(data_root);
+    test_start_closes_all_game_menu_layers(data_root);
     test_open_close_title_world_scene(data_root);
     test_mid_step_deferral(data_root);
     test_forbidden_states_ignore_start(data_root);

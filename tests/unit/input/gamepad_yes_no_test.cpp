@@ -1201,6 +1201,73 @@ void test_start_short_long_arbitration_and_walking_cancel() {
     }
 }
 
+void test_start_close_game_menu_controller_rules() {
+    using openlegend::compat::GamepadButton;
+    using openlegend::input::GamepadSpecialAction;
+    using openlegend::input::GamepadYesNoController;
+    using openlegend::input::YesNoPromptMode;
+
+    const auto t0 = std::chrono::steady_clock::time_point{};
+
+    // 1. Fresh Start press closes game menu immediately across none, standard, and delete_confirmation.
+    for (const auto mode : {
+             YesNoPromptMode::none,
+             YesNoPromptMode::standard,
+             YesNoPromptMode::delete_confirmation,
+         }) {
+        for (const bool swapped : {false, true}) {
+            GamepadYesNoController pad;
+            pad.set_swap_ab(swapped);
+            pad.set_start_allowed(false);
+            pad.set_game_menu_close_allowed(true);
+            pad.sync_prompt_mode(mode, t0);
+
+            const auto down_keys = pad.handle_button(
+                GamepadButton::start, true, false, t0 + std::chrono::milliseconds{400});
+            OL_CHECK(down_keys.empty());
+            const auto specials = pad.take_special_actions();
+            OL_CHECK(specials.size() == 1U &&
+                specials[0] == GamepadSpecialAction::close_game_menu);
+
+            // Runtime closes menu while Start is still held -> no settings, no reopen, no 'n'.
+            pad.set_game_menu_close_allowed(false);
+            pad.sync_prompt_mode(YesNoPromptMode::none, t0 + std::chrono::milliseconds{410});
+            pad.set_start_allowed(true);
+            OL_CHECK(pad.poll_hold(t0 + std::chrono::milliseconds{1200}).empty());
+            OL_CHECK(pad.take_special_actions().empty());
+            OL_CHECK(pad.handle_button(
+                GamepadButton::start, false, false, t0 + std::chrono::milliseconds{1300}).empty());
+            OL_CHECK(pad.take_special_actions().empty());
+        }
+    }
+
+    // 2. Pre-held Start when entering game_menu must NOT trigger close_game_menu.
+    {
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.handle_button(GamepadButton::start, true, false, t0));
+        pad.set_start_allowed(false);
+        pad.set_game_menu_close_allowed(true);
+        OL_CHECK(pad.handle_button(
+            GamepadButton::start, true, true, t0 + std::chrono::milliseconds{100}).empty());
+        OL_CHECK(pad.take_special_actions().empty());
+        OL_CHECK(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{200}).empty());
+        OL_CHECK(pad.take_special_actions().empty());
+    }
+
+    // 3. When close_allowed is false (e.g. title/death delete_confirmation), Start behaves as before.
+    {
+        GamepadYesNoController pad;
+        pad.set_game_menu_close_allowed(false);
+        pad.sync_prompt_mode(YesNoPromptMode::delete_confirmation, t0);
+        const auto keys = pad.handle_button(
+            GamepadButton::start, true, false, t0 + std::chrono::milliseconds{400});
+        OL_CHECK(keys.size() == 2U && keys[0].key == openlegend::compat::HostKey::n);
+        OL_CHECK(pad.take_special_actions().empty());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1214,5 +1281,6 @@ int main() {
     test_attributes_baberuth_gamepad_and_keyboard(data_root);
     test_cheat_menu_select_open_close_and_swap_ab();
     test_start_short_long_arbitration_and_walking_cancel();
+    test_start_close_game_menu_controller_rules();
     return openlegend::test::failures == 0 ? 0 : 1;
 }

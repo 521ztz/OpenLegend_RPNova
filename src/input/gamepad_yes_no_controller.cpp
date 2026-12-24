@@ -131,6 +131,19 @@ void GamepadYesNoController::set_start_allowed(const bool allowed) noexcept {
     }
 }
 
+void GamepadYesNoController::set_game_menu_close_allowed(const bool allowed) noexcept {
+    if (game_menu_close_allowed_ == allowed) {
+        return;
+    }
+    game_menu_close_allowed_ = allowed;
+    start_hold_active_ = false;
+    start_close_pending_ = false;
+    const auto start_bit = button_bit(compat::GamepadButton::start);
+    if ((held_buttons_mask_ & start_bit) != 0U) {
+        require_release_mask_ |= start_bit;
+    }
+}
+
 void GamepadYesNoController::sync_prompt_mode(
     const YesNoPromptMode mode,
     const std::chrono::steady_clock::time_point now) noexcept {
@@ -269,6 +282,17 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
         if (mapped != compat::HostKey::unknown) {
             active_normal_keys_[index] = mapped;
             actions.push_back(GamepadKeyAction{mapped, true, false});
+        }
+        return actions;
+    }
+
+    if (button == compat::GamepadButton::start && game_menu_close_allowed_) {
+        if (!repeat && !was_held && (require_release_mask_ & bit) == 0U) {
+            require_release_mask_ |= bit;
+            start_hold_active_ = false;
+            start_close_pending_ = false;
+            delete_hold_active_ = false;
+            special_actions_.push_back(GamepadSpecialAction::close_game_menu);
         }
         return actions;
     }
@@ -485,6 +509,7 @@ void GamepadYesNoController::reset() noexcept {
     settings_menu_open_ = false;
     exit_confirm_open_ = false;
     start_allowed_ = true;
+    game_menu_close_allowed_ = false;
     walking_cancel_suppressed_ = false;
     dpad_8way_walking_ = false;
     mode_ = YesNoPromptMode::none;
