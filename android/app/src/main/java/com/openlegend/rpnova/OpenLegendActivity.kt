@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.Bundle
 import android.system.Os
 import android.util.Log
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -11,6 +12,45 @@ import android.view.WindowManager
 import org.libsdl.app.SDLActivity
 
 class OpenLegendActivity : SDLActivity() {
+    private external fun nativeOnSystemBackPressed()
+
+    private fun isTextInputActive(): Boolean {
+        val textEdit = SDLActivity.mTextEdit
+        return textEdit != null && textEdit.visibility == View.VISIBLE
+    }
+
+    private fun dispatchSystemBack(): Boolean {
+        return try {
+            nativeOnSystemBackPressed()
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (isTextInputActive()) {
+                return super.dispatchKeyEvent(event)
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                dispatchSystemBack()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (isTextInputActive()) {
+            super.onBackPressed()
+            return
+        }
+        dispatchSystemBack()
+    }
+
     override fun getLibraries(): Array<String> {
         return arrayOf("SDL3", "openlegend")
     }

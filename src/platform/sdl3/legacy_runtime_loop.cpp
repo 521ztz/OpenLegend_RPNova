@@ -70,6 +70,7 @@ NODISCARD constexpr std::string_view game_view_name(
     case app::LegacyGameView::game_menu: return "game_menu";
     case app::LegacyGameView::settings: return "settings";
     case app::LegacyGameView::cheat_menu: return "cheat_menu";
+    case app::LegacyGameView::exit_confirm: return "exit_confirm";
     case app::LegacyGameView::error: return "error";
     case app::LegacyGameView::exited: return "exited";
     }

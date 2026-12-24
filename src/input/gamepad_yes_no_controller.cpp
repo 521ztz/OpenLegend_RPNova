@@ -102,6 +102,20 @@ void GamepadYesNoController::set_settings_menu_open(const bool open) noexcept {
     }
 }
 
+void GamepadYesNoController::set_exit_confirm_open(const bool open) noexcept {
+    if (exit_confirm_open_ == open) {
+        return;
+    }
+    exit_confirm_open_ = open;
+    if (open) {
+        require_release_mask_ |= held_buttons_mask_;
+        start_hold_active_ = false;
+        start_close_pending_ = false;
+        select_hold_active_ = false;
+        delete_hold_active_ = false;
+    }
+}
+
 void GamepadYesNoController::set_start_allowed(const bool allowed) noexcept {
     if (start_allowed_ == allowed) {
         return;
@@ -233,6 +247,32 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
     const bool was_held = (held_buttons_mask_ & bit) != 0U;
     held_buttons_mask_ |= bit;
 
+    if (exit_confirm_open_) {
+        if (repeat || was_held || (require_release_mask_ & bit) != 0U) {
+            return actions;
+        }
+        compat::HostKey mapped = compat::HostKey::unknown;
+        switch (button) {
+        case compat::GamepadButton::dpad_up: mapped = compat::HostKey::up; break;
+        case compat::GamepadButton::dpad_down: mapped = compat::HostKey::down; break;
+        case compat::GamepadButton::dpad_left: mapped = compat::HostKey::left; break;
+        case compat::GamepadButton::dpad_right: mapped = compat::HostKey::right; break;
+        case compat::GamepadButton::south:
+        case compat::GamepadButton::east:
+            mapped = button == confirm_button()
+                ? compat::HostKey::enter
+                : compat::HostKey::escape;
+            break;
+        default:
+            break;
+        }
+        if (mapped != compat::HostKey::unknown) {
+            active_normal_keys_[index] = mapped;
+            actions.push_back(GamepadKeyAction{mapped, true, false});
+        }
+        return actions;
+    }
+
     if (mode_ == YesNoPromptMode::none) {
         if (repeat) {
             return actions;
@@ -338,7 +378,7 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
 std::vector<GamepadKeyAction> GamepadYesNoController::poll_hold(
     const std::chrono::steady_clock::time_point now) {
     std::vector<GamepadKeyAction> actions;
-    if (mode_ == YesNoPromptMode::none) {
+    if (mode_ == YesNoPromptMode::none && !exit_confirm_open_) {
         const auto start_bit = button_bit(compat::GamepadButton::start);
         const auto back_bit = button_bit(compat::GamepadButton::back);
         if (start_close_pending_) {
@@ -424,11 +464,12 @@ std::optional<std::chrono::nanoseconds> GamepadYesNoController::time_until_hold_
     if (mode_ == YesNoPromptMode::delete_confirmation && delete_hold_active_) {
         consider(delete_hold_started_at_, kDeleteConfirmHoldDuration);
     }
-    if (mode_ == YesNoPromptMode::none && !cheat_menu_open_ && select_hold_active_) {
+    if (mode_ == YesNoPromptMode::none && !exit_confirm_open_ &&
+        !cheat_menu_open_ && select_hold_active_) {
         consider(select_hold_started_at_, kLongPressHoldDuration);
     }
-    if (mode_ == YesNoPromptMode::none && start_allowed_ && !settings_menu_open_ &&
-        start_hold_active_) {
+    if (mode_ == YesNoPromptMode::none && !exit_confirm_open_ &&
+        start_allowed_ && !settings_menu_open_ && start_hold_active_) {
         consider(start_hold_started_at_, kLongPressHoldDuration);
     }
     return soonest;
@@ -442,6 +483,7 @@ void GamepadYesNoController::reset() noexcept {
     minimap_open_ = false;
     cheat_menu_open_ = false;
     settings_menu_open_ = false;
+    exit_confirm_open_ = false;
     start_allowed_ = true;
     walking_cancel_suppressed_ = false;
     dpad_8way_walking_ = false;

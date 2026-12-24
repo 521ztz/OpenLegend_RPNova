@@ -285,6 +285,7 @@ NODISCARD std::string_view view_name(const LegacyGameView view) noexcept {
     case LegacyGameView::game_menu: return "game_menu";
     case LegacyGameView::settings: return "settings";
     case LegacyGameView::cheat_menu: return "cheat_menu";
+    case LegacyGameView::exit_confirm: return "exit_confirm";
     case LegacyGameView::error: return "error";
     case LegacyGameView::exited: return "exited";
     }
@@ -1094,6 +1095,7 @@ void LegacyGameRuntime::finish_completed_motion_tick() {
             scene_session_->pending().kind != scene::SceneStepKind::stay ||
             !world_or_scene_input_active()) {
             if ((deferred_motion_command_ == DeferredMotionCommand::settings_menu ||
+                 deferred_motion_command_ == DeferredMotionCommand::exit_confirm ||
                  deferred_motion_command_ == DeferredMotionCommand::world_menu ||
                  deferred_motion_command_ == DeferredMotionCommand::scene_ui) &&
                 !scene_session_->loop_present_pending()) {
@@ -1166,6 +1168,8 @@ bool LegacyGameRuntime::apply_deferred_motion_input() {
         return toggle_quick_status_items();
     case DeferredMotionCommand::settings_menu:
         return toggle_settings_menu();
+    case DeferredMotionCommand::exit_confirm:
+        return handle_system_back();
     }
     return false;
 }
@@ -1802,6 +1806,59 @@ bool LegacyGameRuntime::can_open_game_menu_from_start() const noexcept {
         return false;
     }
     return can_open_settings_menu_from_current_state();
+}
+
+bool LegacyGameRuntime::can_open_exit_confirm() const noexcept {
+    return can_open_settings_menu_from_current_state();
+}
+
+void LegacyGameRuntime::close_exit_confirm() {
+    const auto target = exit_confirm_return_view_;
+    set_view(target, "close exit confirm");
+    if (target == LegacyGameView::scene && scene_session_ != nullptr &&
+        scene_session_->pending().kind == scene::SceneStepKind::open_ui) {
+        handle_scene_result(scene_session_->resume(scene::SceneResponse::acknowledge));
+    }
+    clear_cheat_close_movement_states_requested_ = true;
+}
+
+bool LegacyGameRuntime::handle_system_back() {
+    if (view_ == LegacyGameView::exit_confirm) {
+        close_exit_confirm();
+        return true;
+    }
+    if (!can_open_settings_menu_from_current_state()) {
+        return false;
+    }
+    if ((view_ == LegacyGameView::world || view_ == LegacyGameView::scene) &&
+        (authoritative_motion_.active() || motion_tick_completed_ ||
+         (view_ == LegacyGameView::scene && scene_direction_input_.has_value()))) {
+        deferred_motion_command_ = DeferredMotionCommand::exit_confirm;
+        queued_motion_direction_.reset();
+        return true;
+    }
+    if (view_ == LegacyGameView::title) {
+        exit_confirm_return_view_ = LegacyGameView::title;
+        exit_confirm_selection_ = 1U;
+        set_view(LegacyGameView::exit_confirm, "open exit confirm from title");
+        return true;
+    }
+    if (view_ == LegacyGameView::world && world_session_ != nullptr) {
+        world_step_processed_ = true;
+        world_session_->prepare_game_menu_frame();
+        exit_confirm_return_view_ = LegacyGameView::world;
+        exit_confirm_selection_ = 1U;
+        set_view(LegacyGameView::exit_confirm, "open exit confirm from world");
+        return true;
+    }
+    if (view_ == LegacyGameView::scene && scene_session_ != nullptr) {
+        opening_exit_confirm_from_scene_ = true;
+        handle_scene_result(scene_session_->tick(
+            std::nullopt, false, true, false));
+        opening_exit_confirm_from_scene_ = false;
+        return view_ == LegacyGameView::exit_confirm;
+    }
+    return false;
 }
 
 bool LegacyGameRuntime::open_game_menu_from_start() {
@@ -3309,6 +3366,31 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
         handle_cheat_menu_command(command);
         break;
     }
+    case LegacyGameView::exit_confirm: {
+        if (is_repeat) {
+            break;
+        }
+        key_state_reset = menu_key_state_reset(translated_key);
+        if (translated_key == input::legacy_key::left) {
+            exit_confirm_selection_ = 0U;
+        } else if (translated_key == input::legacy_key::right) {
+            exit_confirm_selection_ = 1U;
+        } else if (translated_key == input::legacy_key::up ||
+                   translated_key == input::legacy_key::down) {
+            exit_confirm_selection_ = exit_confirm_selection_ == 0U ? 1U : 0U;
+        } else if (translated_key == input::legacy_key::enter ||
+                   translated_key == input::legacy_key::space ||
+                   translated_key == input::legacy_key::keypad_insert) {
+            if (exit_confirm_selection_ == 0U) {
+                execute_confirmed_exit(ConfirmedExitAction::exit_program);
+            } else {
+                close_exit_confirm();
+            }
+        } else if (translated_key == input::legacy_key::escape) {
+            close_exit_confirm();
+        }
+        break;
+    }
     case LegacyGameView::error:
     case LegacyGameView::exited:
         break;
@@ -3615,6 +3697,14 @@ bool LegacyGameRuntime::render() {
         return world_session_ != nullptr && world_session_->render(framebuffer_);
     case LegacyGameView::cheat_menu:
         if (cheat_return_view_ == LegacyGameView::scene) {
+            return scene_session_ != nullptr && scene_session_->render(framebuffer_);
+        }
+        return world_session_ != nullptr && world_session_->render(framebuffer_);
+    case LegacyGameView::exit_confirm:
+        if (exit_confirm_return_view_ == LegacyGameView::title) {
+            return render_title_view();
+        }
+        if (exit_confirm_return_view_ == LegacyGameView::scene) {
             return scene_session_ != nullptr && scene_session_->render(framebuffer_);
         }
         return world_session_ != nullptr && world_session_->render(framebuffer_);
@@ -4045,6 +4135,8 @@ bool LegacyGameRuntime::render_modern_ui_view(
             palette,
             modern_ui_renderer_,
             framebuffer);
+    case LegacyGameView::exit_confirm:
+        return render_exit_confirm_view(framebuffer);
     case LegacyGameView::name_entry:
     case LegacyGameView::attributes:
     case LegacyGameView::error:
@@ -4125,6 +4217,8 @@ void LegacyGameRuntime::clear_gameplay_session_state() noexcept {
     world_menu_item_event_active_ = false;
     opening_settings_from_scene_ = false;
     opening_cheat_from_scene_ = false;
+    opening_exit_confirm_from_scene_ = false;
+    exit_confirm_selection_ = 1U;
     scene_interact_requested_ = false;
     scene_ui_requested_ = false;
     scene_idle_skip_requested_ = false;
@@ -4155,6 +4249,7 @@ void LegacyGameRuntime::return_to_title() {
     menu_return_view_ = LegacyGameView::world;
     settings_return_view_ = LegacyGameView::title;
     cheat_return_view_ = LegacyGameView::world;
+    exit_confirm_return_view_ = LegacyGameView::title;
     error_return_view_ = LegacyGameView::title;
     load_return_view_ = LegacyGameView::title;
     title_menu_.reset_to_main();
@@ -4178,6 +4273,180 @@ void LegacyGameRuntime::execute_confirmed_exit(const ConfirmedExitAction action)
         set_view(LegacyGameView::exited, "confirmed exit program");
         break;
     }
+}
+
+bool LegacyGameRuntime::render_exit_confirm_view(
+    render::RgbaFramebuffer& framebuffer) {
+    if (!modern_ui_renderer_.valid()) {
+        return false;
+    }
+    const auto& palette = framebuffer_.palette();
+    const int fb_width = framebuffer.logical_width();
+    const int fb_height = framebuffer.logical_height();
+    const auto scale = [fb_width, fb_height](const int value) {
+        return render::scale_legacy_reference_length(value, fb_width, fb_height);
+    };
+    const auto measure_utf8 = [](const std::u8string_view text,
+                                 const render::rgba::FontMetrics metrics) noexcept {
+        int width = 0;
+        for (std::size_t index = 0U; index < text.size();) {
+            const auto byte = static_cast<std::uint8_t>(text[index]);
+            if (byte < 0x80U) {
+                width += static_cast<int>(metrics.ascii_width);
+                ++index;
+            } else if ((byte & 0xE0U) == 0xC0U && index + 1U < text.size()) {
+                width += static_cast<int>(metrics.big5_width);
+                index += 2U;
+            } else if ((byte & 0xF0U) == 0xE0U && index + 2U < text.size()) {
+                width += static_cast<int>(metrics.big5_width);
+                index += 3U;
+            } else if ((byte & 0xF8U) == 0xF0U && index + 3U < text.size()) {
+                width += static_cast<int>(metrics.big5_width);
+                index += 4U;
+            } else {
+                ++index;
+            }
+        }
+        return width;
+    };
+
+    const bool show_warning = exit_confirm_shows_warning();
+    const int box_width = std::min(fb_width - 4, scale(224));
+    const int box_height = std::min(fb_height - 4, scale(show_warning ? 96 : 78));
+    const int box_x = (fb_width - box_width) / 2;
+    const int box_y = (fb_height - box_height) / 2;
+
+    if (!framebuffer.blend_rectangle(
+            0,
+            0,
+            static_cast<std::uint16_t>(fb_width),
+            static_cast<std::uint16_t>(fb_height),
+            compat::Rgba8{0U, 0U, 0U, 200U})) {
+        return false;
+    }
+    if (!framebuffer.blend_rectangle(
+            box_x + scale(2),
+            box_y + scale(2),
+            static_cast<std::uint16_t>(std::max(1, box_width - scale(4))),
+            static_cast<std::uint16_t>(std::max(1, box_height - scale(4))),
+            compat::Rgba8{12U, 16U, 26U, 245U})) {
+        return false;
+    }
+    if (!modern_ui_renderer_.draw_box(
+            framebuffer,
+            box_x,
+            box_y,
+            static_cast<std::uint16_t>(box_width),
+            static_cast<std::uint16_t>(box_height),
+            palette)) {
+        return false;
+    }
+
+    constexpr render::rgba::FontSize kTitleFont{13U};
+    constexpr render::rgba::FontSize kWarningFont{11U};
+    constexpr render::rgba::FontSize kButtonFont{11U};
+    constexpr render::rgba::FontSize kHintFont{9U};
+    namespace gs = text::game_strings;
+
+    const auto draw_centered = [&](const int y,
+                                   const std::u8string_view text,
+                                   const render::rgba::FontSize font,
+                                   const render::rgba::TextColors colors) {
+        const auto metrics = modern_ui_renderer_.font_metrics(framebuffer, font);
+        const int text_width = measure_utf8(text, metrics);
+        const int x = box_x + (box_width - text_width) / 2;
+        return modern_ui_renderer_.draw_text_utf8_rgba(
+            framebuffer, x, y, text, colors, font);
+    };
+
+    constexpr render::rgba::TextColors kTitleColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xFCU, 0xFCU, 0x6CU, 0xFFU}};
+    constexpr render::rgba::TextColors kWarningColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xFFU, 0xD2U, 0x78U, 0xFFU}};
+    constexpr render::rgba::TextColors kSelectedBtnColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xFFU, 0xF4U, 0x9CU, 0xFFU}};
+    constexpr render::rgba::TextColors kNormalBtnColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xD8U, 0xDCU, 0xE6U, 0xFFU}};
+    constexpr render::rgba::TextColors kHintColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xB8U, 0xC2U, 0xD4U, 0xFFU}};
+
+    int cursor_y = box_y + scale(11);
+    if (!draw_centered(cursor_y, gs::kExitProgramTitle, kTitleFont, kTitleColors)) {
+        return false;
+    }
+    cursor_y += scale(show_warning ? 21 : 22);
+    if (show_warning) {
+        if (!draw_centered(
+                cursor_y, gs::kUnsavedProgressLossWarning, kWarningFont, kWarningColors)) {
+            return false;
+        }
+        cursor_y += scale(20);
+    }
+
+    const int button_width = scale(68);
+    const int button_height = scale(22);
+    const int button_gap = scale(20);
+    const int buttons_x = box_x + (box_width - (button_width * 2 + button_gap)) / 2;
+    const auto button_metrics = modern_ui_renderer_.font_metrics(framebuffer, kButtonFont);
+    const auto draw_button = [&](const int index,
+                                 const int bx,
+                                 const std::u8string_view label) {
+        const bool selected = exit_confirm_selection_ == static_cast<std::uint8_t>(index);
+        const auto fill = selected
+            ? compat::Rgba8{156U, 114U, 28U, 235U}
+            : compat::Rgba8{28U, 34U, 48U, 225U};
+        const auto border = selected
+            ? compat::Rgba8{255U, 224U, 128U, 255U}
+            : compat::Rgba8{120U, 130U, 150U, 200U};
+        if (!framebuffer.blend_rectangle(
+                bx,
+                cursor_y,
+                static_cast<std::uint16_t>(button_width),
+                static_cast<std::uint16_t>(button_height),
+                fill)) {
+            return false;
+        }
+        const int border_t = std::max(1, scale(1));
+        if (!framebuffer.blend_rectangle(
+                bx, cursor_y, static_cast<std::uint16_t>(button_width), static_cast<std::uint16_t>(border_t), border) ||
+            !framebuffer.blend_rectangle(
+                bx, cursor_y + button_height - border_t, static_cast<std::uint16_t>(button_width), static_cast<std::uint16_t>(border_t), border) ||
+            !framebuffer.blend_rectangle(
+                bx, cursor_y, static_cast<std::uint16_t>(border_t), static_cast<std::uint16_t>(button_height), border) ||
+            !framebuffer.blend_rectangle(
+                bx + button_width - border_t, cursor_y, static_cast<std::uint16_t>(border_t), static_cast<std::uint16_t>(button_height), border)) {
+            return false;
+        }
+        const int label_w = measure_utf8(label, button_metrics);
+        const int lx = bx + (button_width - label_w) / 2;
+        const int ly = cursor_y + (button_height - static_cast<int>(button_metrics.line_height)) / 2;
+        return modern_ui_renderer_.draw_text_utf8_rgba(
+            framebuffer,
+            lx,
+            ly,
+            label,
+            selected ? kSelectedBtnColors : kNormalBtnColors,
+            kButtonFont);
+    };
+
+    if (!draw_button(0, buttons_x, gs::kExitProgramConfirmLabel) ||
+        !draw_button(1, buttons_x + button_width + button_gap, gs::kExitProgramCancelLabel)) {
+        return false;
+    }
+
+    const auto hint = yes_no_prompt_style_ == text::YesNoPromptStyle::gamepad_ba
+        ? gs::kExitProgramHintBa
+        : yes_no_prompt_style_ == text::YesNoPromptStyle::gamepad_ab
+            ? gs::kExitProgramHintAb
+            : gs::kExitProgramHintKeyboard;
+    const auto hint_metrics = modern_ui_renderer_.font_metrics(framebuffer, kHintFont);
+    const int hint_y = box_y + box_height - scale(8) - static_cast<int>(hint_metrics.line_height);
+    return draw_centered(hint_y, hint, kHintFont, kHintColors);
 }
 
 void LegacyGameRuntime::begin_new_game() {
@@ -4785,6 +5054,13 @@ void LegacyGameRuntime::handle_scene_result(const scene::SceneStepResult& result
         if (opening_cheat_from_scene_) {
             opening_cheat_from_scene_ = false;
             enter_cheat_menu(LegacyGameView::scene);
+            break;
+        }
+        if (opening_exit_confirm_from_scene_) {
+            opening_exit_confirm_from_scene_ = false;
+            exit_confirm_return_view_ = LegacyGameView::scene;
+            exit_confirm_selection_ = 1U;
+            set_view(LegacyGameView::exit_confirm, "open exit confirm from scene");
             break;
         }
         update_menu_counts();

@@ -85,6 +85,10 @@ public:
 
     NODISCARD bool settings_menu_open() const noexcept { return settings_menu_open_; }
 
+    void set_exit_confirm_open(bool open) noexcept;
+
+    NODISCARD bool exit_confirm_open() const noexcept { return exit_confirm_open_; }
+
     void set_start_allowed(bool allowed) noexcept;
 
     NODISCARD bool start_allowed() const noexcept { return start_allowed_; }
@@ -149,6 +153,7 @@ private:
     bool minimap_open_{};
     bool cheat_menu_open_{};
     bool settings_menu_open_{};
+    bool exit_confirm_open_{};
     bool start_allowed_{true};
     bool walking_cancel_suppressed_{};
     bool dpad_8way_walking_{};

@@ -1,9 +1,14 @@
 #include "sdl_runtime_platform.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+
+#if defined(__ANDROID__)
+#include <jni.h>
+#endif
 
 #include "openlegend/attributes.hpp"
 #include "openlegend/compat/color.hpp"
@@ -13,6 +18,9 @@
 
 namespace openlegend::platform::sdl3 {
 namespace {
+
+std::atomic<int> g_pending_system_back{0};
+std::atomic<Uint32> g_system_back_event_type{0};
 
 NODISCARD compat::HostKey host_key_from_scancode(const SDL_Scancode scancode) noexcept {
     using enum compat::HostKey;
@@ -124,7 +132,7 @@ NODISCARD compat::HostKey host_key_from_scancode(const SDL_Scancode scancode) no
     case SDL_SCANCODE_APPLICATION: return application;
     case SDL_SCANCODE_PRINTSCREEN: return print_screen;
     case SDL_SCANCODE_PAUSE: return pause;
-    case SDL_SCANCODE_AC_BACK: return escape;
+    case SDL_SCANCODE_AC_BACK: return unknown;
     default: return unknown;
     }
 }
@@ -199,6 +207,13 @@ SdlRuntimePlatform::SdlRuntimePlatform(
     if (game_width_ <= 0 || game_height_ <= 0 ||
         !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
         return;
+    }
+    g_pending_system_back.store(0, std::memory_order_release);
+    if (g_system_back_event_type.load(std::memory_order_acquire) == 0U) {
+        const auto registered = SDL_RegisterEvents(1);
+        if (registered != 0U) {
+            g_system_back_event_type.store(registered, std::memory_order_release);
+        }
     }
 
 #if defined(__ANDROID__)
@@ -514,8 +529,28 @@ std::pair<std::int16_t, std::int16_t> SdlRuntimePlatform::left_stick_raw() const
 }
 
 bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
+    int pending_back = g_pending_system_back.load(std::memory_order_acquire);
+    while (pending_back > 0) {
+        if (g_pending_system_back.compare_exchange_weak(
+                pending_back,
+                pending_back - 1,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire)) {
+            event = {};
+            event.type = compat::HostEventType::system_back;
+            return true;
+        }
+    }
+
+    const auto wakeup_type = g_system_back_event_type.load(std::memory_order_acquire);
     SDL_Event sdl_event{};
-    if (!SDL_PollEvent(&sdl_event)) {
+    while (SDL_PollEvent(&sdl_event)) {
+        if (wakeup_type != 0U && sdl_event.type == wakeup_type) {
+            continue;
+        }
+        break;
+    }
+    if (sdl_event.type == 0U || (wakeup_type != 0U && sdl_event.type == wakeup_type)) {
         return false;
     }
 
@@ -964,4 +999,26 @@ void SdlRuntimePlatform::delay(const std::chrono::milliseconds duration) {
         std::max(duration, std::chrono::milliseconds::zero()).count()));
 }
 
+void notify_android_system_back_pressed() noexcept {
+    int current = g_pending_system_back.load(std::memory_order_relaxed);
+    while (current < 4 &&
+           !g_pending_system_back.compare_exchange_weak(
+               current, current + 1, std::memory_order_release, std::memory_order_relaxed)) {
+    }
+    const auto event_type = g_system_back_event_type.load(std::memory_order_acquire);
+    if (event_type != 0U) {
+        SDL_Event wakeup{};
+        wakeup.type = event_type;
+        static_cast<void>(SDL_PushEvent(&wakeup));
+    }
+}
+
 }  // namespace openlegend::platform::sdl3
+
+#if defined(__ANDROID__)
+extern "C" JNIEXPORT void JNICALL
+Java_com_openlegend_rpnova_OpenLegendActivity_nativeOnSystemBackPressed(
+    JNIEnv*, jobject) {
+    openlegend::platform::sdl3::notify_android_system_back_pressed();
+}
+#endif

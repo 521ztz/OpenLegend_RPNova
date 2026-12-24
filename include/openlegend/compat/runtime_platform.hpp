@@ -12,6 +12,7 @@ namespace openlegend::compat {
 enum class HostEventType {
     none,
     quit,
+    system_back,
     key_down,
     key_up,
     gamepad_axis,

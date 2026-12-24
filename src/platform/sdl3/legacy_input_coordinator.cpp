@@ -108,6 +108,18 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
     gamepad_yes_no_.set_minimap_open(game_.world_minimap_open());
     gamepad_yes_no_.set_cheat_menu_open(game_.view() == app::LegacyGameView::cheat_menu);
     gamepad_yes_no_.set_settings_menu_open(game_.view() == app::LegacyGameView::settings);
+    const bool exit_confirm_open = game_.view() == app::LegacyGameView::exit_confirm;
+    gamepad_yes_no_.set_exit_confirm_open(exit_confirm_open);
+    if (!exit_confirm_was_open_ && exit_confirm_open) {
+        if (key_repeat != nullptr) {
+            release_stick_menu_key(*key_repeat, now);
+        }
+        exit_confirm_stick_require_neutral_ =
+            isometric_move_.update_menu_stick(left_stick_x_, left_stick_y_).has_value();
+    } else if (!exit_confirm_open) {
+        exit_confirm_stick_require_neutral_ = false;
+    }
+    exit_confirm_was_open_ = exit_confirm_open;
     gamepad_yes_no_.set_start_allowed(game_.can_open_settings_menu());
     gamepad_yes_no_.set_walking_cancel_suppressed(
         game_.gamepad_cancel_suppressed_in_walking());
@@ -186,6 +198,23 @@ void LegacyInputCoordinator::sync_stick_input(
     const auto next_key = next_dir.has_value()
         ? input::host_key_for_grid_direction(*next_dir)
         : compat::HostKey::unknown;
+    if (game_.view() == app::LegacyGameView::exit_confirm) {
+        if (exit_confirm_stick_require_neutral_) {
+            if (!next_dir.has_value()) {
+                exit_confirm_stick_require_neutral_ = false;
+            }
+            return;
+        }
+        if (next_key == active_stick_menu_key_) {
+            return;
+        }
+        release_stick_menu_key(key_repeat, now);
+        active_stick_menu_key_ = next_key;
+        if (active_stick_menu_key_ != compat::HostKey::unknown) {
+            dispatch_key_down(active_stick_menu_key_, false, frame_tick);
+        }
+        return;
+    }
     if (next_key == active_stick_menu_key_) {
         return;
     }
@@ -324,6 +353,7 @@ bool LegacyInputCoordinator::waits_for_menu_input() const noexcept {
         game_.view() == app::LegacyGameView::game_menu ||
         game_.view() == app::LegacyGameView::settings ||
         game_.view() == app::LegacyGameView::cheat_menu ||
+        game_.view() == app::LegacyGameView::exit_confirm ||
         game_.battle_menu_uses_key_states() ||
         game_.death_menu_accepts_input()) {
         return true;
@@ -347,6 +377,11 @@ void LegacyInputCoordinator::process_host_events(
         if (event.type == compat::HostEventType::quit) {
             diagnostics::log_info("host quit event");
             running = false;
+        } else if (event.type == compat::HostEventType::system_back) {
+            diagnostics::log_info(
+                "host system_back view=" +
+                std::to_string(static_cast<int>(game_.view())) +
+                " handled=" + (game_.handle_system_back() ? "true" : "false"));
         } else if (event.type == compat::HostEventType::gamepad_disconnected) {
             left_stick_x_ = 0.0f;
             left_stick_y_ = 0.0f;
@@ -773,6 +808,9 @@ void LegacyInputCoordinator::dispatch_key_down(
 
     // 世界小地图打开时长按缩放键连续缩放：原版键盘只在由松开变按下时产生按键，
     // 系统重复事件先按松开处理再重新按下。
+    if (repeat && game_.view() == app::LegacyGameView::exit_confirm) {
+        return;
+    }
     if (repeat && game_.view() == app::LegacyGameView::settings &&
         (key == compat::HostKey::left || key == compat::HostKey::right ||
          key == compat::HostKey::keypad_4 || key == compat::HostKey::keypad_6)) {

@@ -130,6 +130,7 @@ enum class LegacyGameView {
     game_menu,
     settings,
     cheat_menu,
+    exit_confirm,
     error,
     exited,
 };
@@ -414,6 +415,18 @@ public:
 
     bool toggle_settings_menu();
 
+    NODISCARD bool can_open_exit_confirm() const noexcept;
+
+    bool handle_system_back();
+
+    NODISCARD bool exit_confirm_shows_warning() const noexcept {
+        return exit_confirm_return_view_ != LegacyGameView::title;
+    }
+
+    NODISCARD std::uint8_t exit_confirm_selection() const noexcept {
+        return exit_confirm_selection_;
+    }
+
     NODISCARD bool can_open_game_menu_from_start() const noexcept;
 
     bool open_game_menu_from_start();
@@ -604,6 +617,7 @@ private:
         scene_weather_disable,
         quick_status_items,
         settings_menu,
+        exit_confirm,
     };
 
     NODISCARD bool translated_key_input_blocked() const noexcept;
@@ -629,6 +643,10 @@ private:
     void open_world_menu();
 
     void close_settings_menu();
+
+    void close_exit_confirm();
+
+    NODISCARD bool render_exit_confirm_view(render::RgbaFramebuffer& framebuffer);
 
     void enter_cheat_menu(LegacyGameView return_view);
 
@@ -843,7 +861,9 @@ private:
     LegacyGameView menu_return_view_{LegacyGameView::world};
     LegacyGameView settings_return_view_{LegacyGameView::title};
     LegacyGameView cheat_return_view_{LegacyGameView::world};
+    LegacyGameView exit_confirm_return_view_{LegacyGameView::title};
     LegacyGameView error_return_view_{LegacyGameView::title};
+    std::uint8_t exit_confirm_selection_{1U};
     PendingIo pending_io_{PendingIo::none};
     bool pending_io_wait_presented_{};
     std::uint16_t pending_slot_{};
@@ -895,6 +915,7 @@ private:
     bool world_menu_item_event_active_{};
     bool opening_settings_from_scene_{};
     bool opening_cheat_from_scene_{};
+    bool opening_exit_confirm_from_scene_{};
     bool scene_interact_requested_{};
     bool scene_ui_requested_{};
     bool scene_idle_skip_requested_{};

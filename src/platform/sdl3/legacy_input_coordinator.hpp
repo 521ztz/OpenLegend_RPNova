@@ -149,6 +149,8 @@ private:
     bool dpad_up_{};
     bool dpad_down_{};
     bool dpad_8way_active_{};
+    bool exit_confirm_was_open_{};
+    bool exit_confirm_stick_require_neutral_{};
     bool require_movement_release_{};
     std::optional<std::uint32_t> last_movement_repeat_tick_;
     bool text_input_failure_reported_{};
