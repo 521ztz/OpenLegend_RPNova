@@ -666,6 +666,10 @@ void check_controller() {
     OL_CHECK(menu.slot_selection() == 0U);
 
     static_cast<void>(menu.handle_key(0x9EU));
+    OL_CHECK(menu.autosave_selected());
+    OL_CHECK(menu.slot_selection() == 0U);
+    static_cast<void>(menu.handle_key(0x9EU));
+    OL_CHECK(!menu.autosave_selected());
     OL_CHECK(menu.slot_selection() == 998U);
     static_cast<void>(menu.handle_key(0x98U));
     OL_CHECK(menu.slot_selection() == 0U);
@@ -725,6 +729,10 @@ void check_death_menu_controller() {
     OL_CHECK(menu.save_list_active());
 
     static_cast<void>(menu.handle_key(input::legacy_key::up));
+    OL_CHECK(menu.autosave_selected());
+    OL_CHECK(menu.slot_selection() == 0U);
+    static_cast<void>(menu.handle_key(input::legacy_key::up));
+    OL_CHECK(!menu.autosave_selected());
     OL_CHECK(menu.slot_selection() == 998U);
     static_cast<void>(menu.handle_key(input::legacy_key::down));
     OL_CHECK(menu.slot_selection() == 0U);
