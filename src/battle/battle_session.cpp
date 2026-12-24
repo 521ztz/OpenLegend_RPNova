@@ -2642,18 +2642,19 @@ BattleSessionInputResult BattleSession::handle_player_item_key(
         }
     };
     constexpr std::ptrdiff_t kPage = static_cast<std::ptrdiff_t>(kBattleItemListVisibleRows);
-    if (translated_key == kRight || translated_key == kLeft) {
-        item.tab = translated_key == kRight ? (item.tab + 1U) % kBattleItemTabCount
-                                            : (item.tab + kBattleItemTabCount - 1U) % kBattleItemTabCount;
+    if (translated_key == kPageDown || translated_key == kPageUp) {
+        item.tab = translated_key == kPageDown
+            ? (item.tab + 1U) % kBattleItemTabCount
+            : (item.tab + kBattleItemTabCount - 1U) % kBattleItemTabCount;
         item.cursor = 0U;
         item.scroll = 0U;
     } else if (translated_key == kDown) {
         move_cursor(1);
     } else if (translated_key == kUp) {
         move_cursor(-1);
-    } else if (translated_key == kPageDown) {
+    } else if (translated_key == kRight) {
         move_cursor(kPage);
-    } else if (translated_key == kPageUp) {
+    } else if (translated_key == kLeft) {
         move_cursor(-kPage);
     } else if (translated_key == kEscape) {
         diagnostics::log_info(

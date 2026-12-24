@@ -60,6 +60,16 @@ compat::HostKey GamepadYesNoController::normal_key_for_button(
     }
 }
 
+void GamepadYesNoController::set_paging_repeat_enabled(const bool enabled) noexcept {
+    if (paging_repeat_enabled_ && !enabled) {
+        const auto shoulder_mask =
+            button_bit(compat::GamepadButton::left_shoulder) |
+            button_bit(compat::GamepadButton::right_shoulder);
+        require_release_mask_ |= (held_buttons_mask_ & shoulder_mask);
+    }
+    paging_repeat_enabled_ = enabled;
+}
+
 void GamepadYesNoController::set_attributes_roll_active(const bool active) noexcept {
     if (active && !attributes_roll_active_) {
         require_release_mask_ |= held_buttons_mask_;
@@ -181,6 +191,19 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
             }
             return actions;
         }
+        if (!paging_repeat_enabled_ &&
+            (button == compat::GamepadButton::left_shoulder ||
+             button == compat::GamepadButton::right_shoulder)) {
+            if (was_held || (require_release_mask_ & bit) != 0U) {
+                return actions;
+            }
+            const auto key = normal_key_for_button(button);
+            if (key != compat::HostKey::unknown) {
+                active_normal_keys_[index] = key;
+                actions.push_back(GamepadKeyAction{key, true, false});
+            }
+            return actions;
+        }
         const auto key = normal_key_for_button(button);
         if (key != compat::HostKey::unknown) {
             active_normal_keys_[index] = key;
@@ -285,6 +308,7 @@ void GamepadYesNoController::reset() noexcept {
     save_list_active_ = false;
     attributes_roll_active_ = false;
     paging_active_ = false;
+    paging_repeat_enabled_ = true;
     minimap_open_ = false;
     cheat_menu_open_ = false;
     dpad_8way_walking_ = false;

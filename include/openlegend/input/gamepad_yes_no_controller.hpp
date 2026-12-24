@@ -63,6 +63,12 @@ public:
 
     NODISCARD bool paging_active() const noexcept { return paging_active_; }
 
+    void set_paging_repeat_enabled(bool enabled) noexcept;
+
+    NODISCARD bool paging_repeat_enabled() const noexcept {
+        return paging_repeat_enabled_;
+    }
+
     void set_minimap_open(bool open) noexcept { minimap_open_ = open; }
 
     NODISCARD bool minimap_open() const noexcept { return minimap_open_; }
@@ -119,6 +125,7 @@ private:
     bool save_list_active_{};
     bool attributes_roll_active_{};
     bool paging_active_{};
+    bool paging_repeat_enabled_{true};
     bool minimap_open_{};
     bool cheat_menu_open_{};
     bool dpad_8way_walking_{};

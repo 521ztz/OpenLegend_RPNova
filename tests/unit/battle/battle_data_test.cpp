@@ -5765,16 +5765,16 @@ void run_player_item_session_test(
         OL_CHECK(session->player_item_presentations_before_input() == 1U);
         finish_player_item_presentation(*session);
 
-        OL_CHECK(session->handle_key(0x9CU) == BattleSessionInputResult::item_changed);
+        OL_CHECK(session->handle_key(0x99U) == BattleSessionInputResult::item_changed);
         OL_CHECK(session->player_item_tab() == 1U);
         finish_player_item_presentation(*session);
-        OL_CHECK(session->handle_key(0x9AU) == BattleSessionInputResult::item_changed);
+        OL_CHECK(session->handle_key(0x9FU) == BattleSessionInputResult::item_changed);
         OL_CHECK(session->player_item_tab() == 0U);
         finish_player_item_presentation(*session);
-        OL_CHECK(session->handle_key(0x99U) == BattleSessionInputResult::item_changed);
+        OL_CHECK(session->handle_key(0x9CU) == BattleSessionInputResult::item_changed);
         OL_CHECK(session->player_item_cursor() == 11U);
         finish_player_item_presentation(*session);
-        OL_CHECK(session->handle_key(0x9FU) == BattleSessionInputResult::item_changed);
+        OL_CHECK(session->handle_key(0x9AU) == BattleSessionInputResult::item_changed);
         OL_CHECK(session->player_item_cursor() == 0U);
         finish_player_item_presentation(*session);
         OL_CHECK(session->handle_key(0x98U) == BattleSessionInputResult::item_changed);

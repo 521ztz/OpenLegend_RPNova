@@ -351,6 +351,8 @@ public:
 
     NODISCARD bool gamepad_paging_active() const noexcept;
 
+    NODISCARD bool battle_item_selection_active() const noexcept;
+
     bool toggle_quick_status_items();
 
     void configure_gamepad_settings(
@@ -701,7 +703,8 @@ private:
         std::span<const std::uint8_t> tabs,
         std::size_t active_tab,
         std::u8string_view coordinate_text,
-        render::RgbaFramebuffer& framebuffer);
+        render::RgbaFramebuffer& framebuffer,
+        std::u8string_view tab_hint = {});
 
     NODISCARD bool render_item_list_view(render::RgbaFramebuffer& framebuffer);
 

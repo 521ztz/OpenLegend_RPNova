@@ -1447,6 +1447,11 @@ bool LegacyGameRuntime::gamepad_paging_active() const noexcept {
     return false;
 }
 
+bool LegacyGameRuntime::battle_item_selection_active() const noexcept {
+    return view_ == LegacyGameView::battle && battle_session_ != nullptr &&
+        battle_session_->player_item_selection_active();
+}
+
 bool LegacyGameRuntime::toggle_quick_status_items() {
     if (pending_io_ != PendingIo::none ||
         pending_menu_item_dispatch_.has_value() ||
@@ -5158,7 +5163,8 @@ bool LegacyGameRuntime::render_item_page_overlay(
     const std::span<const std::uint8_t> tabs,
     const std::size_t active_tab,
     const std::u8string_view coordinate_text,
-    render::RgbaFramebuffer& framebuffer) {
+    render::RgbaFramebuffer& framebuffer,
+    const std::u8string_view tab_hint) {
     const auto* ranger = game_state_.ranger();
     if (ranger == nullptr) {
         return false;
@@ -5184,7 +5190,8 @@ bool LegacyGameRuntime::render_item_page_overlay(
                 coordinate_text,
                 startup_resources_.original_maximum_hp(),
                 startup_resources_.original_maximum_mp(),
-                game_state_.snapshot() != nullptr ? game_state_.snapshot()->playthrough : 1},
+                game_state_.snapshot() != nullptr ? game_state_.snapshot()->playthrough : 1,
+                tab_hint},
             framebuffer)) {
         // 物品页绘制失败只记录错误，不让渲染链退出游戏。
         diagnostics::log_error("item list page render failed cursor=" + std::to_string(cursor));
@@ -5230,7 +5237,8 @@ bool LegacyGameRuntime::render_battle_item_list_view(render::RgbaFramebuffer& fr
         battle::kBattleItemTabs,
         battle_session_->player_item_tab(),
         {},
-        framebuffer);
+        framebuffer,
+        kBattleItemTabHint);
 }
 
 bool LegacyGameRuntime::render_battle_character_status_view(

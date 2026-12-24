@@ -14,6 +14,8 @@
 
 namespace openlegend::app {
 
+inline constexpr std::u8string_view kBattleItemTabHint = u8"L1/R1 切換類別";
+
 struct ItemListPageView {
     std::span<const std::int16_t> inventory_slots;
     std::size_t cursor{};
@@ -30,6 +32,8 @@ struct ItemListPageView {
     std::int64_t mp_percent_base{};
     // 当前周目；装备的攻击、防御加成按周目数显示，与战斗结算一致。
     std::int64_t playthrough{1};
+    // 页签行右侧的按键提示（空时不绘制，例如战斗外物品页）。
+    std::u8string_view tab_hint{};
 };
 
 NODISCARD bool render_item_list_page(
