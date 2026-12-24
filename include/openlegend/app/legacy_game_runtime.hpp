@@ -660,6 +660,8 @@ private:
 
     NODISCARD bool can_open_settings_menu_from_current_state() const noexcept;
 
+    NODISCARD bool prepare_scene_for_ui_open();
+
     NODISCARD bool world_or_scene_input_active() const noexcept;
 
     enum class ConfirmedExitAction : std::uint8_t {

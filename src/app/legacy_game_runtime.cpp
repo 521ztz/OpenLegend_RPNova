@@ -1732,14 +1732,34 @@ bool LegacyGameRuntime::can_open_settings_menu_from_current_state() const noexce
                 scene_session_->loop_present_pending() ||
                 scene_motion_endpoint_waiting_;
         }
-        return scene_effect_kind_ == SceneEffectKind::none &&
-            scene_loop_uses_key_states();
+        const bool scene_idle_loop_present =
+            scene_session_->loop_present_pending() &&
+            scene_effect_kind_ == SceneEffectKind::present &&
+            scene_effect_wait_ticks_ == 1U;
+        return (scene_effect_kind_ == SceneEffectKind::none &&
+                scene_loop_uses_key_states()) ||
+            scene_idle_loop_present;
     }
     return false;
 }
 
 bool LegacyGameRuntime::can_open_settings_menu() const noexcept {
     return view_ == LegacyGameView::settings || can_open_settings_menu_from_current_state();
+}
+
+bool LegacyGameRuntime::prepare_scene_for_ui_open() {
+    if (view_ != LegacyGameView::scene || scene_session_ == nullptr) {
+        return false;
+    }
+    if (scene_session_->loop_present_pending() &&
+        scene_effect_kind_ == SceneEffectKind::present &&
+        scene_effect_wait_ticks_ == 1U) {
+        clear_scene_effect();
+        handle_scene_result(scene_session_->resume(scene::SceneResponse::acknowledge));
+    }
+    return view_ == LegacyGameView::scene && scene_session_ != nullptr &&
+        scene_effect_kind_ == SceneEffectKind::none &&
+        scene_loop_uses_key_states();
 }
 
 void LegacyGameRuntime::close_settings_menu() {
@@ -1777,6 +1797,9 @@ bool LegacyGameRuntime::open_settings_menu() {
         return true;
     }
     if (view_ == LegacyGameView::scene && scene_session_ != nullptr) {
+        if (!prepare_scene_for_ui_open()) {
+            return false;
+        }
         opening_settings_from_scene_ = true;
         handle_scene_result(scene_session_->tick(
             std::nullopt, false, true, false));
@@ -1852,6 +1875,9 @@ bool LegacyGameRuntime::handle_system_back() {
         return true;
     }
     if (view_ == LegacyGameView::scene && scene_session_ != nullptr) {
+        if (!prepare_scene_for_ui_open()) {
+            return false;
+        }
         opening_exit_confirm_from_scene_ = true;
         handle_scene_result(scene_session_->tick(
             std::nullopt, false, true, false));
@@ -1878,6 +1904,9 @@ bool LegacyGameRuntime::open_game_menu_from_start() {
         return true;
     }
     if (view_ == LegacyGameView::scene && scene_session_ != nullptr) {
+        if (!prepare_scene_for_ui_open()) {
+            return false;
+        }
         handle_scene_result(scene_session_->tick(
             std::nullopt, false, true, false));
         return view_ == LegacyGameView::game_menu;
