@@ -933,9 +933,9 @@ void check_game_menu_controller() {
     OL_CHECK(items.item_selection() == 1U);
     static_cast<void>(items.handle_key(0x9EU));
     OL_CHECK(items.item_selection() == 0U);
-    static_cast<void>(items.handle_key(0x99U));
+    static_cast<void>(items.handle_key(0x9CU));
     OL_CHECK(items.item_selection() == kItemListVisibleRows);
-    static_cast<void>(items.handle_key(0x9FU));
+    static_cast<void>(items.handle_key(0x9AU));
     OL_CHECK(items.item_selection() == 0U);
     static_cast<void>(items.handle_key(0x98U));
     static_cast<void>(items.handle_key(0x98U));

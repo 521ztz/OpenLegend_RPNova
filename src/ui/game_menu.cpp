@@ -342,9 +342,9 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
         }
     }
     if (screen_ == GameMenuScreen::items) {
-        if (translated_key == input::legacy_key::left ||
-            translated_key == input::legacy_key::right) {
-            item_category_selection_ = translated_key == input::legacy_key::right
+        if (translated_key == input::legacy_key::page_up ||
+            translated_key == input::legacy_key::page_down) {
+            item_category_selection_ = translated_key == input::legacy_key::page_down
                 ? static_cast<std::uint8_t>((item_category_selection_ + 1U) % kItemCategoryCount)
                 : static_cast<std::uint8_t>(
                       (item_category_selection_ + kItemCategoryCount - 1U) % kItemCategoryCount);
@@ -353,11 +353,11 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
             apply_item_category();
             return {};
         }
-        if (translated_key == input::legacy_key::page_down) {
+        if (translated_key == input::legacy_key::right) {
             move_item_cursor(static_cast<int>(kItemListVisibleRows));
             return {};
         }
-        if (translated_key == input::legacy_key::page_up) {
+        if (translated_key == input::legacy_key::left) {
             move_item_cursor(-static_cast<int>(kItemListVisibleRows));
             return {};
         }

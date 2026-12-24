@@ -369,6 +369,8 @@ bool render_item_list_page(
     }
 
     PageLayout list_layout{ui_renderer, palette, framebuffer, viewport, kItemListFont};
+    const auto list_line = static_cast<int>(list_layout.metrics().line_height);
+    auto content_bottom = panel_bottom - padding;
     if (!view.tab_hint.empty() && !view.tabs.empty()) {
         const auto tabs_right = panel_left + padding +
             static_cast<int>(view.tabs.size()) * tab_width +
@@ -376,21 +378,29 @@ bool render_item_list_page(
         const auto hint_left = tabs_right + layout.length(8);
         const auto hint_width = list_layout.utf8_width(view.tab_hint);
         const auto hint_right_limit = panel_right - padding;
-        if (hint_left + hint_width <= hint_right_limit &&
-            !list_layout.centered_text(
-                hint_left, tab_top, hint_width, tab_height,
-                view.tab_hint, text_colors::notice)) {
-            return false;
+        if (hint_left + hint_width <= hint_right_limit) {
+            if (!list_layout.centered_text(
+                    hint_left, tab_top, hint_width, tab_height,
+                    view.tab_hint, text_colors::notice)) {
+                return false;
+            }
+        } else {
+            const auto footer_top = panel_bottom - layout.length(4) - list_line;
+            const auto footer_left =
+                std::max(panel_left + padding, hint_right_limit - hint_width);
+            content_bottom = footer_top - layout.length(3);
+            if (!list_layout.text(
+                    footer_left, footer_top, view.tab_hint, text_colors::notice)) {
+                return false;
+            }
         }
     }
 
     const auto content_top = tab_top + tab_height + padding;
-    const auto content_bottom = panel_bottom - padding;
     const auto list_left = panel_left + padding;
     // 列表只显示物品名，宽度按小字号容纳6字计算，其余宽度留给详情。
     const auto list_right = list_left + 2 * layout.length(4) +
         6 * static_cast<int>(list_layout.metrics().big5_width);
-    const auto list_line = static_cast<int>(list_layout.metrics().line_height);
     const auto rows = static_cast<int>(view.visible_rows);
     const auto row_step = std::min(
         list_line + list_layout.length(3), (content_bottom - content_top) / (rows + 1));

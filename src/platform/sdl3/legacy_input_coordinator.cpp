@@ -104,7 +104,7 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
     gamepad_yes_no_.set_save_list_active(game_.save_list_active());
     gamepad_yes_no_.set_attributes_roll_active(game_.awaiting_new_game_attributes());
     gamepad_yes_no_.set_paging_active(game_.gamepad_paging_active());
-    gamepad_yes_no_.set_paging_repeat_enabled(!game_.battle_item_selection_active());
+    gamepad_yes_no_.set_paging_repeat_enabled(!game_.item_category_paging_active());
     gamepad_yes_no_.set_minimap_open(game_.world_minimap_open());
     gamepad_yes_no_.set_cheat_menu_open(game_.view() == app::LegacyGameView::cheat_menu);
     gamepad_yes_no_.set_dpad_8way_walking(dpad_8way_active_);
@@ -770,7 +770,7 @@ void LegacyInputCoordinator::dispatch_key_down(
          key == compat::HostKey::keypad_0 || key == compat::HostKey::insert)) {
         return;
     }
-    if (repeat && game_.battle_item_selection_active() &&
+    if (repeat && game_.item_category_paging_active() &&
         (key == compat::HostKey::page_up || key == compat::HostKey::page_down ||
          key == compat::HostKey::keypad_9 || key == compat::HostKey::keypad_3)) {
         return;

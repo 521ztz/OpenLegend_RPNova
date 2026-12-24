@@ -353,6 +353,10 @@ public:
 
     NODISCARD bool battle_item_selection_active() const noexcept;
 
+    NODISCARD bool menu_item_selection_active() const noexcept;
+
+    NODISCARD bool item_category_paging_active() const noexcept;
+
     bool toggle_quick_status_items();
 
     void configure_gamepad_settings(

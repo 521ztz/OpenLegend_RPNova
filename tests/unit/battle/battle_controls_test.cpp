@@ -383,7 +383,7 @@ void test_battle_item_tabs_paging_and_actions(
         OL_CHECK(s_empty.player_item_list().size() == 1U);
     }
 
-    // Out-of-battle GameMenuController items tab must still use Left/Right for category & PageUp/Down for paging.
+    // Out-of-battle GameMenuController items tab matches battle item menu: PageUp/Down switch category & Left/Right page.
     {
         ui::GameMenuController menu{};
         std::array<std::uint8_t, model::kInventoryCount> cats{};
@@ -396,13 +396,13 @@ void test_battle_item_tabs_paging_and_actions(
         menu.set_inventory_categories(cats);
         menu.open_items(false);
         OL_CHECK(menu.item_category_selection() == 0U);
-        static_cast<void>(menu.handle_key(kRight));
-        OL_CHECK(menu.item_category_selection() == 1U);
-        static_cast<void>(menu.handle_key(kLeft));
-        OL_CHECK(menu.item_category_selection() == 0U);
         static_cast<void>(menu.handle_key(kPageDown));
-        OL_CHECK(menu.item_cursor() > 0U);
+        OL_CHECK(menu.item_category_selection() == 1U);
         static_cast<void>(menu.handle_key(kPageUp));
+        OL_CHECK(menu.item_category_selection() == 0U);
+        static_cast<void>(menu.handle_key(kRight));
+        OL_CHECK(menu.item_cursor() > 0U);
+        static_cast<void>(menu.handle_key(kLeft));
         OL_CHECK(menu.item_cursor() == 0U);
     }
 }

@@ -1452,6 +1452,16 @@ bool LegacyGameRuntime::battle_item_selection_active() const noexcept {
         battle_session_->player_item_selection_active();
 }
 
+bool LegacyGameRuntime::menu_item_selection_active() const noexcept {
+    return view_ == LegacyGameView::game_menu &&
+        !pending_menu_item_dispatch_.has_value() &&
+        game_menu_.screen() == ui::GameMenuScreen::items;
+}
+
+bool LegacyGameRuntime::item_category_paging_active() const noexcept {
+    return battle_item_selection_active() || menu_item_selection_active();
+}
+
 bool LegacyGameRuntime::toggle_quick_status_items() {
     if (pending_io_ != PendingIo::none ||
         pending_menu_item_dispatch_.has_value() ||
@@ -5221,7 +5231,8 @@ bool LegacyGameRuntime::render_item_list_view(render::RgbaFramebuffer& framebuff
         kMenuItemTabs,
         game_menu_.item_category_selection(),
         coordinate_text,
-        framebuffer);
+        framebuffer,
+        kItemCategoryTabHint);
 }
 
 bool LegacyGameRuntime::render_battle_item_list_view(render::RgbaFramebuffer& framebuffer) {
