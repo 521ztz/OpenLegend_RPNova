@@ -32,6 +32,7 @@ struct LegacyRuntimeLoopSettings {
         std::chrono::nanoseconds{1'000'000'000} / 240};
     model::NewGamePlusConfiguration new_game_plus_configuration{};
     std::optional<std::uint16_t> last_save_slot{};
+    bool last_save_was_autosave{};
     std::filesystem::path program_configuration_path{};
     std::string save_slot_mod_key{};
     std::vector<std::uint8_t> world_map_keys{static_cast<std::uint8_t>('M'), 0x09U};

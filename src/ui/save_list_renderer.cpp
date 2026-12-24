@@ -95,7 +95,9 @@ NODISCARD std::span<const std::uint8_t> legacy_text_prefix(
 NODISCARD SaveListLayout save_list_layout(
     const render::RgbaFramebuffer& framebuffer,
     const render::rgba::FontMetrics metrics,
-    const std::span<const SaveListEntry> entries) noexcept {
+    const std::span<const SaveListEntry> entries,
+    const SaveListEntry* autosave_entry,
+    const bool include_autosave_row) noexcept {
     constexpr int kReferenceWidth = 320;
     constexpr int kReferencePanelHeight = 198;
     constexpr std::array<int, 6> kColumnWeights{36, 64, 24, 32, 71, 84};
@@ -112,9 +114,9 @@ NODISCARD SaveListLayout save_list_layout(
     auto column_weights = kColumnWeights;
     int level_pixels{};
     int saved_at_pixels{};
-    for (const auto& entry : entries) {
+    const auto consider_entry = [&](const SaveListEntry& entry) noexcept {
         if (entry.state != SaveListEntryState::ready) {
-            continue;
+            return;
         }
         std::array<char, 32> number{};
         const auto converted = std::to_chars(number.data(), number.data() + number.size(), entry.level);
@@ -122,6 +124,12 @@ NODISCARD SaveListLayout save_list_layout(
             static_cast<int>(converted.ptr - number.data()) * static_cast<int>(metrics.ascii_width));
         saved_at_pixels = std::max(saved_at_pixels,
             static_cast<int>(entry.saved_at.size()) * static_cast<int>(metrics.ascii_width));
+    };
+    if (include_autosave_row && autosave_entry != nullptr) {
+        consider_entry(*autosave_entry);
+    }
+    for (const auto& entry : entries) {
+        consider_entry(entry);
     }
     if (content_width <= 0) {
         return {};
@@ -176,10 +184,25 @@ NODISCARD SaveListLayout save_list_layout(
     layout.page_x = outer_x + panel_width - inner_x -
         7 * static_cast<int>(metrics.ascii_width);
     layout.header_y = scaled_y(21);
-    layout.first_row_y = scaled_y(39);
-    layout.row_step = std::max(
-        static_cast<int>(metrics.line_height) + 2,
-        18 * panel_height / kReferencePanelHeight);
+    if (include_autosave_row) {
+        const int bottom_margin = std::max(4, 4 * panel_height / kReferencePanelHeight);
+        layout.first_row_y = std::max(
+            scaled_y(37),
+            layout.header_y + static_cast<int>(metrics.line_height) + 2);
+        const int usable_height =
+            (outer_y + panel_height - bottom_margin) -
+            layout.first_row_y - static_cast<int>(metrics.line_height);
+        const int max_step = std::max(
+            static_cast<int>(metrics.line_height) + 2, usable_height / 8);
+        layout.row_step = std::max(
+            static_cast<int>(metrics.line_height) + 2,
+            std::min(max_step, 18 * panel_height / kReferencePanelHeight));
+    } else {
+        layout.first_row_y = scaled_y(39);
+        layout.row_step = std::max(
+            static_cast<int>(metrics.line_height) + 2,
+            18 * panel_height / kReferencePanelHeight);
+    }
     const auto column = [&layout](const SaveListColumn value) {
         return layout.column_x[static_cast<std::size_t>(value)];
     };
@@ -200,14 +223,21 @@ bool SaveListRenderer::render(
     const compat::LegacyPalette& palette,
     ModernUiRenderer& ui_renderer,
     render::RgbaFramebuffer& framebuffer,
-    const text::YesNoPromptStyle prompt_style) const {
-    const bool wide_level = std::any_of(entries.begin(), entries.end(), [](const auto& entry) {
-        return entry.state == SaveListEntryState::ready && (entry.level >= 1000 || entry.level <= -100);
-    });
+    const text::YesNoPromptStyle prompt_style,
+    const SaveListEntry* autosave_entry,
+    const bool autosave_selected) const {
+    const bool show_autosave = mode == SaveListMode::load && autosave_entry != nullptr;
+    const bool autosave_wide_level = show_autosave &&
+        autosave_entry->state == SaveListEntryState::ready &&
+        (autosave_entry->level >= 1000 || autosave_entry->level <= -100);
+    const bool wide_level = autosave_wide_level ||
+        std::any_of(entries.begin(), entries.end(), [](const auto& entry) {
+            return entry.state == SaveListEntryState::ready && (entry.level >= 1000 || entry.level <= -100);
+        });
     // 字号为原基准的80%：常规16→13，等级过宽时10→8。
     const auto font_size = wide_level ? render::rgba::FontSize{8U} : render::rgba::FontSize{13U};
     const auto metrics = ui_renderer.font_metrics(framebuffer, font_size);
-    const auto layout = save_list_layout(framebuffer, metrics, entries);
+    const auto layout = save_list_layout(framebuffer, metrics, entries, autosave_entry, show_autosave);
     const auto column = [&layout](const SaveListColumn value) {
         return layout.column_x[static_cast<std::size_t>(value)];
     };
@@ -300,93 +330,105 @@ bool SaveListRenderer::render(
         return false;
     }
 
-    for (std::size_t row = 0U; row < entries.size(); ++row) {
-        const auto& entry = entries[row];
+    const auto render_entry_row = [&](const int y,
+                                      const SaveListEntry& entry,
+                                      const std::u8string_view slot_label,
+                                      const bool selected) {
         if (entry.state == SaveListEntryState::hidden) {
-            continue;
+            return true;
         }
-        const int y = layout.first_row_y + static_cast<int>(row) * layout.row_step;
-        const auto colors = entry.slot == selection
+        const auto colors = selected
             ? text_colors::save_list_selected
             : text_colors::save_list_normal;
-        const auto slot = zero_padded_number(
-            static_cast<std::uint32_t>(entry.slot) + 1U, 3);
         if (!ui_renderer.draw_text_utf8(
                 framebuffer,
                 column(SaveListColumn::slot),
                 y,
-                slot,
+                slot_label,
                 colors,
                 palette, font_size)) {
             return false;
         }
         if (entry.state == SaveListEntryState::empty) {
-            if (!ui_renderer.draw_text_utf8(
-                    framebuffer,
-                    column(SaveListColumn::location),
-                    y,
-                    kEmptySaveLabel,
-                    colors,
-                    palette, font_size)) {
-                return false;
-            }
-            continue;
+            return ui_renderer.draw_text_utf8(
+                framebuffer,
+                column(SaveListColumn::location),
+                y,
+                kEmptySaveLabel,
+                colors,
+                palette, font_size);
         }
         if (entry.state == SaveListEntryState::damaged) {
-            if (!ui_renderer.draw_text_utf8(
-                    framebuffer,
-                    column(SaveListColumn::location),
-                    y,
-                    kDamagedSaveLabel,
-                    colors,
-                    palette, font_size)) {
-                return false;
-            }
-            continue;
+            return ui_renderer.draw_text_utf8(
+                framebuffer,
+                column(SaveListColumn::location),
+                y,
+                kDamagedSaveLabel,
+                colors,
+                palette, font_size);
         }
         std::u8string level;
         append_number(level, entry.level);
         std::u8string playthrough;
         append_number(playthrough, entry.playthrough);
         const auto saved_at = text::utf8_from_ascii(entry.saved_at);
-        if (!ui_renderer.draw_text_big5(
-                framebuffer,
-                column(SaveListColumn::name),
-                y,
-                text::Big5TextView{legacy_text_prefix(
-                    entry.protagonist_name,
-                    layout.name_text_pixels,
-                    metrics)},
-                colors,
-                palette, font_size) ||
-            !ui_renderer.draw_text_utf8(
+        return ui_renderer.draw_text_big5(
+                   framebuffer,
+                   column(SaveListColumn::name),
+                   y,
+                   text::Big5TextView{legacy_text_prefix(
+                       entry.protagonist_name,
+                       layout.name_text_pixels,
+                       metrics)},
+                   colors,
+                   palette, font_size) &&
+            ui_renderer.draw_text_utf8(
                 framebuffer,
                 column(SaveListColumn::level),
                 y,
                 level,
                 colors,
-                palette, font_size) ||
-            !ui_renderer.draw_text_utf8(
+                palette, font_size) &&
+            ui_renderer.draw_text_utf8(
                 framebuffer,
                 column(SaveListColumn::playthrough),
                 y,
                 playthrough,
                 colors,
-                palette, font_size) ||
-            !ui_renderer.draw_text_mixed(
+                palette, font_size) &&
+            ui_renderer.draw_text_mixed(
                 framebuffer,
                 column(SaveListColumn::location),
                 y,
                 entry.location,
                 colors,
-                palette, font_size) ||
-            !ui_renderer.draw_text_utf8(
+                palette, font_size) &&
+            ui_renderer.draw_text_utf8(
                 framebuffer,
                 column(SaveListColumn::saved_at),
                 y,
                 saved_at,
                 colors,
-                palette, font_size)) {
+                palette, font_size);
+    };
+
+    if (show_autosave) {
+        if (!render_entry_row(
+                layout.first_row_y, *autosave_entry, kAutosaveSlotLabel, autosave_selected)) {
+            return false;
+        }
+    }
+
+    for (std::size_t row = 0U; row < entries.size(); ++row) {
+        const auto& entry = entries[row];
+        const auto visual_row = show_autosave ? row + 1U : row;
+        const int y = layout.first_row_y + static_cast<int>(visual_row) * layout.row_step;
+        const auto slot = zero_padded_number(
+            static_cast<std::uint32_t>(entry.slot) + 1U, 3);
+        const bool selected = !show_autosave
+            ? entry.slot == selection
+            : (!autosave_selected && entry.slot == selection);
+        if (!render_entry_row(y, entry, slot, selected)) {
             return false;
         }
     }
@@ -398,9 +440,11 @@ bool SaveListRenderer::render_delete_confirmation(
     const compat::LegacyPalette& palette,
     ModernUiRenderer& ui_renderer,
     render::RgbaFramebuffer& framebuffer,
-    const text::YesNoPromptStyle prompt_style) const {
-    const int kReferenceBoxWidth =
-        prompt_style == text::YesNoPromptStyle::keyboard ? 196 : 228;
+    const text::YesNoPromptStyle prompt_style,
+    const bool is_autosave) const {
+    const int kReferenceBoxWidth = is_autosave
+        ? (prompt_style == text::YesNoPromptStyle::keyboard ? 196 : 236)
+        : (prompt_style == text::YesNoPromptStyle::keyboard ? 196 : 228);
     constexpr int kReferenceBoxHeight = 31;
     const auto box_width = render::scale_legacy_reference_length(
         kReferenceBoxWidth,
@@ -416,11 +460,16 @@ bool SaveListRenderer::render_delete_confirmation(
         10, framebuffer.logical_width(), framebuffer.logical_height());
     const auto text_inset_y = render::scale_legacy_reference_length(
         7, framebuffer.logical_width(), framebuffer.logical_height());
-    std::u8string prompt{kDeleteSavePrompt};
-    prompt.push_back(u8' ');
-    const auto slot = zero_padded_number(
-        static_cast<std::uint32_t>(selection) + 1U, 3);
-    prompt.append(slot);
+    std::u8string prompt;
+    if (is_autosave) {
+        prompt.assign(kDeleteAutosavePrompt);
+    } else {
+        prompt.assign(kDeleteSavePrompt);
+        prompt.push_back(u8' ');
+        const auto slot = zero_padded_number(
+            static_cast<std::uint32_t>(selection) + 1U, 3);
+        prompt.append(slot);
+    }
     prompt.append(text::yes_no_prompt_suffix(prompt_style));
     return ui_renderer.draw_box(
                framebuffer,

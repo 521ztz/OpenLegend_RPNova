@@ -155,6 +155,7 @@ void GameMenuController::complete_party_action(
 void GameMenuController::complete_slot_operation() noexcept {
     if (screen_ == GameMenuScreen::load_slots || screen_ == GameMenuScreen::save_slots) {
         screen_ = GameMenuScreen::system;
+        autosave_selected_ = false;
     }
 }
 
@@ -201,7 +202,11 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
     if (screen_ == GameMenuScreen::delete_confirmation) {
         if (translated_key == input::legacy_key::yes) {
             screen_ = delete_return_screen_;
-            return {GameMenuCommand::delete_slot, slot_selection_, 0U};
+            return {
+                GameMenuCommand::delete_slot,
+                slot_selection_,
+                0U,
+                delete_return_screen_ == GameMenuScreen::load_slots && autosave_selected_};
         }
         if (translated_key == input::legacy_key::no) {
             screen_ = delete_return_screen_;
@@ -251,6 +256,8 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
         case GameMenuScreen::items: move_item_cursor(1); break;
         case GameMenuScreen::system: move_down(system_selection_, std::uint8_t{3U}); break;
         case GameMenuScreen::load_slots:
+            move_load_list_down(autosave_selected_, slot_selection_);
+            break;
         case GameMenuScreen::save_slots: move_down(slot_selection_, kSaveSlotCount); break;
         case GameMenuScreen::party_notice:
         case GameMenuScreen::status_panel:
@@ -269,6 +276,8 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
         case GameMenuScreen::items: move_item_cursor(-1); break;
         case GameMenuScreen::system: move_up(system_selection_, std::uint8_t{3U}); break;
         case GameMenuScreen::load_slots:
+            move_load_list_up(autosave_selected_, slot_selection_);
+            break;
         case GameMenuScreen::save_slots: move_up(slot_selection_, kSaveSlotCount); break;
         case GameMenuScreen::party_notice:
         case GameMenuScreen::status_panel:
@@ -306,6 +315,7 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
             return {};
         case GameMenuScreen::load_slots:
         case GameMenuScreen::save_slots:
+            autosave_selected_ = false;
             screen_ = GameMenuScreen::system;
             return {};
         case GameMenuScreen::party_notice:
@@ -319,20 +329,31 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
     }
     if (screen_ == GameMenuScreen::load_slots ||
         screen_ == GameMenuScreen::save_slots) {
+        const bool is_load = screen_ == GameMenuScreen::load_slots;
         if (translated_key == input::legacy_key::home) {
+            autosave_selected_ = false;
             slot_selection_ = 0U;
             return {};
         }
         if (translated_key == input::legacy_key::end) {
+            autosave_selected_ = false;
             slot_selection_ = static_cast<std::uint16_t>(kSaveSlotCount - 1U);
             return {};
         }
         if (translated_key == input::legacy_key::page_down) {
-            move_slot_page_down(slot_selection_);
+            if (is_load) {
+                move_load_list_page_down(autosave_selected_, slot_selection_);
+            } else {
+                move_slot_page_down(slot_selection_);
+            }
             return {};
         }
         if (translated_key == input::legacy_key::page_up) {
-            move_slot_page_up(slot_selection_);
+            if (is_load) {
+                move_load_list_page_up(autosave_selected_, slot_selection_);
+            } else {
+                move_slot_page_up(slot_selection_);
+            }
             return {};
         }
         if (translated_key == input::legacy_key::delete_save) {
@@ -422,6 +443,7 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
         return {};
     case GameMenuScreen::system:
         slot_selection_ = 0U;
+        autosave_selected_ = false;
         if (system_selection_ == 0U) {
             screen_ = GameMenuScreen::load_slots;
         } else if (system_selection_ == 1U) {
@@ -435,7 +457,11 @@ GameMenuResult GameMenuController::handle_key(const std::uint8_t translated_key)
         const auto command = screen_ == GameMenuScreen::load_slots
                                  ? GameMenuCommand::load_slot
                                  : GameMenuCommand::save_slot;
-        return {command, slot_selection_, 0U};
+        return {
+            command,
+            slot_selection_,
+            0U,
+            screen_ == GameMenuScreen::load_slots && autosave_selected_};
     }
     case GameMenuScreen::party_notice:
     case GameMenuScreen::status_panel:
@@ -538,6 +564,7 @@ void GameMenuController::reset_all_layers() noexcept {
     party_action_hurt_amount_.reset();
     status_page_ = 0U;
     system_selection_ = 0U;
+    autosave_selected_ = false;
     delete_return_screen_ = GameMenuScreen::load_slots;
 }
 

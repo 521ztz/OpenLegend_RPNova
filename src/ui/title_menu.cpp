@@ -91,6 +91,7 @@ TitleResult TitleMenuController::handle_key(const std::uint8_t translated_key) n
             if (new_game_selection_ == 1U) {
                 screen_ = TitleScreen::inheritance_slots;
                 slot_selection_ = 0U;
+                autosave_selected_ = false;
             } else {
                 screen_ = TitleScreen::main;
             }
@@ -100,7 +101,7 @@ TitleResult TitleMenuController::handle_key(const std::uint8_t translated_key) n
     if (screen_ == TitleScreen::delete_confirmation) {
         if (translated_key == input::legacy_key::yes) {
             screen_ = TitleScreen::load_slots;
-            return {TitleCommand::delete_slot, slot_selection_};
+            return {TitleCommand::delete_slot, slot_selection_, autosave_selected_};
         }
         if (translated_key == input::legacy_key::no) {
             screen_ = TitleScreen::load_slots;
@@ -118,28 +119,47 @@ TitleResult TitleMenuController::handle_key(const std::uint8_t translated_key) n
             return {};
         }
     } else {
+        const bool is_load = screen_ == TitleScreen::load_slots;
         if (translated_key == input::legacy_key::down) {
-            move_slot_down(slot_selection_);
+            if (is_load) {
+                move_load_list_down(autosave_selected_, slot_selection_);
+            } else {
+                move_slot_down(slot_selection_);
+            }
             return {};
         }
         if (translated_key == input::legacy_key::up) {
-            move_slot_up(slot_selection_);
+            if (is_load) {
+                move_load_list_up(autosave_selected_, slot_selection_);
+            } else {
+                move_slot_up(slot_selection_);
+            }
             return {};
         }
         if (translated_key == input::legacy_key::home) {
+            autosave_selected_ = false;
             slot_selection_ = 0U;
             return {};
         }
         if (translated_key == input::legacy_key::end) {
+            autosave_selected_ = false;
             slot_selection_ = static_cast<std::uint16_t>(kSaveSlotCount - 1U);
             return {};
         }
         if (translated_key == input::legacy_key::page_down) {
-            move_slot_page_down(slot_selection_);
+            if (is_load) {
+                move_load_list_page_down(autosave_selected_, slot_selection_);
+            } else {
+                move_slot_page_down(slot_selection_);
+            }
             return {};
         }
         if (translated_key == input::legacy_key::page_up) {
-            move_slot_page_up(slot_selection_);
+            if (is_load) {
+                move_load_list_page_up(autosave_selected_, slot_selection_);
+            } else {
+                move_slot_page_up(slot_selection_);
+            }
             return {};
         }
         if (translated_key == input::legacy_key::delete_save && screen_ == TitleScreen::load_slots) {
@@ -147,6 +167,7 @@ TitleResult TitleMenuController::handle_key(const std::uint8_t translated_key) n
             return {};
         }
         if (translated_key == input::legacy_key::escape) {
+            autosave_selected_ = false;
             if (screen_ == TitleScreen::completion_save_slots) {
                 return {TitleCommand::finish_ending, 0U};
             }
@@ -164,7 +185,7 @@ TitleResult TitleMenuController::handle_key(const std::uint8_t translated_key) n
     }
 
     if (screen_ == TitleScreen::load_slots) {
-        return {TitleCommand::load_slot, slot_selection_};
+        return {TitleCommand::load_slot, slot_selection_, autosave_selected_};
     }
     if (screen_ == TitleScreen::inheritance_slots) {
         return {TitleCommand::inherit_slot, slot_selection_};
@@ -183,6 +204,7 @@ TitleResult TitleMenuController::handle_key(const std::uint8_t translated_key) n
     if (main_selection_ == 1U) {
         screen_ = TitleScreen::load_slots;
         slot_selection_ = 0U;
+        autosave_selected_ = false;
         return {};
     }
     return {TitleCommand::exit_game, 0U};

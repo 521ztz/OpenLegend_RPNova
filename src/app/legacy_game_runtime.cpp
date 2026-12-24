@@ -20,6 +20,7 @@
 #include "openlegend/input/legacy_key.hpp"
 #include "openlegend/model/new_game.hpp"
 #include "openlegend/model/playthrough_transition.hpp"
+#include "openlegend/persistence/autosave.hpp"
 #include "openlegend/persistence/save_slot.hpp"
 #include "openlegend/render/legacy_color.hpp"
 #include "openlegend/render/legacy_effects.hpp"
@@ -815,8 +816,10 @@ void LegacyGameRuntime::set_weather_presentation_enabled(
 void LegacyGameRuntime::set_save_slot_memory(
     const std::optional<std::uint16_t> last_slot,
     std::filesystem::path configuration_path,
-    std::string mod_key) {
+    std::string mod_key,
+    const bool last_was_autosave) {
     last_save_slot_ = last_slot;
+    last_save_was_autosave_ = last_was_autosave;
     save_slot_configuration_path_ = std::move(configuration_path);
     save_slot_mod_key_ = std::move(mod_key);
 }
@@ -848,16 +851,118 @@ std::string LegacyGameRuntime::load_mod_configuration(const std::filesystem::pat
 }
 
 void LegacyGameRuntime::remember_save_slot(const std::uint16_t slot) {
-    if (last_save_slot_ == slot) {
+    if (last_save_slot_ == slot && !last_save_was_autosave_) {
         return;
     }
     last_save_slot_ = slot;
+    last_save_was_autosave_ = false;
     if (save_slot_configuration_path_.empty() || save_slot_mod_key_.empty()) {
         return;
     }
     std::string detail;
     if (!save_last_save_slot(save_slot_configuration_path_, save_slot_mod_key_, slot, detail)) {
         diagnostics::log_warning("unable to remember save slot: " + detail);
+    }
+}
+
+void LegacyGameRuntime::remember_autosave_used(const bool used_autosave) {
+    last_save_was_autosave_ = used_autosave;
+    if (save_slot_configuration_path_.empty() || save_slot_mod_key_.empty()) {
+        return;
+    }
+    std::string detail;
+    if (!save_last_save_was_autosave(
+            save_slot_configuration_path_, save_slot_mod_key_, used_autosave, detail)) {
+        diagnostics::log_warning("unable to remember autosave state: " + detail);
+    }
+}
+
+bool LegacyGameRuntime::can_autosave_now() const noexcept {
+    if (!valid() || exit_in_progress_ || autosave_in_progress_ ||
+        world_session_ == nullptr || scene_session_ != nullptr ||
+        battle_session_ != nullptr || game_state_.ranger() == nullptr ||
+        pending_io_ != PendingIo::none ||
+        load_transition_phase_ != LoadTransitionPhase::none ||
+        title_startup_phase_ != TitleStartupPhase::none ||
+        battle_transition_phase_ != BattleTransitionPhase::none ||
+        world_menu_event_phase_ != WorldMenuEventPhase::none ||
+        world_menu_event_session_ != nullptr ||
+        world_menu_item_event_active_ ||
+        leave_protagonist_notice_pending_ ||
+        pending_world_exit_ ||
+        world_scene_return_pending_ ||
+        scene_effect_kind_ != SceneEffectKind::none) {
+        return false;
+    }
+    switch (view_) {
+    case LegacyGameView::world:
+        return !world_scene_transition_pending_;
+    case LegacyGameView::game_menu:
+        return menu_return_view_ == LegacyGameView::world &&
+            !pending_menu_item_dispatch_.has_value();
+    case LegacyGameView::settings:
+        return settings_return_view_ == LegacyGameView::world;
+    case LegacyGameView::cheat_menu:
+        return cheat_return_view_ == LegacyGameView::world;
+    case LegacyGameView::exit_confirm:
+        return exit_confirm_return_view_ == LegacyGameView::world;
+    default:
+        return false;
+    }
+}
+
+bool LegacyGameRuntime::write_autosave(const std::string_view trigger_reason) {
+    if (!can_autosave_now()) {
+        return false;
+    }
+    autosave_in_progress_ = true;
+    struct Guard {
+        bool& active;
+        ~Guard() { active = false; }
+    } guard{autosave_in_progress_};
+
+    const auto started_at = std::chrono::steady_clock::now();
+    world_session_->sync_persistent_state(true);
+    const auto snapshot = game_state_.export_snapshot();
+    if (!snapshot.has_value()) {
+        diagnostics::log_warning(
+            "autosave failed trigger=" + std::string{trigger_reason} +
+            " reason=no snapshot");
+        return false;
+    }
+    const auto written = persistence::write_autosave(
+        save_root_path_,
+        *snapshot,
+        ordinary_slot_context(),
+        new_game_plus_configuration_.enabled ? current_save_timestamp() : std::string{});
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - started_at).count();
+    if (!written) {
+        diagnostics::log_warning(
+            "autosave failed trigger=" + std::string{trigger_reason} +
+            " elapsed_ms=" + std::to_string(elapsed_ms) +
+            " detail=" + written.detail);
+        return false;
+    }
+    remember_autosave_used(true);
+    diagnostics::log_info(
+        "autosave written trigger=" + std::string{trigger_reason} +
+        " elapsed_ms=" + std::to_string(elapsed_ms) +
+        " x=" + std::to_string(world_session_->world_x()) +
+        " y=" + std::to_string(world_session_->world_y()));
+    return true;
+}
+
+bool LegacyGameRuntime::handle_will_enter_background() noexcept {
+    try {
+        return write_autosave("background");
+    } catch (const std::exception& error) {
+        diagnostics::log_warning(
+            std::string{"autosave background exception: "} + error.what());
+        return false;
+    } catch (...) {
+        diagnostics::log_warning("autosave background exception: unknown");
+        return false;
     }
 }
 
@@ -1836,6 +1941,7 @@ bool LegacyGameRuntime::can_open_exit_confirm() const noexcept {
 }
 
 void LegacyGameRuntime::close_exit_confirm() {
+    exit_confirm_mode_ = ExitConfirmMode::exit_program;
     const auto target = exit_confirm_return_view_;
     set_view(target, "close exit confirm");
     if (target == LegacyGameView::scene && scene_session_ != nullptr &&
@@ -3144,15 +3250,25 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
         const bool ignore_empty_delete =
             previous_screen == ui::TitleScreen::load_slots &&
             translated_key == input::legacy_key::delete_save &&
-            !save_slot_deletable(save_list_entries_, title_menu_.slot_selection());
-        const auto result = ignore_empty_delete
+            (title_menu_.autosave_selected()
+                 ? !autosave_deletable()
+                 : !save_slot_deletable(save_list_entries_, title_menu_.slot_selection()));
+        const bool ignore_empty_autosave_load =
+            previous_screen == ui::TitleScreen::load_slots &&
+            title_menu_.autosave_selected() &&
+            autosave_entry_.state == ui::SaveListEntryState::empty &&
+            (translated_key == input::legacy_key::enter ||
+             translated_key == input::legacy_key::space ||
+             translated_key == input::legacy_key::keypad_insert);
+        const auto result = (ignore_empty_delete || ignore_empty_autosave_load)
             ? ui::TitleResult{}
             : title_menu_.handle_key(translated_key);
         if (title_menu_.screen() == ui::TitleScreen::load_slots &&
             previous_screen != ui::TitleScreen::load_slots &&
             previous_screen != ui::TitleScreen::delete_confirmation) {
-            // 打开读档列表时定位到最近存取过的槽位。
-            title_menu_.set_slot_selection(initial_save_slot_selection());
+            refresh_autosave_entry();
+            title_menu_.set_load_list_selection(
+                initial_save_slot_selection(), should_focus_autosave_on_open());
         }
         if (title_menu_.screen() == ui::TitleScreen::load_slots &&
             (previous_screen != ui::TitleScreen::load_slots ||
@@ -3256,14 +3372,25 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
             const bool ignore_empty_delete =
                 previous_screen == ui::DeathMenuScreen::load_slots &&
                 translated_key == input::legacy_key::delete_save &&
-                !save_slot_deletable(
-                    save_list_entries_, death_menu_.slot_selection());
-            const auto result = ignore_empty_delete
+                (death_menu_.autosave_selected()
+                     ? !autosave_deletable()
+                     : !save_slot_deletable(
+                           save_list_entries_, death_menu_.slot_selection()));
+            const bool ignore_empty_autosave_load =
+                previous_screen == ui::DeathMenuScreen::load_slots &&
+                death_menu_.autosave_selected() &&
+                autosave_entry_.state == ui::SaveListEntryState::empty &&
+                (translated_key == input::legacy_key::enter ||
+                 translated_key == input::legacy_key::space ||
+                 translated_key == input::legacy_key::keypad_insert);
+            const auto result = (ignore_empty_delete || ignore_empty_autosave_load)
                 ? ui::DeathMenuResult{}
                 : death_menu_.handle_key(translated_key);
             if (death_menu_.screen() == ui::DeathMenuScreen::load_slots &&
                 previous_screen == ui::DeathMenuScreen::main) {
-                death_menu_.set_slot_selection(initial_save_slot_selection());
+                refresh_autosave_entry();
+                death_menu_.set_load_list_selection(
+                    initial_save_slot_selection(), should_focus_autosave_on_open());
             }
             if (death_menu_.screen() == ui::DeathMenuScreen::load_slots &&
                 (previous_screen != ui::DeathMenuScreen::load_slots ||
@@ -3328,8 +3455,17 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
                 screen == ui::GameMenuScreen::save_slots;
             const bool ignore_empty_delete = save_list_screen &&
                 translated_key == input::legacy_key::delete_save &&
-                !save_slot_deletable(save_list_entries_, game_menu_.slot_selection());
-            const auto result = ignore_empty_delete
+                ((screen == ui::GameMenuScreen::load_slots && game_menu_.autosave_selected())
+                     ? !autosave_deletable()
+                     : !save_slot_deletable(save_list_entries_, game_menu_.slot_selection()));
+            const bool ignore_empty_autosave_load =
+                screen == ui::GameMenuScreen::load_slots &&
+                game_menu_.autosave_selected() &&
+                autosave_entry_.state == ui::SaveListEntryState::empty &&
+                (translated_key == input::legacy_key::enter ||
+                 translated_key == input::legacy_key::space ||
+                 translated_key == input::legacy_key::keypad_insert);
+            const auto result = (ignore_empty_delete || ignore_empty_autosave_load)
                 ? ui::GameMenuResult{}
                 : game_menu_.handle_key(translated_key);
             const auto next_screen = game_menu_.screen();
@@ -3347,7 +3483,13 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
                 next_screen == ui::GameMenuScreen::save_slots;
             if (next_is_save_list && !save_list_screen &&
                 screen != ui::GameMenuScreen::delete_confirmation) {
-                game_menu_.set_slot_selection(initial_save_slot_selection());
+                if (next_screen == ui::GameMenuScreen::load_slots) {
+                    refresh_autosave_entry();
+                    game_menu_.set_load_list_selection(
+                        initial_save_slot_selection(), should_focus_autosave_on_open());
+                } else {
+                    game_menu_.set_slot_selection(initial_save_slot_selection());
+                }
             }
             if (next_is_save_list &&
                 (screen != next_screen ||
@@ -3455,7 +3597,11 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
                    translated_key == input::legacy_key::space ||
                    translated_key == input::legacy_key::keypad_insert) {
             if (exit_confirm_selection_ == 0U) {
-                execute_confirmed_exit(ConfirmedExitAction::exit_program);
+                if (exit_confirm_mode_ == ExitConfirmMode::autosave_failed) {
+                    complete_confirmed_exit(pending_failed_exit_action_);
+                } else {
+                    execute_confirmed_exit(ConfirmedExitAction::exit_program);
+                }
             } else {
                 close_exit_confirm();
             }
@@ -4059,14 +4205,17 @@ bool LegacyGameRuntime::render_modern_ui_view(
                     palette,
                     modern_ui_renderer_,
                     framebuffer,
-                    yes_no_prompt_style_) ||
+                    yes_no_prompt_style_,
+                    &autosave_entry_,
+                    death_menu_.autosave_selected()) ||
                 (delete_confirmation &&
                  !save_list_renderer_.render_delete_confirmation(
                      death_menu_.slot_selection(),
                      palette,
                      modern_ui_renderer_,
                      framebuffer,
-                     yes_no_prompt_style_))) {
+                     yes_no_prompt_style_,
+                     death_menu_.autosave_selected()))) {
                 return false;
             }
             return pending_io_ == PendingIo::none ||
@@ -4112,22 +4261,27 @@ bool LegacyGameRuntime::render_modern_ui_view(
             }
             return true;
         }
+        const auto mode = inheritance ? ui::SaveListMode::inherit
+            : completion ? ui::SaveListMode::save_completion
+            : ui::SaveListMode::load;
         return save_list_renderer_.render(
-                   inheritance ? ui::SaveListMode::inherit : completion ? ui::SaveListMode::save_completion
-                       : ui::SaveListMode::load,
+                   mode,
                    title_menu_.slot_selection(),
                    save_list_entries_,
                    palette,
                    modern_ui_renderer_,
                    framebuffer,
-                   yes_no_prompt_style_) &&
+                   yes_no_prompt_style_,
+                   mode == ui::SaveListMode::load ? &autosave_entry_ : nullptr,
+                   mode == ui::SaveListMode::load && title_menu_.autosave_selected()) &&
             (!delete_confirmation ||
              save_list_renderer_.render_delete_confirmation(
                  title_menu_.slot_selection(),
                  palette,
                  modern_ui_renderer_,
                  framebuffer,
-                 yes_no_prompt_style_));
+                 yes_no_prompt_style_,
+                 title_menu_.autosave_selected()));
     }
     case LegacyGameView::game_menu: {
         const auto screen = game_menu_.screen();
@@ -4147,8 +4301,9 @@ bool LegacyGameRuntime::render_modern_ui_view(
         const auto list_screen = delete_confirmation
             ? game_menu_.delete_return_screen()
             : screen;
+        const bool is_load_list = list_screen == ui::GameMenuScreen::load_slots;
         if (!save_list_renderer_.render(
-                list_screen == ui::GameMenuScreen::load_slots
+                is_load_list
                     ? ui::SaveListMode::load
                     : ui::SaveListMode::save,
                 game_menu_.slot_selection(),
@@ -4156,14 +4311,17 @@ bool LegacyGameRuntime::render_modern_ui_view(
                 palette,
                 modern_ui_renderer_,
                 framebuffer,
-                yes_no_prompt_style_) ||
+                yes_no_prompt_style_,
+                is_load_list ? &autosave_entry_ : nullptr,
+                is_load_list && game_menu_.autosave_selected()) ||
             (delete_confirmation &&
              !save_list_renderer_.render_delete_confirmation(
                  game_menu_.slot_selection(),
                  palette,
                  modern_ui_renderer_,
                  framebuffer,
-                 yes_no_prompt_style_))) {
+                 yes_no_prompt_style_,
+                 is_load_list && game_menu_.autosave_selected()))) {
             return false;
         }
         return pending_io_ == PendingIo::none ||
@@ -4292,6 +4450,10 @@ void LegacyGameRuntime::clear_gameplay_session_state() noexcept {
     opening_cheat_from_scene_ = false;
     opening_exit_confirm_from_scene_ = false;
     exit_confirm_selection_ = 1U;
+    exit_confirm_mode_ = ExitConfirmMode::exit_program;
+    pending_failed_exit_action_ = ConfirmedExitAction::exit_program;
+    exit_in_progress_ = false;
+    pending_load_autosave_ = false;
     scene_interact_requested_ = false;
     scene_ui_requested_ = false;
     scene_idle_skip_requested_ = false;
@@ -4337,11 +4499,32 @@ void LegacyGameRuntime::return_to_title() {
 }
 
 void LegacyGameRuntime::execute_confirmed_exit(const ConfirmedExitAction action) {
+    if (can_autosave_now()) {
+        const auto reason = action == ConfirmedExitAction::return_to_title
+            ? std::string_view{"return_to_title"}
+            : std::string_view{"exit_program"};
+        if (!write_autosave(reason)) {
+            exit_confirm_mode_ = ExitConfirmMode::autosave_failed;
+            pending_failed_exit_action_ = action;
+            exit_confirm_selection_ = 1U;
+            if (action == ConfirmedExitAction::return_to_title) {
+                exit_confirm_return_view_ = LegacyGameView::game_menu;
+            }
+            set_view(LegacyGameView::exit_confirm, "autosave failed confirm exit");
+            return;
+        }
+    }
+    complete_confirmed_exit(action);
+}
+
+void LegacyGameRuntime::complete_confirmed_exit(const ConfirmedExitAction action) {
+    exit_confirm_mode_ = ExitConfirmMode::exit_program;
     switch (action) {
     case ConfirmedExitAction::return_to_title:
         return_to_title();
         break;
     case ConfirmedExitAction::exit_program:
+        exit_in_progress_ = true;
         fade_music_on_exit_ = true;
         set_view(LegacyGameView::exited, "confirmed exit program");
         break;
@@ -4383,9 +4566,16 @@ bool LegacyGameRuntime::render_exit_confirm_view(
         return width;
     };
 
-    const bool show_warning = exit_confirm_shows_warning();
-    const int box_width = std::min(fb_width - 4, scale(224));
-    const int box_height = std::min(fb_height - 4, scale(show_warning ? 96 : 78));
+    const bool autosave_failed_mode =
+        exit_confirm_mode_ == ExitConfirmMode::autosave_failed;
+    const bool from_scene =
+        !autosave_failed_mode && exit_confirm_return_view_ == LegacyGameView::scene;
+    const bool from_world =
+        !autosave_failed_mode && exit_confirm_return_view_ == LegacyGameView::world;
+    const int box_width = std::min(fb_width - 4, scale(autosave_failed_mode ? 244 : 224));
+    const int box_height = std::min(
+        fb_height - 4,
+        scale(from_scene ? 112 : from_world ? 96 : autosave_failed_mode ? 80 : 78));
     const int box_x = (fb_width - box_width) / 2;
     const int box_y = (fb_height - box_height) / 2;
 
@@ -4449,11 +4639,25 @@ bool LegacyGameRuntime::render_exit_confirm_view(
         {0xB8U, 0xC2U, 0xD4U, 0xFFU}};
 
     int cursor_y = box_y + scale(11);
-    if (!draw_centered(cursor_y, gs::kExitProgramTitle, kTitleFont, kTitleColors)) {
+    const auto dialog_title = autosave_failed_mode
+        ? gs::kAutosaveFailedExitTitle
+        : gs::kExitProgramTitle;
+    if (!draw_centered(cursor_y, dialog_title, kTitleFont, kTitleColors)) {
         return false;
     }
-    cursor_y += scale(show_warning ? 21 : 22);
-    if (show_warning) {
+    cursor_y += scale((from_world || from_scene) ? 21 : 22);
+    if (from_world) {
+        if (!draw_centered(
+                cursor_y, gs::kAutosaveProgressNotice, kWarningFont, kWarningColors)) {
+            return false;
+        }
+        cursor_y += scale(20);
+    } else if (from_scene) {
+        if (!draw_centered(
+                cursor_y, gs::kSceneNoAutosaveWarningLine1, kWarningFont, kWarningColors)) {
+            return false;
+        }
+        cursor_y += scale(16);
         if (!draw_centered(
                 cursor_y, gs::kUnsavedProgressLossWarning, kWarningFont, kWarningColors)) {
             return false;
@@ -4571,6 +4775,35 @@ void LegacyGameRuntime::perform_pending_io() {
     }
     if (operation == PendingIo::load) {
         attribute_controller_.reset();
+        const bool loading_autosave = pending_load_autosave_;
+        pending_load_autosave_ = false;
+        if (loading_autosave) {
+            auto loaded = persistence::load_autosave(
+                save_root_path_, ordinary_slot_context());
+            if (!loaded) {
+                const auto failed_path = loaded.path.u8string();
+                diagnostics::log_error("Autosave load rejected: " + loaded.detail + " [" +
+                    std::string{reinterpret_cast<const char*>(failed_path.data()), failed_path.size()} + "]");
+                if (error_return_view_ == LegacyGameView::scene && scene_session_ != nullptr &&
+                    scene_session_->pending().kind == scene::SceneStepKind::load_slot) {
+                    handle_scene_result(scene_session_->resume(scene::SceneResponse::cancel));
+                }
+                show_error(
+                    std::string{persistence::persistence_status_message(loaded.status)},
+                    error_return_view_);
+                return;
+            }
+            if (loaded.fell_back_to_previous) {
+                diagnostics::log_warning("loaded autosave from previous backup");
+            }
+            remember_autosave_used(true);
+            load_return_view_ = error_return_view_;
+            pending_loaded_snapshot_ = std::move(*loaded.snapshot);
+            pending_loaded_next_playthrough_ = false;
+            load_transition_phase_ = LoadTransitionPhase::fade_to_black;
+            begin_scene_effect(SceneEffectKind::fade_to_black, 1U);
+            return;
+        }
         auto loaded = persistence::load_ordinary_slot(
             save_root_path_, save_slot(pending_slot_), ordinary_slot_context());
         if (!loaded) {
@@ -5267,6 +5500,7 @@ bool LegacyGameRuntime::advance_scene_effect() {
             begin_new_game();
         } else if (result.command == ui::TitleCommand::load_slot) {
             pending_slot_ = result.slot;
+            pending_load_autosave_ = result.is_autosave;
             pending_io_ = PendingIo::load;
             pending_io_wait_presented_ = false;
             error_return_view_ = LegacyGameView::title;
@@ -5352,6 +5586,10 @@ bool LegacyGameRuntime::advance_scene_effect() {
     } else if (world_scene_transition_pending_) {
         world_scene_transition_pending_ = false;
         world_scene_transition_presented_ = false;
+        if (scene_request_.has_value()) {
+            // Save while still standing outside the entrance on the world map.
+            static_cast<void>(write_autosave("enter_scene"));
+        }
         if (!scene_request_.has_value() ||
             !start_scene(*scene_request_, LegacyGameView::world)) {
             world_move_continuation_.reset();
@@ -5474,10 +5712,40 @@ void LegacyGameRuntime::update_menu_counts() {
         std::span<const std::uint8_t>{inventory_categories}.first(inventory_count));
 }
 
+void LegacyGameRuntime::refresh_autosave_entry() {
+    autosave_entry_ = {};
+    const auto loaded = persistence::load_autosave(
+        save_root_path_, ordinary_slot_context());
+    if (!loaded) {
+        autosave_entry_.state = loaded.has_any_files
+            ? ui::SaveListEntryState::damaged
+            : ui::SaveListEntryState::empty;
+        return;
+    }
+    const auto& protagonist = loaded.snapshot->ranger.roles.front();
+    autosave_entry_.state = ui::SaveListEntryState::ready;
+    autosave_entry_.playthrough = loaded.snapshot->playthrough;
+    autosave_entry_.location = save_location(loaded.snapshot->ranger);
+    if (loaded.format == persistence::OrdinarySaveFormat::toml) {
+        const auto name = protagonist.legacy_name();
+        autosave_entry_.protagonist_name = legacy_field(name, 0U, name.size());
+        autosave_entry_.level = protagonist.level;
+        autosave_entry_.saved_at = loaded.metadata.has_value()
+            ? local_save_time(loaded.metadata->timestamp_utc)
+            : std::string{"--"};
+    } else {
+        const auto name = protagonist.legacy_name();
+        autosave_entry_.protagonist_name = legacy_field(name, 0U, name.size());
+        autosave_entry_.level = protagonist.level;
+        autosave_entry_.saved_at = save_timestamp(loaded.path);
+    }
+}
+
 void LegacyGameRuntime::refresh_save_list(const std::uint16_t page) {
     if (page >= ui::kSaveListPageCount) {
         return;
     }
+    refresh_autosave_entry();
     const auto first_slot = static_cast<std::uint16_t>(page * ui::kSaveListPageSize);
     for (std::size_t row = 0U; row < save_list_entries_.size(); ++row) {
         auto& entry = save_list_entries_[row];
@@ -5841,9 +6109,23 @@ void LegacyGameRuntime::handle_title_result(const ui::TitleResult result) {
         title_menu_.show_please_wait();
         break;
     case ui::TitleCommand::finish_ending:
+        exit_in_progress_ = true;
         set_view(LegacyGameView::exited, "completed playthrough save cancelled");
         break;
     case ui::TitleCommand::delete_slot: {
+        if (result.is_autosave) {
+            const auto deleted = persistence::delete_autosave(save_root_path_);
+            if (!deleted) {
+                show_error(
+                    std::string{persistence::persistence_status_message(deleted.status)},
+                    LegacyGameView::title);
+                break;
+            }
+            remember_autosave_used(false);
+            diagnostics::log_info("deleted autosave");
+            refresh_save_list(ui::save_list_page(result.slot));
+            break;
+        }
         const auto deleted = persistence::delete_ordinary_slot(
             save_root_path_, save_slot(result.slot), new_game_plus_configuration_.enabled);
         if (!deleted) {
@@ -5859,6 +6141,7 @@ void LegacyGameRuntime::handle_title_result(const ui::TitleResult result) {
         break;
     }
     case ui::TitleCommand::exit_game:
+        exit_in_progress_ = true;
         fade_music_on_exit_ = false;
         set_view(LegacyGameView::exited, "title exit");
         break;
@@ -5872,11 +6155,25 @@ void LegacyGameRuntime::handle_death_menu_result(
         break;
     case ui::DeathMenuCommand::load_slot:
         pending_slot_ = result.slot;
+        pending_load_autosave_ = result.is_autosave;
         pending_io_ = PendingIo::load;
         pending_io_wait_presented_ = false;
         error_return_view_ = LegacyGameView::scene;
         break;
     case ui::DeathMenuCommand::delete_slot: {
+        if (result.is_autosave) {
+            const auto deleted = persistence::delete_autosave(save_root_path_);
+            if (!deleted) {
+                show_error(
+                    std::string{persistence::persistence_status_message(deleted.status)},
+                    LegacyGameView::scene);
+                break;
+            }
+            remember_autosave_used(false);
+            diagnostics::log_info("deleted death-menu autosave");
+            refresh_save_list(ui::save_list_page(result.slot));
+            break;
+        }
         const auto deleted = persistence::delete_ordinary_slot(
             save_root_path_, save_slot(result.slot), new_game_plus_configuration_.enabled);
         if (!deleted) {
@@ -5894,6 +6191,7 @@ void LegacyGameRuntime::handle_death_menu_result(
     case ui::DeathMenuCommand::exit_game:
         clear_scene_exit_key_states_requested_ = true;
         clear_scene_effect();
+        exit_in_progress_ = true;
         fade_music_on_exit_ = false;
         scene_death_menu_active_ = false;
         set_view(LegacyGameView::exited, "death menu exit");
@@ -6009,17 +6307,32 @@ void LegacyGameRuntime::handle_game_menu_result(const ui::GameMenuResult result)
     }
     case ui::GameMenuCommand::load_slot:
         pending_slot_ = result.slot;
+        pending_load_autosave_ = result.is_autosave;
         pending_io_ = PendingIo::load;
         pending_io_wait_presented_ = false;
         error_return_view_ = LegacyGameView::game_menu;
         break;
     case ui::GameMenuCommand::save_slot:
         pending_slot_ = result.slot;
+        pending_load_autosave_ = false;
         pending_io_ = PendingIo::save;
         pending_io_wait_presented_ = false;
         error_return_view_ = LegacyGameView::game_menu;
         break;
     case ui::GameMenuCommand::delete_slot: {
+        if (result.is_autosave) {
+            const auto deleted = persistence::delete_autosave(save_root_path_);
+            if (!deleted) {
+                show_error(
+                    std::string{persistence::persistence_status_message(deleted.status)},
+                    LegacyGameView::game_menu);
+                break;
+            }
+            remember_autosave_used(false);
+            diagnostics::log_info("deleted autosave");
+            refresh_save_list(ui::save_list_page(result.slot));
+            break;
+        }
         const auto deleted = persistence::delete_ordinary_slot(
             save_root_path_, save_slot(result.slot), new_game_plus_configuration_.enabled);
         if (!deleted) {

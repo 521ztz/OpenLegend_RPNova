@@ -499,6 +499,37 @@ bool BasicUiRenderer::render_game_menu(
     case GameMenuScreen::delete_confirmation:
         return false;
     case GameMenuScreen::quit_confirmation: {
+        if (menu.context() == GameMenuContext::scene) {
+            constexpr int kBoxX = 110;
+            constexpr std::uint16_t kBoxWidth = 180U;
+            constexpr std::uint16_t kBoxHeight = 92U;
+            return render_game_menu_main(menu, framebuffer) && render_system_menu() &&
+                draw_box(framebuffer, kBoxX, 18, kBoxWidth, kBoxHeight) &&
+                draw_text_utf8(
+                    framebuffer,
+                    kBoxX + 4,
+                    25,
+                    kReturnToTitleQuestion,
+                    text_colors::notice) &&
+                draw_text_utf8(
+                    framebuffer,
+                    kBoxX + 4,
+                    45,
+                    kSceneNoAutosaveWarningLine1,
+                    text_colors::notice) &&
+                draw_text_utf8(
+                    framebuffer,
+                    kBoxX + 4,
+                    65,
+                    kUnsavedProgressLossWarning,
+                    text_colors::notice) &&
+                draw_text_utf8(
+                    framebuffer,
+                    kBoxX + 4,
+                    85,
+                    text::yes_no_prompt_suffix(yes_no_prompt_style_),
+                    text_colors::notice);
+        }
         constexpr int kBoxX = 120;
         constexpr std::uint16_t kBoxWidth = 164U;
         constexpr std::uint16_t kBoxHeight = 72U;
@@ -514,7 +545,7 @@ bool BasicUiRenderer::render_game_menu(
                 framebuffer,
                 kBoxX + 4,
                 45,
-                kUnsavedProgressLossWarning,
+                kAutosaveProgressNotice,
                 text_colors::notice) &&
             draw_text_utf8(
                 framebuffer,

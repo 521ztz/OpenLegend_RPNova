@@ -278,7 +278,17 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
         }
         game.set_weather_presentation_enabled(true);
         game.set_save_slot_memory(settings.last_save_slot,
-            settings.program_configuration_path, settings.save_slot_mod_key);
+            settings.program_configuration_path, settings.save_slot_mod_key,
+            settings.last_save_was_autosave);
+        struct BackgroundCallbackGuard {
+            SdlRuntimePlatform& platform;
+            ~BackgroundCallbackGuard() {
+                platform.set_will_enter_background_callback({});
+            }
+        } background_callback_guard{platform};
+        platform.set_will_enter_background_callback([&game]() {
+            static_cast<void>(game.handle_will_enter_background());
+        });
         if (settings.mod_configuration.has_value()) {
             if (const auto error = game.load_mod_configuration(*settings.mod_configuration);
                 !error.empty()) {

@@ -22,14 +22,17 @@ public:
         const compat::LegacyPalette& palette,
         ModernUiRenderer& ui_renderer,
         render::RgbaFramebuffer& framebuffer,
-        text::YesNoPromptStyle prompt_style = text::YesNoPromptStyle::keyboard) const;
+        text::YesNoPromptStyle prompt_style = text::YesNoPromptStyle::keyboard,
+        const SaveListEntry* autosave_entry = nullptr,
+        bool autosave_selected = false) const;
 
     NODISCARD bool render_delete_confirmation(
         std::uint16_t selection,
         const compat::LegacyPalette& palette,
         ModernUiRenderer& ui_renderer,
         render::RgbaFramebuffer& framebuffer,
-        text::YesNoPromptStyle prompt_style = text::YesNoPromptStyle::keyboard) const;
+        text::YesNoPromptStyle prompt_style = text::YesNoPromptStyle::keyboard,
+        bool is_autosave = false) const;
 
     NODISCARD bool render_io_wait(
         const compat::LegacyPalette& palette,

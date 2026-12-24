@@ -37,6 +37,7 @@ enum class TitleCommand {
 struct TitleResult {
     TitleCommand command{TitleCommand::none};
     std::uint16_t slot{};
+    bool is_autosave{};
 };
 
 class TitleMenuController {
@@ -51,6 +52,7 @@ public:
         screen_ = TitleScreen::main;
         main_selection_ = 0U;
         new_game_selection_ = 0U;
+        autosave_selected_ = false;
     }
 
     void enable_new_game_plus(bool enabled) noexcept { new_game_plus_enabled_ = enabled; }
@@ -71,8 +73,19 @@ public:
         return slot_selection_;
     }
 
+    NODISCARD constexpr bool autosave_selected() const noexcept {
+        return autosave_selected_;
+    }
+
     constexpr void set_slot_selection(const std::uint16_t selection) noexcept {
         slot_selection_ = selection < kSaveSlotCount ? selection : std::uint16_t{0U};
+        autosave_selected_ = false;
+    }
+
+    constexpr void set_load_list_selection(
+        const std::uint16_t selection, const bool select_autosave) noexcept {
+        slot_selection_ = selection < kSaveSlotCount ? selection : std::uint16_t{0U};
+        autosave_selected_ = select_autosave;
     }
 
 private:
@@ -80,6 +93,7 @@ private:
     std::uint8_t main_selection_{};
     std::uint8_t new_game_selection_{};
     std::uint16_t slot_selection_{};
+    bool autosave_selected_{};
     bool new_game_plus_enabled_{};
 };
 

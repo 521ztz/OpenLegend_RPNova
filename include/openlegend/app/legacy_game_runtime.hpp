@@ -221,7 +221,7 @@ public:
 
     void set_save_slot_memory(
         std::optional<std::uint16_t> last_slot, std::filesystem::path configuration_path,
-        std::string mod_key);
+        std::string mod_key, bool last_was_autosave = false);
 
     // 读取[paths] mod指定的MOD配置（文件名表、合战规则）；成功返回空串，否则返回原因。
     NODISCARD std::string load_mod_configuration(const std::filesystem::path& path);
@@ -420,11 +420,26 @@ public:
     bool handle_system_back();
 
     NODISCARD bool exit_confirm_shows_warning() const noexcept {
-        return exit_confirm_return_view_ != LegacyGameView::title;
+        return exit_confirm_mode_ == ExitConfirmMode::exit_program &&
+            exit_confirm_return_view_ != LegacyGameView::title;
+    }
+
+    NODISCARD bool exit_confirm_is_autosave_failed() const noexcept {
+        return exit_confirm_mode_ == ExitConfirmMode::autosave_failed;
     }
 
     NODISCARD std::uint8_t exit_confirm_selection() const noexcept {
         return exit_confirm_selection_;
+    }
+
+    NODISCARD bool can_autosave_now() const noexcept;
+
+    NODISCARD bool write_autosave(std::string_view trigger_reason = "manual");
+
+    bool handle_will_enter_background() noexcept;
+
+    NODISCARD bool last_save_was_autosave() const noexcept {
+        return last_save_was_autosave_;
     }
 
     NODISCARD bool can_open_game_menu_from_start() const noexcept;
@@ -673,11 +688,18 @@ private:
         exit_program,
     };
 
+    enum class ExitConfirmMode : std::uint8_t {
+        exit_program,
+        autosave_failed,
+    };
+
     void clear_gameplay_session_state() noexcept;
 
     void return_to_title();
 
     void execute_confirmed_exit(ConfirmedExitAction action);
+
+    void complete_confirmed_exit(ConfirmedExitAction action);
 
     void begin_new_game();
 
@@ -724,7 +746,21 @@ private:
 
     void refresh_save_list(std::uint16_t page);
 
+    void refresh_autosave_entry();
+
+    NODISCARD bool autosave_deletable() const noexcept {
+        return autosave_entry_.state == ui::SaveListEntryState::ready ||
+            autosave_entry_.state == ui::SaveListEntryState::damaged;
+    }
+
+    NODISCARD bool should_focus_autosave_on_open() const noexcept {
+        return last_save_was_autosave_ &&
+            autosave_entry_.state == ui::SaveListEntryState::ready;
+    }
+
     void remember_save_slot(std::uint16_t slot);
+
+    void remember_autosave_used(bool used_autosave);
 
     NODISCARD std::uint16_t initial_save_slot_selection() const noexcept {
         return last_save_slot_.has_value() && *last_save_slot_ < ui::kSaveSlotCount
@@ -832,6 +868,7 @@ private:
     bool cheat_backup_done_this_open_{};
     ui::DeathMenuController death_menu_;
     std::array<ui::SaveListEntry, ui::kSaveListPageSize> save_list_entries_{};
+    ui::SaveListEntry autosave_entry_{};
     std::unique_ptr<battle::BattleRenderer> game_menu_status_renderer_;
     std::optional<ui::NewGameNameEditor> name_editor_;
     std::unique_ptr<ui::NewGameAttributeController> attribute_controller_;
@@ -869,10 +906,14 @@ private:
     LegacyGameView cheat_return_view_{LegacyGameView::world};
     LegacyGameView exit_confirm_return_view_{LegacyGameView::title};
     LegacyGameView error_return_view_{LegacyGameView::title};
+    ExitConfirmMode exit_confirm_mode_{ExitConfirmMode::exit_program};
+    ConfirmedExitAction pending_failed_exit_action_{ConfirmedExitAction::exit_program};
     std::uint8_t exit_confirm_selection_{1U};
+    bool exit_in_progress_{};
     PendingIo pending_io_{PendingIo::none};
     bool pending_io_wait_presented_{};
     std::uint16_t pending_slot_{};
+    bool pending_load_autosave_{};
     LoadTransitionPhase load_transition_phase_{LoadTransitionPhase::none};
     TitleStartupPhase title_startup_phase_{TitleStartupPhase::none};
     BattleTransitionPhase battle_transition_phase_{BattleTransitionPhase::none};
@@ -934,6 +975,8 @@ private:
     bool clear_scene_exit_key_states_requested_{};
     bool clear_cheat_close_movement_states_requested_{};
     std::optional<std::uint16_t> last_save_slot_;
+    bool last_save_was_autosave_{};
+    bool autosave_in_progress_{};
     std::filesystem::path save_slot_configuration_path_;
     std::filesystem::path settings_configuration_path_;
     std::filesystem::path display_configuration_path_;

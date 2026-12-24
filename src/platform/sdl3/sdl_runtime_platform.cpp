@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 
 #if defined(__ANDROID__)
 #include <jni.h>
@@ -252,6 +253,7 @@ SdlRuntimePlatform::SdlRuntimePlatform(
 
 SdlRuntimePlatform::~SdlRuntimePlatform() {
     SDL_RemoveEventWatch(&SdlRuntimePlatform::lifecycle_event_watch, this);
+    set_will_enter_background_callback({});
     for (SDL_Gamepad* gamepad : gamepads_) {
         SDL_CloseGamepad(gamepad);
     }
@@ -268,6 +270,12 @@ SdlRuntimePlatform::~SdlRuntimePlatform() {
     SDL_Quit();
 }
 
+void SdlRuntimePlatform::set_will_enter_background_callback(
+    std::function<void()> callback) {
+    std::lock_guard<std::mutex> lock(lifecycle_callback_mutex_);
+    will_enter_background_callback_ = std::move(callback);
+}
+
 bool SDLCALL SdlRuntimePlatform::lifecycle_event_watch(
     void* userdata, SDL_Event* event) noexcept {
     if (userdata == nullptr || event == nullptr) {
@@ -275,7 +283,33 @@ bool SDLCALL SdlRuntimePlatform::lifecycle_event_watch(
     }
     auto* self = static_cast<SdlRuntimePlatform*>(userdata);
     switch (event->type) {
-    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+    case SDL_EVENT_WILL_ENTER_BACKGROUND: {
+        const bool was_suspended =
+            self->suspended_.exchange(true, std::memory_order_acq_rel);
+        if (!was_suspended) {
+            std::function<void()> callback;
+            try {
+                std::lock_guard<std::mutex> lock(self->lifecycle_callback_mutex_);
+                callback = self->will_enter_background_callback_;
+            } catch (const std::exception& error) {
+                diagnostics::log_error(
+                    std::string{"background callback lookup failed: "} + error.what());
+            } catch (...) {
+                diagnostics::log_error("background callback lookup failed: unknown");
+            }
+            if (callback) {
+                try {
+                    callback();
+                } catch (const std::exception& error) {
+                    diagnostics::log_error(
+                        std::string{"background callback failed: "} + error.what());
+                } catch (...) {
+                    diagnostics::log_error("background callback failed: unknown");
+                }
+            }
+        }
+        break;
+    }
     case SDL_EVENT_DID_ENTER_BACKGROUND:
         self->suspended_.store(true, std::memory_order_release);
         break;

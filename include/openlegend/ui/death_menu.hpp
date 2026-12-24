@@ -24,6 +24,7 @@ enum class DeathMenuCommand {
 struct DeathMenuResult {
     DeathMenuCommand command{DeathMenuCommand::none};
     std::uint16_t slot{};
+    bool is_autosave{};
 };
 
 class DeathMenuController {
@@ -44,8 +45,19 @@ public:
         return slot_selection_;
     }
 
+    NODISCARD constexpr bool autosave_selected() const noexcept {
+        return autosave_selected_;
+    }
+
     constexpr void set_slot_selection(const std::uint16_t selection) noexcept {
         slot_selection_ = selection < kSaveSlotCount ? selection : std::uint16_t{0U};
+        autosave_selected_ = false;
+    }
+
+    constexpr void set_load_list_selection(
+        const std::uint16_t selection, const bool select_autosave) noexcept {
+        slot_selection_ = selection < kSaveSlotCount ? selection : std::uint16_t{0U};
+        autosave_selected_ = select_autosave;
     }
 
     NODISCARD constexpr bool save_list_active() const noexcept {
@@ -57,6 +69,7 @@ private:
     DeathMenuScreen screen_{DeathMenuScreen::main};
     std::uint8_t main_selection_{};
     std::uint16_t slot_selection_{};
+    bool autosave_selected_{};
 };
 
 }  // namespace openlegend::ui

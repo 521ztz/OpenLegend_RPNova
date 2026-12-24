@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -70,6 +72,8 @@ public:
     NODISCARD bool suspended() const noexcept {
         return suspended_.load(std::memory_order_acquire);
     }
+
+    void set_will_enter_background_callback(std::function<void()> callback);
 
     NODISCARD bool has_gamepad() const noexcept {
         return !gamepads_.empty();
@@ -139,6 +143,8 @@ private:
         NativeLayerTexture,
         static_cast<std::size_t>(NativeLayerSlot::count)> native_layer_textures_{};
     std::vector<SDL_Gamepad*> gamepads_;
+    std::mutex lifecycle_callback_mutex_;
+    std::function<void()> will_enter_background_callback_;
     std::atomic<bool> suspended_{};
     std::atomic<bool> textures_dirty_{};
     std::atomic<bool> device_reset_pending_{};

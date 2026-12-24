@@ -565,6 +565,7 @@ int run_sdl_application(
                 : std::chrono::nanoseconds::zero()};
         loop_settings.new_game_plus_configuration = configuration.new_game_plus.values;
         loop_settings.last_save_slot = configuration.saves.last_slot;
+        loop_settings.last_save_was_autosave = configuration.saves.last_used_autosave;
         loop_settings.program_configuration_path = configuration.program_configuration_path;
         loop_settings.save_slot_mod_key = configuration.saves.mod_key;
         loop_settings.world_map_keys = configuration.input.world_map_keys;
