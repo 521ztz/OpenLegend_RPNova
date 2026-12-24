@@ -35,6 +35,8 @@ public:
 
     void fade_out_music();
 
+    void stop_samples();
+
     void load_sample(SampleBank bank, std::size_t index);
 
     void start_loaded_sample(SampleBank bank, std::size_t size_index);
@@ -51,6 +53,7 @@ private:
         prepare_music,
         switch_music,
         fade_out_music,
+        stop_samples,
         load_sample,
         start_loaded_sample,
         play_sample,

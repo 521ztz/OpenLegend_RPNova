@@ -4054,17 +4054,47 @@ bool LegacyGameRuntime::render_modern_ui_view(
     return false;
 }
 
-void LegacyGameRuntime::begin_new_game() {
-    pending_name_accept_ = false;
-    pending_new_game_wait_present_ = false;
-    pending_new_game_scene_start_ = false;
-    attribute_controller_.reset();
+void LegacyGameRuntime::clear_gameplay_session_state() noexcept {
+    authoritative_motion_.clear();
+    motion_domain_ = NativeMotionDomain::none;
+    world_motion_plan_.reset();
+    scene_motion_plan_.reset();
+    scene_motion_scripted_ = false;
+    scene_motion_camera_pan_ = false;
+    scene_endpoint_present_fast_forwards_ = 0U;
+    scene_motion_endpoint_waiting_ = false;
+    queued_motion_direction_.reset();
+    deferred_motion_command_ = DeferredMotionCommand::none;
+    motion_tick_completed_ = false;
+    world_motion_endpoint_present_pending_ = false;
     name_editor_.reset();
+    attribute_controller_.reset();
     world_session_.reset();
     scene_session_.reset();
     world_menu_event_session_.reset();
     battle_session_.reset();
+    game_menu_status_renderer_.reset();
+    retained_battle_render_state_ = {};
+    status_floats_.clear();
+    world_minimap_.reset();
+    world_minimap_open_ = false;
+    world_minimap_pan_x_ = 0;
+    world_minimap_pan_y_ = 0;
+    world_minimap_velocity_x_ = 0.0;
+    world_minimap_velocity_y_ = 0.0;
+    world_minimap_zoom_direction_ = 0;
+    world_minimap_zoom_held_seconds_ = 0.0;
+    world_minimap_refresh_frames_ = 2;
+    cheat_backup_done_this_open_ = false;
+    death_menu_.reset();
+    pending_io_ = PendingIo::none;
+    pending_io_wait_presented_ = false;
+    pending_slot_ = 0U;
     battle_transition_phase_ = BattleTransitionPhase::none;
+    pending_title_result_.reset();
+    pending_name_accept_ = false;
+    pending_new_game_wait_present_ = false;
+    pending_new_game_scene_start_ = false;
     scene_request_.reset();
     battle_request_.reset();
     pending_menu_item_slot_.reset();
@@ -4074,15 +4104,84 @@ void LegacyGameRuntime::begin_new_game() {
     pending_menu_item_dispatch_.reset();
     game_menu_items_presented_ = false;
     game_menu_item_stage_presented_ = false;
+    scene_audio_commands_.clear();
+    clear_scene_effect();
+    world_step_processed_ = false;
+    pending_world_exit_ = false;
+    scene_direction_input_.reset();
+    pending_scene_load_slot_.reset();
     retained_scene_id_.reset();
-    world_menu_item_event_active_ = false;
+    scene_entry_world_direction_.reset();
+    world_move_continuation_.reset();
+    world_scene_transition_pending_ = false;
+    world_scene_transition_presented_ = false;
+    world_scene_return_pending_ = false;
+    world_scene_return_presented_ = false;
     world_menu_event_phase_ = WorldMenuEventPhase::none;
     scene_leave_event_phase_ = SceneLeaveEventPhase::none;
     world_menu_event_script_id_.reset();
     scene_leave_event_script_id_.reset();
     leave_protagonist_notice_pending_ = false;
-    scene_audio_commands_.clear();
-    clear_scene_effect();
+    world_menu_item_event_active_ = false;
+    opening_settings_from_scene_ = false;
+    opening_cheat_from_scene_ = false;
+    scene_interact_requested_ = false;
+    scene_ui_requested_ = false;
+    scene_idle_skip_requested_ = false;
+    scene_question_presented_ = false;
+    scene_death_menu_active_ = false;
+    scene_death_menu_presented_ = false;
+    scene_shop_presented_ = false;
+    scene_input_reset_request_ = scene::SceneInputReset::none;
+    legacy_battle_hp_cost_scale_ = 0;
+    legacy_battle_magic_slot_ = 0;
+    legacy_player_item_slot_ = -1;
+    scene_event_item_id_ = 0;
+    ending_complete_ = false;
+    fade_music_on_exit_ = false;
+    visible_error_.clear();
+}
+
+void LegacyGameRuntime::return_to_title() {
+    clear_gameplay_session_state();
+    model::RuntimeGameState empty_state;
+    game_state_.swap(empty_state);
+    pending_loaded_snapshot_.reset();
+    pending_loaded_next_playthrough_ = false;
+    load_transition_phase_ = LoadTransitionPhase::none;
+    title_startup_phase_ = TitleStartupPhase::none;
+    periodic_counter_ = 0;
+    physical_power_counter_ = 0;
+    menu_return_view_ = LegacyGameView::world;
+    settings_return_view_ = LegacyGameView::title;
+    cheat_return_view_ = LegacyGameView::world;
+    error_return_view_ = LegacyGameView::title;
+    load_return_view_ = LegacyGameView::title;
+    title_menu_.reset_to_main();
+    game_menu_.show_main();
+    clear_scene_exit_key_states_requested_ = true;
+    clear_cheat_close_movement_states_requested_ = true;
+    scene_audio_commands_.push_back(scene::SceneAudioCommand{
+        scene::SceneAudioCommand::Kind::stop_samples, 0, true});
+    scene_audio_commands_.push_back(scene::SceneAudioCommand{
+        scene::SceneAudioCommand::Kind::transition_music, 16, true});
+    set_view(LegacyGameView::title, "return to title");
+}
+
+void LegacyGameRuntime::execute_confirmed_exit(const ConfirmedExitAction action) {
+    switch (action) {
+    case ConfirmedExitAction::return_to_title:
+        return_to_title();
+        break;
+    case ConfirmedExitAction::exit_program:
+        fade_music_on_exit_ = true;
+        set_view(LegacyGameView::exited, "confirmed exit program");
+        break;
+    }
+}
+
+void LegacyGameRuntime::begin_new_game() {
+    clear_gameplay_session_state();
     auto loaded = persistence::load_baseline_scenes(
         data_root_path_, startup_resources_.ranger());
     if (!loaded) {
@@ -4279,39 +4378,13 @@ bool LegacyGameRuntime::activate_pending_load() {
             return false;
         }
     }
-    attribute_controller_.reset();
-    name_editor_.reset();
-    pending_name_accept_ = false;
-    pending_new_game_wait_present_ = false;
-    pending_new_game_scene_start_ = false;
     const auto replacing_scene = scene_session_ != nullptr;
     if (scene_session_ != nullptr) {
         physical_power_counter_ = scene_session_->physical_power_counter();
     } else if (world_session_ != nullptr) {
         physical_power_counter_ = world_session_->physical_power_counter();
     }
-    world_session_.reset();
-    scene_session_.reset();
-    world_menu_event_session_.reset();
-    battle_session_.reset();
-    battle_transition_phase_ = BattleTransitionPhase::none;
-    scene_request_.reset();
-    battle_request_.reset();
-    pending_menu_item_slot_.reset();
-    pending_menu_item_id_.reset();
-    pending_menu_item_role_.reset();
-    pending_menu_item_effect_.reset();
-    pending_menu_item_dispatch_.reset();
-    game_menu_items_presented_ = false;
-    game_menu_item_stage_presented_ = false;
-    retained_scene_id_.reset();
-    world_menu_item_event_active_ = false;
-    world_menu_event_phase_ = WorldMenuEventPhase::none;
-    scene_leave_event_phase_ = SceneLeaveEventPhase::none;
-    world_menu_event_script_id_.reset();
-    scene_leave_event_script_id_.reset();
-    leave_protagonist_notice_pending_ = false;
-    scene_audio_commands_.clear();
+    clear_gameplay_session_state();
     game_state_.swap(candidate);
     update_menu_counts();
     if (next_playthrough) {
@@ -5613,14 +5686,7 @@ void LegacyGameRuntime::handle_game_menu_result(const ui::GameMenuResult result)
         break;
     }
     case ui::GameMenuCommand::exit_game:
-        fade_music_on_exit_ = true;
-        if (menu_return_view_ == LegacyGameView::world && world_session_ != nullptr) {
-            pending_world_exit_ = true;
-            world_step_processed_ = true;
-            set_view(LegacyGameView::world, "world system exit final frame");
-        } else {
-            set_view(LegacyGameView::exited, "game menu exit");
-        }
+        execute_confirmed_exit(ConfirmedExitAction::return_to_title);
         break;
     }
 }

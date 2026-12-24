@@ -251,6 +251,15 @@ void run_worker_tests(const openlegend::resource::DataRoot& root) {
     const auto errors = worker.take_errors();
     OL_CHECK(errors.size() == 1U);
     OL_CHECK(errors.front().find("music 24") != std::string::npos);
+
+    port.calls.clear();
+    worker.stop_samples();
+    worker.wait_until_idle();
+    OL_CHECK(port.calls.size() == 2U);
+    OL_CHECK(port.calls[0].operation == "end_sample");
+    OL_CHECK(port.calls[0].slot == static_cast<std::size_t>(SampleBank::effect));
+    OL_CHECK(port.calls[1].operation == "end_sample");
+    OL_CHECK(port.calls[1].slot == static_cast<std::size_t>(SampleBank::attack));
 }
 
 void run_asset_tests(const openlegend::resource::DataRoot& root) {

@@ -647,6 +647,8 @@ void test_prompt_text_and_rendering(const std::filesystem::path& data_root) {
     OL_CHECK(format_yes_no_prompt(gs::kAttributeQuestion, YesNoPromptStyle::gamepad_ab) == u8"   這樣的屬性滿意嗎？（Ａ是／Ｂ否）");
     OL_CHECK(format_yes_no_prompt(gs::kAttributeQuestion, YesNoPromptStyle::gamepad_ba) == u8"   這樣的屬性滿意嗎？（Ｂ是／Ａ否）");
     OL_CHECK(format_yes_no_prompt(gs::kQuitPrompt, YesNoPromptStyle::gamepad_ab) == u8"真要離開遊戲（Ａ是／Ｂ否）");
+    OL_CHECK(format_yes_no_prompt(gs::kReturnToTitlePrompt, YesNoPromptStyle::gamepad_ab) == u8"返回主選單？（Ａ是／Ｂ否）");
+    OL_CHECK(format_yes_no_prompt(gs::kReturnToTitlePrompt, YesNoPromptStyle::gamepad_ba) == u8"返回主選單？（Ｂ是／Ａ否）");
     OL_CHECK(format_yes_no_prompt(gs::kBattleQuestion, YesNoPromptStyle::gamepad_ba) == u8"是否與之過招（Ｂ是／Ａ否）");
 
     // Verify rendering succeeds at 320x200 for all three prompt styles, including 3-char Big5 name.

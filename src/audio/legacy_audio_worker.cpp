@@ -54,6 +54,10 @@ void LegacyAudioWorker::fade_out_music() {
     enqueue(Command{CommandKind::fade_out_music});
 }
 
+void LegacyAudioWorker::stop_samples() {
+    enqueue(Command{CommandKind::stop_samples});
+}
+
 void LegacyAudioWorker::load_sample(
     const SampleBank bank, const std::size_t index) {
     enqueue(Command{CommandKind::load_sample, bank, index});
@@ -157,6 +161,10 @@ void LegacyAudioWorker::execute(const Command& command) {
         return;
     case CommandKind::fade_out_music:
         controller_.fade_out_music();
+        return;
+    case CommandKind::stop_samples:
+        controller_.end_sample(SampleBank::effect);
+        controller_.end_sample(SampleBank::attack);
         return;
     case CommandKind::load_sample:
         if (!controller_.load_sample(command.bank, command.index)) {

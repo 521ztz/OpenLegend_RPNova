@@ -165,6 +165,7 @@ struct SceneAudioCommand {
         prepare_music,
         transition_music,
         wave,
+        stop_samples,
     } kind{Kind::music};
     std::int16_t id{};
     bool force{};

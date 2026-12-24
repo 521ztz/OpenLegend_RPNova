@@ -180,6 +180,10 @@ void dispatch_audio_commands(
     app::LegacyGameRuntime& game,
     audio::LegacyAudioWorker& audio_worker) {
     for (const auto& command : game.take_scene_audio_commands()) {
+        if (command.kind == scene::SceneAudioCommand::Kind::stop_samples) {
+            audio_worker.stop_samples();
+            continue;
+        }
         if (command.id < 0) {
             continue;
         }
@@ -196,6 +200,8 @@ void dispatch_audio_commands(
             break;
         case scene::SceneAudioCommand::Kind::wave:
             audio_worker.play_sample(audio::SampleBank::effect, id);
+            break;
+        case scene::SceneAudioCommand::Kind::stop_samples:
             break;
         }
     }

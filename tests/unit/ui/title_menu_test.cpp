@@ -1683,15 +1683,8 @@ void check_game_runtime(const std::filesystem::path& data_root) {
             system_exit.handle_key('Y', false, false) ==
             app::LegacyKeyStateReset::none);
         OL_CHECK(system_exit.running());
-        OL_CHECK(system_exit.view() == app::LegacyGameView::world);
-        OL_CHECK(!system_exit.handle_world_input(true, false, false, false, false));
-        system_exit.advance();
-        OL_CHECK(system_exit.game_state().ranger()->roles[0U].word(
-                     model::role_word::physical_power) == 51);
-        OL_CHECK(system_exit.render());
-        system_exit.finish_presented_tick();
-        OL_CHECK(!system_exit.running());
-        OL_CHECK(system_exit.fade_music_on_exit());
+        OL_CHECK(system_exit.view() == app::LegacyGameView::title);
+        OL_CHECK(!system_exit.fade_music_on_exit());
         OL_CHECK(!system_exit.ending_complete());
     }
 

@@ -96,6 +96,18 @@ set_tests_properties(
     PROPERTIES ENVIRONMENT "OPENLEGEND_GAME_DATA_ROOT=${OPENLEGEND_GAME_DATA_ROOT}"
 )
 
+add_executable(openlegend_return_to_title_tests unit/app/return_to_title_test.cpp)
+target_include_directories(openlegend_return_to_title_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(
+    openlegend_return_to_title_tests
+    PRIVATE openlegend_app openlegend_compat openlegend_input openlegend_model openlegend_persistence openlegend_render openlegend_scene openlegend_world openlegend_ui
+)
+add_test(NAME openlegend.app.return_to_title COMMAND openlegend_return_to_title_tests)
+set_tests_properties(
+    openlegend.app.return_to_title
+    PROPERTIES ENVIRONMENT "OPENLEGEND_GAME_DATA_ROOT=${OPENLEGEND_GAME_DATA_ROOT}"
+)
+
 add_executable(openlegend_display_resolution_tests unit/app/display_resolution_switch_test.cpp)
 target_include_directories(openlegend_display_resolution_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(

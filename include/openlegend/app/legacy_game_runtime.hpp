@@ -644,6 +644,17 @@ private:
 
     NODISCARD bool world_or_scene_input_active() const noexcept;
 
+    enum class ConfirmedExitAction : std::uint8_t {
+        return_to_title,
+        exit_program,
+    };
+
+    void clear_gameplay_session_state() noexcept;
+
+    void return_to_title();
+
+    void execute_confirmed_exit(ConfirmedExitAction action);
+
     void begin_new_game();
 
     NODISCARD persistence::OrdinarySlotContext ordinary_slot_context() const;

@@ -499,17 +499,28 @@ bool BasicUiRenderer::render_game_menu(
     case GameMenuScreen::delete_confirmation:
         return false;
     case GameMenuScreen::quit_confirmation: {
-        const bool gamepad_prompt =
-            yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard;
-        const int box_x = gamepad_prompt ? 92 : 120;
-        const std::uint16_t box_width = gamepad_prompt ? 217U : 177U;
+        constexpr int kBoxX = 120;
+        constexpr std::uint16_t kBoxWidth = 164U;
+        constexpr std::uint16_t kBoxHeight = 72U;
         return render_game_menu_main(menu, framebuffer) && render_system_menu() &&
-            draw_box(framebuffer, box_x, 18, box_width, 31U) &&
+            draw_box(framebuffer, kBoxX, 18, kBoxWidth, kBoxHeight) &&
             draw_text_utf8(
                 framebuffer,
-                box_x + 4,
+                kBoxX + 4,
                 25,
-                text::format_yes_no_prompt(kQuitPrompt, yes_no_prompt_style_),
+                kReturnToTitleQuestion,
+                text_colors::notice) &&
+            draw_text_utf8(
+                framebuffer,
+                kBoxX + 4,
+                45,
+                kUnsavedProgressLossWarning,
+                text_colors::notice) &&
+            draw_text_utf8(
+                framebuffer,
+                kBoxX + 4,
+                65,
+                text::yes_no_prompt_suffix(yes_no_prompt_style_),
                 text_colors::notice);
     }
     }

@@ -47,6 +47,12 @@ public:
 
     void show_main() noexcept { screen_ = TitleScreen::main; }
 
+    void reset_to_main() noexcept {
+        screen_ = TitleScreen::main;
+        main_selection_ = 0U;
+        new_game_selection_ = 0U;
+    }
+
     void enable_new_game_plus(bool enabled) noexcept { new_game_plus_enabled_ = enabled; }
 
     void show_inheritance_slots() noexcept { screen_ = TitleScreen::inheritance_slots; }
