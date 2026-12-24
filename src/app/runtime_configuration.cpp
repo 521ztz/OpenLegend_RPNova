@@ -392,6 +392,25 @@ void set_stored_save_slot(
     state.insert_or_assign(SavesConfigurationLoadResult::last_slot_toml_key, slot);
 }
 
+NODISCARD bool stored_last_used_autosave(
+    const toml::table& document, const std::string_view mod_key) {
+    const auto* node = document[kModStateTable][mod_key]
+        [SavesConfigurationLoadResult::last_used_autosave_toml_key].node();
+    if (node == nullptr) {
+        return false;
+    }
+    const auto* value = node->as_boolean();
+    return value != nullptr && value->get();
+}
+
+void set_stored_last_used_autosave(
+    toml::table& document, const std::string_view mod_key, const bool used_autosave) {
+    auto& mods = configuration_table(document, kModStateTable);
+    auto& state = configuration_table(mods, mod_key);
+    state.insert_or_assign(
+        SavesConfigurationLoadResult::last_used_autosave_toml_key, used_autosave);
+}
+
 NODISCARD bool write_program_configuration(
     const std::filesystem::path& path, const toml::table& previous,
     const toml::table& document, std::string& detail) {
@@ -969,6 +988,27 @@ bool save_last_save_slot(
     }
     const auto previous = loaded.values;
     set_stored_save_slot(loaded.values, mod_key, slot);
+    set_stored_last_used_autosave(loaded.values, mod_key, false);
+    return write_program_configuration(configuration_path, previous, loaded.values, detail);
+}
+
+bool save_last_save_was_autosave(
+    const std::filesystem::path& configuration_path,
+    const std::string_view mod_key,
+    const bool used_autosave,
+    std::string& detail) {
+    detail.clear();
+    if (mod_key.empty()) {
+        detail = "invalid MOD key";
+        return false;
+    }
+    auto loaded = read_configuration_document(configuration_path);
+    if (loaded.status != ConfigurationDocumentStatus::ready) {
+        detail = configuration_path.string() + ": " + loaded.detail;
+        return false;
+    }
+    const auto previous = loaded.values;
+    set_stored_last_used_autosave(loaded.values, mod_key, used_autosave);
     return write_program_configuration(configuration_path, previous, loaded.values, detail);
 }
 
@@ -1278,6 +1318,8 @@ RuntimeConfiguration load_runtime_configuration(
             if (!configuration.saves.last_slot.has_value()) {
                 configuration.saves.last_slot = mod->last_save_slot;
             }
+            configuration.saves.last_used_autosave = stored_last_used_autosave(
+                document.values, configuration.saves.mod_key);
         }
         configuration.new_game_plus =
             new_game_plus_configuration_from_mod(document.values, mod);

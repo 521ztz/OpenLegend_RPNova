@@ -154,6 +154,13 @@ NODISCARD bool save_last_save_slot(
     std::uint16_t slot,
     std::string& detail);
 
+// 记忆最近一次存取是否为自动存档，保留既有 last_slot。
+NODISCARD bool save_last_save_was_autosave(
+    const std::filesystem::path& configuration_path,
+    std::string_view mod_key,
+    bool used_autosave,
+    std::string& detail);
+
 NODISCARD WindowConfigurationStatus save_window_configuration(
     const std::filesystem::path& configuration_path,
     WindowSize size,
@@ -390,11 +397,14 @@ enum class NewGamePlusConfigurationStatus {
 struct SavesConfigurationLoadResult {
     static constexpr std::string_view toml_table_name = "saves";
     static constexpr std::string_view last_slot_toml_key = "last_slot";
-    static constexpr std::array<std::string_view, 1U> toml_field_order{
+    static constexpr std::string_view last_used_autosave_toml_key = "last_used_autosave";
+    static constexpr std::array<std::string_view, 2U> toml_field_order{
         last_slot_toml_key,
+        last_used_autosave_toml_key,
     };
 
     std::optional<std::uint16_t> last_slot;
+    bool last_used_autosave{};
     std::string mod_key;
     // openlegend.toml中仍有[saves]时给出说明。
     std::string error;

@@ -9,6 +9,7 @@ add_library(
     native_save_file.cpp
     toml_slot.cpp
     ordinary_slot.cpp
+    autosave.cpp
 )
 target_include_directories(
     openlegend_persistence
