@@ -1275,6 +1275,9 @@ private:
 
     void enforce_ally_assist_locks(std::size_t slot) noexcept;
 
+    NODISCARD bool should_apply_one_hit_kill(
+        std::size_t actor_slot, std::size_t target_slot) const noexcept;
+
     BattleData& data_;
     model::RuntimeRangerState& ranger_;
     std::vector<std::optional<model::RoleState>> enemy_roles_;

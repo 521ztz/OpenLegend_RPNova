@@ -1242,7 +1242,7 @@ bool CheatMenuRenderer::render(
         case 0U: line1 = u8"無敵：全隊生命補滿、清除內傷中毒，戰鬥中保持"; break;
         case 1U: line1 = u8"鎖內力：全隊內力補滿，戰鬥中保持"; break;
         case 2U: line1 = u8"鎖體力：全隊體力補滿，戰鬥中保持"; break;
-        case 3U: line1 = u8"一擊必殺：我方武功或暗器命中即擊倒敵人"; break;
+        case 3U: line1 = u8"一擊必殺：我方武功、暗器或用毒命中即擊倒敵人"; break;
         case 4U: line1 = u8"戰後經驗：我方戰後所得經驗倍數"; break;
         default: break;
         }

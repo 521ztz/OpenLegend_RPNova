@@ -2403,9 +2403,7 @@ std::optional<BattleHpDamageResult> BattleSetup::apply_hp_damage(
         damage = std::max<std::int64_t>(*product / (distance > 10 ? 3 : 100), 1);
     }
     const auto target_side = combatants_[target_slot].words[combatant_word::side];
-    if (assist_config_.one_hit_kill &&
-        actor_side == 0 &&
-        target_side != 0 &&
+    if (should_apply_one_hit_kill(actor_slot, target_slot) &&
         profile->hurt_type == 0) {
         const auto lethal = model::checked_add(std::max<std::int64_t>(target.hp, 0), 1);
         if (!lethal.has_value()) {
@@ -2577,6 +2575,7 @@ std::optional<std::int64_t> BattleSetup::apply_poison_value(
     }
     const auto& actor = *stored_actor;
     auto& target = *stored_target;
+    const auto target_hp_before = target.hp;
     const auto poison = model::poison_application(
         actor.use_poison, target.anti_poison, 4, target.poison, target.maximum_hp);
     const auto hp = poison.has_value()
@@ -2588,7 +2587,12 @@ std::optional<std::int64_t> BattleSetup::apply_poison_value(
     }
     target.poison += poison->applied_amount;
     target.hp = std::max<std::int64_t>(*hp, 0);
-    combatants_[target_slot].poison_overflow_damage = poison->hp_damage;
+    std::int64_t overflow_damage = poison->hp_damage;
+    if (should_apply_one_hit_kill(actor_slot, target_slot)) {
+        target.hp = 0;
+        overflow_damage = std::max<std::int64_t>(target_hp_before, 0);
+    }
+    combatants_[target_slot].poison_overflow_damage = overflow_damage;
     enforce_ally_assist_locks(target_slot);
     if (assist_config_.invincible &&
         combatants_[target_slot].words[combatant_word::side] == 0) {
@@ -3165,9 +3169,7 @@ std::optional<BattleThrownItemResult> BattleSetup::apply_throwing_weapon_payload
         }
         changed_poison = std::clamp(*changed, std::int64_t{0}, std::int64_t{99});
     }
-    if (assist_config_.one_hit_kill &&
-        actor_words[combatant_word::side] == 0 &&
-        target_words[combatant_word::side] != 0) {
+    if (should_apply_one_hit_kill(actor_slot, target_index)) {
         hp_result->hp = 0;
         hp_result->damage = std::max<std::int64_t>(target_hp_before, 0);
         overflow_damage = 0;
@@ -3393,9 +3395,7 @@ std::optional<BattleThrownItemResult> BattleSetup::apply_ai_throwing_weapon_targ
         error_ = "battle AI throwing-weapon item consumption failed";
         return std::nullopt;
     }
-    if (assist_config_.one_hit_kill &&
-        actor_words[combatant_word::side] == 0 &&
-        target_words[combatant_word::side] != 0) {
+    if (should_apply_one_hit_kill(actor_slot, target_index)) {
         hp_result->hp = 0;
         hp_result->damage = std::max<std::int64_t>(target_hp_before, 0);
         overflow_damage = 0;
@@ -6519,6 +6519,14 @@ bool BattleSetup::finish_attack(const std::size_t slot) {
     role.physical_power = std::max(*physical_power, std::int64_t{0});
     enforce_ally_assist_locks(slot);
     return true;
+}
+
+bool BattleSetup::should_apply_one_hit_kill(
+    const std::size_t actor_slot,
+    const std::size_t target_slot) const noexcept {
+    return assist_config_.one_hit_kill &&
+        combatants_[actor_slot].words[combatant_word::side] == 0 &&
+        combatants_[target_slot].words[combatant_word::side] != 0;
 }
 
 void BattleSetup::enforce_ally_assist_locks(const std::size_t slot) noexcept {

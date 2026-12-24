@@ -16,10 +16,15 @@
 #include "openlegend/battle/battle_session.hpp"
 #include "openlegend/battle/battle_setup.hpp"
 #include "openlegend/compat/legacy_video.hpp"
+#include "openlegend/input/legacy_key.hpp"
 #include "openlegend/model/battle_assist.hpp"
+#include "openlegend/model/poison.hpp"
 #include "openlegend/model/runtime_snapshot.hpp"
 #include "openlegend/persistence/save_slot.hpp"
 #include "openlegend/render/rgba_framebuffer.hpp"
+#include "openlegend/resource/legacy_assets.hpp"
+#include "openlegend/ui/cheat_menu.hpp"
+#include "openlegend/ui/cheat_menu_renderer.hpp"
 #include "openlegend/ui/modern_ui_renderer.hpp"
 #include "test_support.hpp"
 
@@ -675,9 +680,6 @@ void test_one_hit_kill_rules(
         // MP-only magic (slot 1 -> magic 2, hurt_type == 1)
         OL_CHECK(s.apply_attack_area(0U, 1, enemy_pos, 0, rng).has_value());
         OL_CHECK(s.combatant_role(1U)->hp == 300);
-        // Poison
-        OL_CHECK(s.apply_poison_target(0U, enemy_pos).has_value());
-        OL_CHECK(s.combatant_role(1U)->hp == 300);
         // Medicine & detox (both on enemy cell -> no-op, and on ally cell -> never kills).
         OL_CHECK(s.apply_medicine_target(0U, enemy_pos, rng).has_value());
         OL_CHECK(s.combatant_role(1U)->hp == 300);
@@ -984,6 +986,382 @@ void test_badge_formatting_and_1080p_render(
 
 }  // namespace
 
+void test_active_poison_one_hit_kill_and_assist_hint(
+    const resource::DataRoot& data_root,
+    const model::RangerState& baseline) {
+    using namespace openlegend::input::legacy_key;
+
+    auto move_to_action = [](battle::BattleSession& session, const battle::BattlePlayerAction target) {
+        const auto target_index = static_cast<std::size_t>(target);
+        const auto& menu = session.player_action_menu();
+        OL_CHECK(target_index < menu.available.size() && menu.available[target_index] == 1);
+        const auto target_ordinal = static_cast<std::size_t>(std::count(
+            menu.available.begin(),
+            menu.available.begin() + static_cast<std::ptrdiff_t>(target_index),
+            std::int16_t{1}));
+        const auto current_action = [&session]() {
+            std::size_t ord = 0U;
+            for (std::size_t a = 0U; a < session.player_action_menu().available.size(); ++a) {
+                if (session.player_action_menu().available[a] != 1) {
+                    continue;
+                }
+                if (ord == session.player_action_menu().cursor) {
+                    return a;
+                }
+                ++ord;
+            }
+            return std::size_t{0U};
+        };
+        const auto target_row = target_index / battle::kBattleActionMenuColumns;
+        const auto target_col = target_index % battle::kBattleActionMenuColumns;
+        for (int step = 0; step < 16 && session.player_action_menu().cursor != target_ordinal; ++step) {
+            const auto cur = current_action();
+            const auto cur_row = cur / battle::kBattleActionMenuColumns;
+            const auto cur_col = cur % battle::kBattleActionMenuColumns;
+            if (cur_row == target_row) {
+                static_cast<void>(session.handle_key(kRight));
+                continue;
+            }
+            const bool target_row_has_cur_col =
+                target_row * battle::kBattleActionMenuColumns + cur_col < menu.available.size() &&
+                menu.available[target_row * battle::kBattleActionMenuColumns + cur_col] == 1;
+            if (target_row_has_cur_col) {
+                if (session.handle_key(kDown) == battle::BattleSessionInputResult::ignored) {
+                    static_cast<void>(session.handle_key(kRight));
+                }
+                continue;
+            }
+            const bool cur_row_has_target_col =
+                cur_row * battle::kBattleActionMenuColumns + target_col < menu.available.size() &&
+                menu.available[cur_row * battle::kBattleActionMenuColumns + target_col] == 1;
+            if (cur_row_has_target_col) {
+                static_cast<void>(session.handle_key(kRight));
+                continue;
+            }
+            const auto before_row = cur_row;
+            if (session.handle_key(kDown) == battle::BattleSessionInputResult::ignored ||
+                current_action() / battle::kBattleActionMenuColumns == before_row) {
+                static_cast<void>(session.handle_key(kRight));
+            }
+        }
+        OL_CHECK(session.player_action_menu().cursor == target_ordinal);
+    };
+
+    // 1. Setup-level checks: normal poison, high anti_poison (poison==0), enemy poison, ally target, all-off parity.
+    {
+        auto r_on = make_runtime_ranger(baseline);
+        auto r_off = make_runtime_ranger(baseline);
+        setup_two_side_battle_roles(r_on);
+        setup_two_side_battle_roles(r_off);
+        r_on.roles[1U].use_poison = 80;
+        r_off.roles[1U].use_poison = 80;
+        r_on.roles[3U].hp = 321;
+        r_on.roles[3U].maximum_hp = 500;
+        r_on.roles[3U].poison = 10;
+        r_on.roles[3U].anti_poison = 10;
+        r_off.roles[3U].hp = 321;
+        r_off.roles[3U].maximum_hp = 500;
+        r_off.roles[3U].poison = 10;
+        r_off.roles[3U].anti_poison = 10;
+
+        battle::BattleData d_on{data_root, 4};
+        battle::BattleData d_off{data_root, 4};
+        model::BattleAssistConfig assist{};
+        assist.one_hit_kill = true;
+        battle::BattleSetup s_on{d_on, r_on, nullptr, {}, 1, nullptr, assist};
+        battle::BattleSetup s_off{d_off, r_off, nullptr, {}, 1, nullptr, {}};
+        OL_CHECK(s_on.prepare_round() && s_off.prepare_round());
+
+        const auto expected_poison = model::poison_application(
+            r_on.roles[1U].use_poison, r_on.roles[3U].anti_poison, 4,
+            r_on.roles[3U].poison, r_on.roles[3U].maximum_hp);
+        OL_CHECK(expected_poison.has_value());
+
+        const battle::BattlePathCoord enemy_pos{
+            s_on.combatants()[1U].words[battle::combatant_word::x],
+            s_on.combatants()[1U].words[battle::combatant_word::y]};
+        const auto on_res = s_on.apply_poison_target(0U, enemy_pos);
+        const auto off_res = s_off.apply_poison_target(0U, enemy_pos);
+        OL_CHECK(on_res.has_value() && on_res->hit_count == 1 && on_res->effect_kind == 2);
+        OL_CHECK(off_res.has_value() && off_res->hit_count == 1 && off_res->effect_kind == 2);
+        // ON: enemy HP == 0, poison overflow == HP before, poison amount stays original.
+        OL_CHECK(s_on.combatant_role(1U)->hp == 0);
+        OL_CHECK(s_on.combatants()[1U].poison_overflow_damage == 321);
+        OL_CHECK(s_on.combatants()[1U].damage_value == expected_poison->applied_amount);
+        // Verify battle_render_plan emits red HP damage_text for poison_overflow_damage == 321.
+        battle::BattleRenderState rs{};
+        rs.damage_kind = 2;
+        rs.damage_text_offset = 0;
+        const auto plan = s_on.battle_render_plan(rs, {});
+        OL_CHECK(plan.has_value());
+        bool found_hp_damage_321 = false;
+        for (const auto& cmd : plan->commands) {
+            if (cmd.kind == battle::BattleRenderCommandKind::damage_text &&
+                cmd.overlay_variant == -1 && cmd.value == 321) {
+                found_hp_damage_321 = true;
+                break;
+            }
+        }
+        OL_CHECK(found_hp_damage_321);
+        // OFF: unchanged upstream behavior.
+        OL_CHECK(s_off.combatant_role(1U)->hp == std::max<std::int64_t>(321 - expected_poison->hp_damage, 0));
+        OL_CHECK(s_off.combatants()[1U].poison_overflow_damage == expected_poison->hp_damage);
+
+        // High anti_poison enemy (poison amount == 0, hp_damage == 0): STILL one-hit killed!
+        s_on.combatant_role(1U)->hp = 222;
+        s_on.combatant_role(1U)->anti_poison = 100;
+        s_on.combatant_role(1U)->poison = 0;
+        s_on.combatants()[1U].words[battle::combatant_word::occupancy_hidden] = 0;
+        d_on.occupancy()[static_cast<std::size_t>(enemy_pos.y) * battle::kBattleExtent +
+                         static_cast<std::size_t>(enemy_pos.x)] = 1;
+        const auto high_res = s_on.apply_poison_value(0U, 1U);
+        OL_CHECK(high_res.has_value() && *high_res == 0);
+        OL_CHECK(s_on.combatant_role(1U)->hp == 0);
+        OL_CHECK(s_on.combatants()[1U].poison_overflow_damage == 222);
+
+        // Enemy poisoning ally does NOT trigger one-hit kill.
+        const auto ally_hp_before = s_on.combatant_role(0U)->hp;
+        OL_CHECK(s_on.apply_poison_value(1U, 0U).has_value());
+        OL_CHECK(s_on.combatant_role(0U)->hp > 0 && s_on.combatant_role(0U)->hp <= ally_hp_before);
+
+        // Same-side targeting is ignored.
+        const battle::BattlePathCoord ally_pos{
+            s_on.combatants()[0U].words[battle::combatant_word::x],
+            s_on.combatants()[0U].words[battle::combatant_word::y]};
+        const auto same_side = s_on.apply_poison_target(0U, ally_pos);
+        OL_CHECK(same_side.has_value() && same_side->hit_count == 0);
+        OL_CHECK(s_on.combatant_role(0U)->hp > 0);
+    }
+
+    // 2. Manual active poison through BattleSession -> animation completes -> reward_experience +1 only -> victory!
+    {
+        auto r = make_runtime_ranger(baseline);
+        setup_two_side_battle_roles(r);
+        r.header.set_team_member(0U, model::CharacterId{1});
+        for (std::size_t s = 1U; s < model::kTeamMemberCount; ++s) {
+            r.header.set_team_member(s, model::CharacterId{-1});
+        }
+        r.roles[1U].speed = 90;
+        r.roles[1U].use_poison = 90;
+        r.roles[1U].physical_power = 80;
+        r.roles[3U].speed = 20;
+        r.roles[3U].hp = 400;
+        r.roles[3U].maximum_hp = 500;
+        r.roles[3U].anti_poison = 10;
+        r.roles[3U].poison = 0;
+
+        random::LegacyRandom rng{7U};
+        model::BattleAssistConfig assist{};
+        assist.one_hit_kill = true;
+        battle::BattleSession session{
+            data_root, r, rng, 4, true, {}, nullptr, nullptr, nullptr, {}, 1, &baseline, -1, assist};
+        render::IndexedFramebuffer fb{320, 200};
+        if (session.phase() == battle::BattleSessionPhase::initial_fade_to_black) {
+            OL_CHECK(session.finish_initial_fade_to_black());
+        }
+        std::uint32_t tick = 100U;
+        for (int i = 0; i < 200 && session.phase() != battle::BattleSessionPhase::player_action; ++i) {
+            const auto p = session.phase();
+            if (p == battle::BattleSessionPhase::initial_present ||
+                p == battle::BattleSessionPhase::initial_fade ||
+                p == battle::BattleSessionPhase::actor_present ||
+                p == battle::BattleSessionPhase::player_action_initial_present ||
+                p == battle::BattleSessionPhase::player_action_return_present) {
+                OL_CHECK(session.render(fb));
+                tick += 2U;
+                session.finish_presented_tick(tick);
+            } else {
+                tick += 2U;
+                session.advance(tick);
+            }
+        }
+        OL_CHECK(session.phase() == battle::BattleSessionPhase::player_action);
+        // Move enemy adjacent to ally so poison range definitely covers it.
+        const auto ax = session.setup().combatants()[0U].words[battle::combatant_word::x];
+        const auto ay = session.setup().combatants()[0U].words[battle::combatant_word::y];
+        const auto ex = session.setup().combatants()[1U].words[battle::combatant_word::x];
+        const auto ey = session.setup().combatants()[1U].words[battle::combatant_word::y];
+        const auto reward_before = session.setup().combatants()[0U].reward_experience;
+
+        move_to_action(session, battle::BattlePlayerAction::use_poison);
+        OL_CHECK(session.handle_key(kEnter) == battle::BattleSessionInputResult::action_selected);
+        OL_CHECK(session.phase() == battle::BattleSessionPhase::player_targeting_select);
+        while (session.cursor_presentations_before_input() > 0U) {
+            OL_CHECK(session.render(fb));
+            tick += 2U;
+            session.finish_presented_tick(tick);
+        }
+        // Step cursor from ally toward enemy.
+        for (int step = 0; step < 12; ++step) {
+            const auto cur = session.render_state().primary_cursor;
+            if (cur.x == ex && cur.y == ey) {
+                break;
+            }
+            const auto key = cur.x < ex ? kRight : cur.x > ex ? kLeft : cur.y < ey ? kDown : kUp;
+            static_cast<void>(session.handle_key(key));
+            while (session.cursor_presentations_before_input() > 0U) {
+                OL_CHECK(session.render(fb));
+                tick += 2U;
+                session.finish_presented_tick(tick);
+            }
+        }
+        static_cast<void>(ax);
+        static_cast<void>(ay);
+        OL_CHECK(session.handle_key(kEnter) == battle::BattleSessionInputResult::cursor_selected);
+        for (int i = 0; i < 400 && session.phase() != battle::BattleSessionPhase::battle_outcome; ++i) {
+            const auto p = session.phase();
+            if (p == battle::BattleSessionPhase::player_effect_prelude_present ||
+                p == battle::BattleSessionPhase::player_magic_frame_present ||
+                p == battle::BattleSessionPhase::player_damage_frame_present ||
+                p == battle::BattleSessionPhase::player_action_return_present) {
+                OL_CHECK(session.render(fb));
+                tick += 2U;
+                session.finish_presented_tick(tick);
+            } else {
+                tick += 2U;
+                session.advance(tick);
+            }
+        }
+        OL_CHECK(session.phase() == battle::BattleSessionPhase::battle_outcome);
+        OL_CHECK(session.outcome() == battle::BattleOutcome::victory);
+        OL_CHECK(session.setup().combatant_role(1U)->hp == 0);
+        OL_CHECK(session.setup().combatants()[1U].words[battle::combatant_word::occupancy_hidden] == 1);
+        OL_CHECK(session.setup().combatants()[0U].reward_experience == reward_before + 1);
+    }
+
+    // 3. Auto-battle active poison path through BattleSession -> victory.
+    {
+        auto r = make_runtime_ranger(baseline);
+        setup_two_side_battle_roles(r);
+        r.header.set_team_member(0U, model::CharacterId{1});
+        for (std::size_t s = 1U; s < model::kTeamMemberCount; ++s) {
+            r.header.set_team_member(s, model::CharacterId{-1});
+        }
+        r.roles[1U].speed = 90;
+        r.roles[1U].use_poison = 95;
+        r.roles[1U].attack = 10;
+        r.roles[1U].physical_power = 80;
+        r.roles[1U].magic_ids.fill(model::MagicId{0});
+        r.roles[3U].speed = 20;
+        r.roles[3U].hp = 400;
+        r.roles[3U].maximum_hp = 500;
+        r.roles[3U].anti_poison = 5;
+        r.roles[3U].poison = 0;
+
+        random::LegacyRandom rng{1U};
+        model::BattleAssistConfig assist{};
+        assist.one_hit_kill = true;
+        battle::BattleSession session{
+            data_root, r, rng, 4, true, {}, nullptr, nullptr, nullptr, {}, 1, &baseline, -1, assist};
+        render::IndexedFramebuffer fb{320, 200};
+        if (session.phase() == battle::BattleSessionPhase::initial_fade_to_black) {
+            OL_CHECK(session.finish_initial_fade_to_black());
+        }
+        std::uint32_t tick = 200U;
+        for (int i = 0; i < 200 && session.phase() != battle::BattleSessionPhase::player_action; ++i) {
+            const auto p = session.phase();
+            if (p == battle::BattleSessionPhase::initial_present ||
+                p == battle::BattleSessionPhase::initial_fade ||
+                p == battle::BattleSessionPhase::actor_present ||
+                p == battle::BattleSessionPhase::player_action_initial_present ||
+                p == battle::BattleSessionPhase::player_action_return_present) {
+                OL_CHECK(session.render(fb));
+                tick += 2U;
+                session.finish_presented_tick(tick);
+            } else {
+                tick += 2U;
+                session.advance(tick);
+            }
+        }
+        OL_CHECK(session.phase() == battle::BattleSessionPhase::player_action);
+        move_to_action(session, battle::BattlePlayerAction::automatic);
+        OL_CHECK(session.handle_key(kEnter) == battle::BattleSessionInputResult::action_selected);
+        bool poison_hit_seen = false;
+        for (int i = 0; i < 600 && session.phase() != battle::BattleSessionPhase::battle_outcome; ++i) {
+            const auto p = session.phase();
+            if (p == battle::BattleSessionPhase::ai_damage_frame_present &&
+                session.render_state().damage_kind == 2) {
+                poison_hit_seen = true;
+            }
+            if (p == battle::BattleSessionPhase::automatic_present ||
+                p == battle::BattleSessionPhase::actor_present ||
+                p == battle::BattleSessionPhase::player_action_return_present ||
+                p == battle::BattleSessionPhase::ai_prelude_present ||
+                p == battle::BattleSessionPhase::ai_movement_step_present ||
+                p == battle::BattleSessionPhase::ai_effect_prelude_present ||
+                p == battle::BattleSessionPhase::ai_magic_frame_present ||
+                p == battle::BattleSessionPhase::ai_damage_frame_present ||
+                p == battle::BattleSessionPhase::ai_attack_commit_present ||
+                p == battle::BattleSessionPhase::ai_attack_level_present ||
+                p == battle::BattleSessionPhase::ai_item_effect_present) {
+                OL_CHECK(session.render(fb));
+                tick += 2U;
+                session.finish_presented_tick(tick);
+            } else {
+                tick += 2U;
+                session.advance(tick);
+            }
+        }
+        OL_CHECK(poison_hit_seen);
+        OL_CHECK(session.phase() == battle::BattleSessionPhase::battle_outcome);
+        OL_CHECK(session.outcome() == battle::BattleOutcome::victory);
+        OL_CHECK(session.setup().combatant_role(1U)->hp == 0);
+    }
+
+    // 4. CheatMenuRenderer assist row 3 (一擊必殺) footer screenshot hook.
+    {
+        ui::CheatMenuController menu{};
+        auto sample_r = make_runtime_ranger(baseline);
+        model::BattleAssistConfig assist{};
+        assist.one_hit_kill = true;
+        menu.open(
+            {ui::CheatPartyMemberEntry{.role_index = 1U, .name = u8"主角"}},
+            0U,
+            sample_r.roles[1U],
+            0,
+            false,
+            {},
+            {},
+            {},
+            assist);
+        static_cast<void>(menu.handle_key(kPageUp));  // tab 0 -> tab 4 (assist)
+        OL_CHECK(menu.tab() == ui::CheatMenuTab::assist);
+        static_cast<void>(menu.handle_key(kDown));  // enter content row 0
+        for (int i = 0; i < 3; ++i) {
+            static_cast<void>(menu.handle_key(kDown));  // row 3 (一擊必殺)
+        }
+        OL_CHECK(menu.assist_cursor() == 3U);
+
+        ui::ModernUiRenderer ui_renderer{data_root};
+        OL_CHECK(ui_renderer.valid());
+        ui::CheatMenuRenderer renderer{};
+        const auto palette_file = data_root.read("MMAP.COL");
+        OL_CHECK(static_cast<bool>(palette_file));
+        const auto palette_parsed = resource::parse_vga_palette(palette_file.bytes);
+        OL_CHECK(static_cast<bool>(palette_parsed));
+        const auto& palette = palette_parsed.palette;
+
+        render::RgbaFramebuffer fb_1080;
+        OL_CHECK(fb_1080.set_dimensions(640, 360, 3));
+        fb_1080.clear({0x10U, 0x16U, 0x1CU, 0xFFU});
+        OL_CHECK(renderer.render(menu, text::YesNoPromptStyle::gamepad_ab,
+            palette, ui_renderer, fb_1080));
+
+        if (const char* dir = std::getenv("OPENLEGEND_BATTLE_FIXES_SCREENSHOT_DIR");
+            dir != nullptr && dir[0] != '\0') {
+            const std::filesystem::path out_dir{dir};
+            write_rgba_ppm(out_dir / "1920x1080_cheat_assist_one_hit_kill.ppm", fb_1080);
+
+            render::RgbaFramebuffer fb_nova;
+            OL_CHECK(fb_nova.set_dimensions(426, 320, 3));
+            fb_nova.clear({0x10U, 0x16U, 0x1CU, 0xFFU});
+            OL_CHECK(renderer.render(menu, text::YesNoPromptStyle::gamepad_ab,
+                palette, ui_renderer, fb_nova));
+            write_rgba_ppm(out_dir / "426x320_cheat_assist_one_hit_kill.ppm", fb_nova);
+        }
+    }
+}
+
 int main() {
     const auto data_root = openlegend::resource::DataRoot{openlegend::test::game_data_root()};
     const auto baseline = load_baseline_ranger(data_root);
@@ -991,6 +1369,7 @@ int main() {
     test_invincible_covers_all_sites(data_root, baseline);
     test_lock_mp_and_pp_and_out_of_battle_untouched(data_root, baseline);
     test_one_hit_kill_rules(data_root, baseline);
+    test_active_poison_one_hit_kill_and_assist_hint(data_root, baseline);
     test_exp_multiplier_rules(data_root, baseline);
     test_badge_formatting_and_1080p_render(data_root, baseline);
     return openlegend::test::failures == 0 ? 0 : 1;
