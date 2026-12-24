@@ -21,7 +21,9 @@ enum class YesNoPromptMode : std::uint8_t {
 enum class GamepadSpecialAction : std::uint8_t {
     none,
     toggle_status_items,
+    open_game_menu,
     open_settings_menu,
+    close_settings_menu,
     open_cheat_menu,
     close_cheat_menu,
     apply_baberuth_attributes,
@@ -37,7 +39,9 @@ class GamepadYesNoController {
 public:
     static constexpr std::chrono::milliseconds kPromptGuardDuration{300};
     static constexpr std::chrono::milliseconds kDeleteConfirmHoldDuration{1000};
-    static constexpr std::chrono::milliseconds kSelectHoldDuration{600};
+    static constexpr std::chrono::milliseconds kLongPressHoldDuration{600};
+    static constexpr std::chrono::milliseconds kSelectHoldDuration = kLongPressHoldDuration;
+    static constexpr std::chrono::milliseconds kStartHoldDuration = kLongPressHoldDuration;
 
     void set_swap_ab(bool swapped) noexcept;
 
@@ -76,6 +80,22 @@ public:
     void set_cheat_menu_open(bool open) noexcept;
 
     NODISCARD bool cheat_menu_open() const noexcept { return cheat_menu_open_; }
+
+    void set_settings_menu_open(bool open) noexcept;
+
+    NODISCARD bool settings_menu_open() const noexcept { return settings_menu_open_; }
+
+    void set_start_allowed(bool allowed) noexcept;
+
+    NODISCARD bool start_allowed() const noexcept { return start_allowed_; }
+
+    void set_walking_cancel_suppressed(bool suppressed) noexcept {
+        walking_cancel_suppressed_ = suppressed;
+    }
+
+    NODISCARD bool walking_cancel_suppressed() const noexcept {
+        return walking_cancel_suppressed_;
+    }
 
     void set_dpad_8way_walking(bool active) noexcept { dpad_8way_walking_ = active; }
 
@@ -128,6 +148,9 @@ private:
     bool paging_repeat_enabled_{true};
     bool minimap_open_{};
     bool cheat_menu_open_{};
+    bool settings_menu_open_{};
+    bool start_allowed_{true};
+    bool walking_cancel_suppressed_{};
     bool dpad_8way_walking_{};
     YesNoPromptMode mode_{YesNoPromptMode::none};
     std::chrono::steady_clock::time_point prompt_started_at_{};
@@ -138,6 +161,12 @@ private:
     std::chrono::steady_clock::time_point delete_hold_started_at_{};
     bool select_hold_active_{};
     std::chrono::steady_clock::time_point select_hold_started_at_{};
+    std::uint64_t select_hold_order_{};
+    bool start_hold_active_{};
+    bool start_close_pending_{};
+    std::chrono::steady_clock::time_point start_hold_started_at_{};
+    std::uint64_t start_hold_order_{};
+    std::uint64_t hold_sequence_{};
     std::vector<GamepadSpecialAction> special_actions_;
 };
 

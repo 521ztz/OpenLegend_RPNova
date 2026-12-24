@@ -417,12 +417,24 @@ void test_gamepad_buttons_paging_select_start_and_swap() {
     static_cast<void>(ctrl.handle_button(GamepadButton::west, false, false, t0));
     ctrl.set_save_list_active(false);
 
-    // Start emits open_settings_menu outside Y/N prompts.
+    // Start short-press emits open_game_menu on release; long-press emits open_settings_menu.
     static_cast<void>(ctrl.handle_button(GamepadButton::start, true, false, t0));
+    OL_CHECK(ctrl.take_special_actions().empty());
+    static_cast<void>(ctrl.handle_button(
+        GamepadButton::start, false, false, t0 + std::chrono::milliseconds{200}));
+    specials = ctrl.take_special_actions();
+    OL_CHECK(specials.size() == 1U &&
+        specials[0] == GamepadSpecialAction::open_game_menu);
+
+    static_cast<void>(ctrl.handle_button(
+        GamepadButton::start, true, false, t0 + std::chrono::milliseconds{300}));
+    static_cast<void>(ctrl.poll_hold(t0 + std::chrono::milliseconds{900}));
     specials = ctrl.take_special_actions();
     OL_CHECK(specials.size() == 1U &&
         specials[0] == GamepadSpecialAction::open_settings_menu);
-    static_cast<void>(ctrl.handle_button(GamepadButton::start, false, false, t0));
+    static_cast<void>(ctrl.handle_button(
+        GamepadButton::start, false, false, t0 + std::chrono::milliseconds{950}));
+    OL_CHECK(ctrl.take_special_actions().empty());
 
     // Select 600ms long-press timer.
     static_cast<void>(ctrl.handle_button(GamepadButton::back, true, false, t0));

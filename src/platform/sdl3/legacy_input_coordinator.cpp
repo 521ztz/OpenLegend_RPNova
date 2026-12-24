@@ -107,6 +107,10 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
     gamepad_yes_no_.set_paging_repeat_enabled(!game_.item_category_paging_active());
     gamepad_yes_no_.set_minimap_open(game_.world_minimap_open());
     gamepad_yes_no_.set_cheat_menu_open(game_.view() == app::LegacyGameView::cheat_menu);
+    gamepad_yes_no_.set_settings_menu_open(game_.view() == app::LegacyGameView::settings);
+    gamepad_yes_no_.set_start_allowed(game_.can_open_settings_menu());
+    gamepad_yes_no_.set_walking_cancel_suppressed(
+        game_.gamepad_cancel_suppressed_in_walking());
     gamepad_yes_no_.set_dpad_8way_walking(dpad_8way_active_);
     gamepad_yes_no_.sync_prompt_mode(prompt_mode, now);
     game_.set_gamepad_prompt_mode(using_gamepad_, gamepad_yes_no_.swap_ab());
@@ -245,11 +249,22 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
         case input::GamepadSpecialAction::toggle_status_items:
             static_cast<void>(game_.toggle_quick_status_items());
             break;
+        case input::GamepadSpecialAction::open_game_menu:
+            diagnostics::log_info(
+                "gamepad start short-press view=" +
+                std::to_string(static_cast<int>(game_.view())) +
+                " opened_menu=" + (game_.open_game_menu_from_start() ? "true" : "false"));
+            break;
         case input::GamepadSpecialAction::open_settings_menu:
             diagnostics::log_info(
-                "gamepad start pressed view=" +
+                "gamepad start long-press view=" +
                 std::to_string(static_cast<int>(game_.view())) +
-                " toggled=" + (game_.toggle_settings_menu() ? "true" : "false"));
+                " opened_settings=" + (game_.open_settings_menu() ? "true" : "false"));
+            break;
+        case input::GamepadSpecialAction::close_settings_menu:
+            diagnostics::log_info(
+                "gamepad start short-press close settings closed=" +
+                std::string{game_.close_settings_menu_action() ? "true" : "false"});
             break;
         case input::GamepadSpecialAction::open_cheat_menu:
             diagnostics::log_info(

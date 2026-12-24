@@ -971,6 +971,234 @@ void test_cheat_menu_select_open_close_and_swap_ab() {
     OL_CHECK(actions.size() == 1U && actions[0] == GamepadSpecialAction::close_cheat_menu);
 }
 
+void test_start_short_long_arbitration_and_walking_cancel() {
+    using openlegend::compat::GamepadButton;
+    using openlegend::compat::HostKey;
+    using openlegend::input::GamepadSpecialAction;
+    using openlegend::input::GamepadYesNoController;
+    using openlegend::input::YesNoPromptMode;
+
+    static_assert(
+        GamepadYesNoController::kStartHoldDuration ==
+        GamepadYesNoController::kLongPressHoldDuration);
+    static_assert(
+        GamepadYesNoController::kSelectHoldDuration ==
+        GamepadYesNoController::kLongPressHoldDuration);
+    static_assert(
+        GamepadYesNoController::kLongPressHoldDuration ==
+        std::chrono::milliseconds{600});
+
+    const auto t0 = std::chrono::steady_clock::time_point{};
+
+    // 1. Short press Start (<0.6s) fires open_game_menu on RELEASE, not press.
+    {
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.handle_button(GamepadButton::start, true, false, t0));
+        OL_CHECK(pad.take_special_actions().empty());
+        const auto rem = pad.time_until_hold_complete(t0 + std::chrono::milliseconds{250});
+        OL_CHECK(rem.has_value() && *rem == std::chrono::milliseconds{350});
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{599}));
+        const auto specials = pad.take_special_actions();
+        OL_CHECK(specials.size() == 1U &&
+            specials[0] == GamepadSpecialAction::open_game_menu);
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{1000}));
+        OL_CHECK(pad.take_special_actions().empty());
+    }
+
+    // 2. Long press Start (>=0.6s) fires open_settings_menu; release does NOT open menu or close settings.
+    {
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.handle_button(GamepadButton::start, true, false, t0));
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{599}));
+        OL_CHECK(pad.take_special_actions().empty());
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{600}));
+        auto specials = pad.take_special_actions();
+        OL_CHECK(specials.size() == 1U &&
+            specials[0] == GamepadSpecialAction::open_settings_menu);
+        pad.set_settings_menu_open(true);
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{1200}));
+        OL_CHECK(pad.take_special_actions().empty());
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{1300}));
+        OL_CHECK(pad.take_special_actions().empty());
+
+        // Fresh short press Start inside settings closes settings; long press does nothing.
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, true, false, t0 + std::chrono::milliseconds{1400}));
+        OL_CHECK(pad.take_special_actions().empty());
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{1600}));
+        specials = pad.take_special_actions();
+        OL_CHECK(specials.size() == 1U &&
+            specials[0] == GamepadSpecialAction::close_settings_menu);
+
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, true, false, t0 + std::chrono::milliseconds{1700}));
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{2400}));
+        OL_CHECK(pad.take_special_actions().empty());
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{2500}));
+        OL_CHECK(pad.take_special_actions().empty());
+
+        // B inside settings still emits escape.
+        pad.set_walking_cancel_suppressed(false);
+        const auto b_down = pad.handle_button(
+            GamepadButton::east, true, false, t0 + std::chrono::milliseconds{2600});
+        OL_CHECK(b_down.size() == 1U && b_down[0].key == HostKey::escape);
+    }
+
+    // 3. Long press Start released right at 600ms before poll_hold still triggers open_settings_menu.
+    {
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.handle_button(GamepadButton::start, true, false, t0));
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{600}));
+        const auto specials = pad.take_special_actions();
+        OL_CHECK(specials.size() == 1U &&
+            specials[0] == GamepadSpecialAction::open_settings_menu);
+    }
+
+    // 4. Start & Select held simultaneously: first to reach 600ms wins; the other is cancelled.
+    {
+        // Start first (t=0), Select second (t=200) -> only Start fires.
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.handle_button(GamepadButton::start, true, false, t0));
+        static_cast<void>(pad.handle_button(
+            GamepadButton::back, true, false, t0 + std::chrono::milliseconds{200}));
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{600}));
+        auto specials = pad.take_special_actions();
+        OL_CHECK(specials.size() == 1U &&
+            specials[0] == GamepadSpecialAction::open_settings_menu);
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{1200}));
+        OL_CHECK(pad.take_special_actions().empty());
+        static_cast<void>(pad.handle_button(
+            GamepadButton::back, false, false, t0 + std::chrono::milliseconds{1250}));
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{1260}));
+        OL_CHECK(pad.take_special_actions().empty());
+    }
+    {
+        // Select first (t=0), Start second (t=200) -> only Select fires; releasing Start does not open menu.
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.handle_button(GamepadButton::back, true, false, t0));
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, true, false, t0 + std::chrono::milliseconds{200}));
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{600}));
+        auto specials = pad.take_special_actions();
+        OL_CHECK(specials.size() == 1U &&
+            specials[0] == GamepadSpecialAction::open_cheat_menu);
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{1200}));
+        OL_CHECK(pad.take_special_actions().empty());
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{1210}));
+        static_cast<void>(pad.handle_button(
+            GamepadButton::back, false, false, t0 + std::chrono::milliseconds{1220}));
+        OL_CHECK(pad.take_special_actions().empty());
+    }
+    {
+        // Same timestamp: first pressed (Start) wins, Select cancelled.
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.handle_button(GamepadButton::start, true, false, t0));
+        static_cast<void>(pad.handle_button(GamepadButton::back, true, false, t0));
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{600}));
+        const auto specials = pad.take_special_actions();
+        OL_CHECK(specials.size() == 1U &&
+            specials[0] == GamepadSpecialAction::open_settings_menu);
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{1000}));
+        OL_CHECK(pad.take_special_actions().empty());
+    }
+    {
+        // Same timestamp: first pressed (Select) wins, Start cancelled.
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.handle_button(GamepadButton::back, true, false, t0));
+        static_cast<void>(pad.handle_button(GamepadButton::start, true, false, t0));
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{600}));
+        const auto specials = pad.take_special_actions();
+        OL_CHECK(specials.size() == 1U &&
+            specials[0] == GamepadSpecialAction::open_cheat_menu);
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{700}));
+        OL_CHECK(pad.take_special_actions().empty());
+    }
+
+    // 5. Entering disallowed state while holding Start cancels and requires fresh press.
+    {
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.handle_button(GamepadButton::start, true, false, t0));
+        pad.set_start_allowed(false);
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{800}));
+        OL_CHECK(pad.take_special_actions().empty());
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{900}));
+        OL_CHECK(pad.take_special_actions().empty());
+
+        // Pressing while disallowed does nothing even after becoming allowed.
+        pad.set_start_allowed(false);
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, true, false, t0 + std::chrono::milliseconds{1000}));
+        pad.set_start_allowed(true);
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{1800}));
+        OL_CHECK(pad.take_special_actions().empty());
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{1900}));
+        OL_CHECK(pad.take_special_actions().empty());
+    }
+
+    // 6. Walking cancel suppression blocks gamepad B (respecting swap_ab).
+    {
+        GamepadYesNoController pad;
+        pad.set_walking_cancel_suppressed(true);
+        OL_CHECK(pad.handle_button(GamepadButton::east, true, false, t0).empty());
+        OL_CHECK(pad.handle_button(
+            GamepadButton::east, false, false, t0 + std::chrono::milliseconds{50}).empty());
+        // A still works as enter.
+        const auto a_down = pad.handle_button(
+            GamepadButton::south, true, false, t0 + std::chrono::milliseconds{60});
+        OL_CHECK(a_down.size() == 1U && a_down[0].key == HostKey::enter);
+        static_cast<void>(pad.handle_button(
+            GamepadButton::south, false, false, t0 + std::chrono::milliseconds{70}));
+        // With swap_ab, south is cancel (suppressed) and east is confirm (enter).
+        pad.set_swap_ab(true);
+        OL_CHECK(pad.handle_button(
+            GamepadButton::south, true, false, t0 + std::chrono::milliseconds{80}).empty());
+        static_cast<void>(pad.handle_button(
+            GamepadButton::south, false, false, t0 + std::chrono::milliseconds{90}));
+        const auto e_down = pad.handle_button(
+            GamepadButton::east, true, false, t0 + std::chrono::milliseconds{100});
+        OL_CHECK(e_down.size() == 1U && e_down[0].key == HostKey::enter);
+        static_cast<void>(pad.handle_button(
+            GamepadButton::east, false, false, t0 + std::chrono::milliseconds{110}));
+        // Leaving walking restores cancel -> escape.
+        pad.set_walking_cancel_suppressed(false);
+        const auto b_down = pad.handle_button(
+            GamepadButton::south, true, false, t0 + std::chrono::milliseconds{120});
+        OL_CHECK(b_down.size() == 1U && b_down[0].key == HostKey::escape);
+    }
+
+    // 7. Y/N mode ignores Start short/long press.
+    {
+        GamepadYesNoController pad;
+        pad.set_start_allowed(true);
+        pad.sync_prompt_mode(YesNoPromptMode::standard, t0);
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, true, false, t0 + std::chrono::milliseconds{400}));
+        static_cast<void>(pad.poll_hold(t0 + std::chrono::milliseconds{1200}));
+        static_cast<void>(pad.handle_button(
+            GamepadButton::start, false, false, t0 + std::chrono::milliseconds{1300}));
+        OL_CHECK(pad.take_special_actions().empty());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -983,5 +1211,6 @@ int main() {
     test_prompt_text_and_rendering(data_root);
     test_attributes_baberuth_gamepad_and_keyboard(data_root);
     test_cheat_menu_select_open_close_and_swap_ab();
+    test_start_short_long_arbitration_and_walking_cancel();
     return openlegend::test::failures == 0 ? 0 : 1;
 }

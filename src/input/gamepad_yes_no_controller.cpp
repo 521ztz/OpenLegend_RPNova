@@ -54,7 +54,7 @@ compat::HostKey GamepadYesNoController::normal_key_for_button(
         if (button == confirm_button()) {
             return compat::HostKey::enter;
         }
-        return compat::HostKey::escape;
+        return walking_cancel_suppressed_ ? compat::HostKey::unknown : compat::HostKey::escape;
     default:
         return compat::HostKey::unknown;
     }
@@ -89,6 +89,34 @@ void GamepadYesNoController::set_cheat_menu_open(const bool open) noexcept {
     }
 }
 
+void GamepadYesNoController::set_settings_menu_open(const bool open) noexcept {
+    if (settings_menu_open_ == open) {
+        return;
+    }
+    settings_menu_open_ = open;
+    start_hold_active_ = false;
+    start_close_pending_ = false;
+    const auto start_bit = button_bit(compat::GamepadButton::start);
+    if ((held_buttons_mask_ & start_bit) != 0U) {
+        require_release_mask_ |= start_bit;
+    }
+}
+
+void GamepadYesNoController::set_start_allowed(const bool allowed) noexcept {
+    if (start_allowed_ == allowed) {
+        return;
+    }
+    start_allowed_ = allowed;
+    if (!allowed) {
+        start_hold_active_ = false;
+        start_close_pending_ = false;
+        const auto start_bit = button_bit(compat::GamepadButton::start);
+        if ((held_buttons_mask_ & start_bit) != 0U) {
+            require_release_mask_ |= start_bit;
+        }
+    }
+}
+
 void GamepadYesNoController::sync_prompt_mode(
     const YesNoPromptMode mode,
     const std::chrono::steady_clock::time_point now) noexcept {
@@ -100,6 +128,8 @@ void GamepadYesNoController::sync_prompt_mode(
     require_release_mask_ = held_buttons_mask_;
     delete_hold_active_ = false;
     select_hold_active_ = false;
+    start_hold_active_ = false;
+    start_close_pending_ = false;
 }
 
 std::vector<GamepadSpecialAction> GamepadYesNoController::take_special_actions() {
@@ -143,6 +173,50 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
         if (button == compat::GamepadButton::back) {
             select_hold_active_ = false;
         }
+        if (button == compat::GamepadButton::start) {
+            if (start_close_pending_) {
+                start_close_pending_ = false;
+                if (mode_ == YesNoPromptMode::none && settings_menu_open_ &&
+                    (now - start_hold_started_at_ < kLongPressHoldDuration)) {
+                    special_actions_.push_back(GamepadSpecialAction::close_settings_menu);
+                }
+            } else if (start_hold_active_) {
+                start_hold_active_ = false;
+                if (mode_ == YesNoPromptMode::none && start_allowed_ &&
+                    !settings_menu_open_) {
+                    const auto start_elapsed = now - start_hold_started_at_;
+                    if (start_elapsed < kLongPressHoldDuration) {
+                        special_actions_.push_back(GamepadSpecialAction::open_game_menu);
+                    } else {
+                        const auto back_bit = button_bit(compat::GamepadButton::back);
+                        const bool select_ready =
+                            !cheat_menu_open_ && select_hold_active_ &&
+                            (held_buttons_mask_ & back_bit) != 0U &&
+                            (now - select_hold_started_at_ >= kLongPressHoldDuration);
+                        const bool select_earlier =
+                            select_ready &&
+                            (select_hold_started_at_ < start_hold_started_at_ ||
+                             (select_hold_started_at_ == start_hold_started_at_ &&
+                              select_hold_order_ < start_hold_order_));
+                        if (select_earlier) {
+                            select_hold_active_ = false;
+                            require_release_mask_ |= back_bit;
+                            special_actions_.push_back(
+                                GamepadSpecialAction::open_cheat_menu);
+                        } else {
+                            if (select_hold_active_) {
+                                select_hold_active_ = false;
+                                if ((held_buttons_mask_ & back_bit) != 0U) {
+                                    require_release_mask_ |= back_bit;
+                                }
+                            }
+                            special_actions_.push_back(
+                                GamepadSpecialAction::open_settings_menu);
+                        }
+                    }
+                }
+            }
+        }
         if (const auto tracked = active_normal_keys_[index];
             tracked != compat::HostKey::unknown) {
             active_normal_keys_[index] = compat::HostKey::unknown;
@@ -174,7 +248,16 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
         }
         if (button == compat::GamepadButton::start) {
             if (!was_held && (require_release_mask_ & bit) == 0U) {
-                special_actions_.push_back(GamepadSpecialAction::open_settings_menu);
+                if (!start_allowed_) {
+                    require_release_mask_ |= bit;
+                } else if (settings_menu_open_) {
+                    start_close_pending_ = true;
+                    start_hold_started_at_ = now;
+                } else {
+                    start_hold_active_ = true;
+                    start_hold_started_at_ = now;
+                    start_hold_order_ = ++hold_sequence_;
+                }
             }
             return actions;
         }
@@ -187,6 +270,7 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
                 } else {
                     select_hold_active_ = true;
                     select_hold_started_at_ = now;
+                    select_hold_order_ = ++hold_sequence_;
                 }
             }
             return actions;
@@ -254,14 +338,56 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
 std::vector<GamepadKeyAction> GamepadYesNoController::poll_hold(
     const std::chrono::steady_clock::time_point now) {
     std::vector<GamepadKeyAction> actions;
-    if (mode_ == YesNoPromptMode::none && !cheat_menu_open_ && select_hold_active_) {
+    if (mode_ == YesNoPromptMode::none) {
+        const auto start_bit = button_bit(compat::GamepadButton::start);
         const auto back_bit = button_bit(compat::GamepadButton::back);
-        if ((held_buttons_mask_ & back_bit) == 0U) {
+        if (start_close_pending_) {
+            if ((held_buttons_mask_ & start_bit) == 0U) {
+                start_close_pending_ = false;
+            } else if (now - start_hold_started_at_ >= kLongPressHoldDuration) {
+                start_close_pending_ = false;
+                require_release_mask_ |= start_bit;
+            }
+        }
+        if (start_hold_active_ && ((held_buttons_mask_ & start_bit) == 0U ||
+                                   !start_allowed_ || settings_menu_open_)) {
+            start_hold_active_ = false;
+        }
+        if (select_hold_active_ && ((held_buttons_mask_ & back_bit) == 0U ||
+                                    cheat_menu_open_)) {
             select_hold_active_ = false;
-        } else if (now - select_hold_started_at_ >= kSelectHoldDuration) {
-            select_hold_active_ = false;
-            require_release_mask_ |= back_bit;
-            special_actions_.push_back(GamepadSpecialAction::open_cheat_menu);
+        }
+        const bool start_ready = start_hold_active_ &&
+            (now - start_hold_started_at_ >= kLongPressHoldDuration);
+        const bool select_ready = select_hold_active_ &&
+            (now - select_hold_started_at_ >= kLongPressHoldDuration);
+        if (start_ready || select_ready) {
+            const bool pick_start = start_ready &&
+                (!select_ready ||
+                 start_hold_started_at_ < select_hold_started_at_ ||
+                 (start_hold_started_at_ == select_hold_started_at_ &&
+                  start_hold_order_ < select_hold_order_));
+            if (pick_start) {
+                start_hold_active_ = false;
+                require_release_mask_ |= start_bit;
+                if (select_hold_active_) {
+                    select_hold_active_ = false;
+                    if ((held_buttons_mask_ & back_bit) != 0U) {
+                        require_release_mask_ |= back_bit;
+                    }
+                }
+                special_actions_.push_back(GamepadSpecialAction::open_settings_menu);
+            } else {
+                select_hold_active_ = false;
+                require_release_mask_ |= back_bit;
+                if (start_hold_active_) {
+                    start_hold_active_ = false;
+                    if ((held_buttons_mask_ & start_bit) != 0U) {
+                        require_release_mask_ |= start_bit;
+                    }
+                }
+                special_actions_.push_back(GamepadSpecialAction::open_cheat_menu);
+            }
         }
     }
     if (mode_ != YesNoPromptMode::delete_confirmation || !delete_hold_active_) {
@@ -299,7 +425,11 @@ std::optional<std::chrono::nanoseconds> GamepadYesNoController::time_until_hold_
         consider(delete_hold_started_at_, kDeleteConfirmHoldDuration);
     }
     if (mode_ == YesNoPromptMode::none && !cheat_menu_open_ && select_hold_active_) {
-        consider(select_hold_started_at_, kSelectHoldDuration);
+        consider(select_hold_started_at_, kLongPressHoldDuration);
+    }
+    if (mode_ == YesNoPromptMode::none && start_allowed_ && !settings_menu_open_ &&
+        start_hold_active_) {
+        consider(start_hold_started_at_, kLongPressHoldDuration);
     }
     return soonest;
 }
@@ -311,6 +441,9 @@ void GamepadYesNoController::reset() noexcept {
     paging_repeat_enabled_ = true;
     minimap_open_ = false;
     cheat_menu_open_ = false;
+    settings_menu_open_ = false;
+    start_allowed_ = true;
+    walking_cancel_suppressed_ = false;
     dpad_8way_walking_ = false;
     mode_ = YesNoPromptMode::none;
     prompt_started_at_ = {};
@@ -325,6 +458,12 @@ void GamepadYesNoController::reset() noexcept {
     delete_hold_started_at_ = {};
     select_hold_active_ = false;
     select_hold_started_at_ = {};
+    select_hold_order_ = 0U;
+    start_hold_active_ = false;
+    start_close_pending_ = false;
+    start_hold_started_at_ = {};
+    start_hold_order_ = 0U;
+    hold_sequence_ = 0U;
     special_actions_.clear();
 }
 

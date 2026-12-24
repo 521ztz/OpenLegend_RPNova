@@ -349,6 +349,8 @@ public:
 
     NODISCARD bool gamepad_walking_context() const noexcept;
 
+    NODISCARD bool gamepad_cancel_suppressed_in_walking() const noexcept;
+
     NODISCARD bool gamepad_paging_active() const noexcept;
 
     NODISCARD bool battle_item_selection_active() const noexcept;
@@ -406,7 +408,15 @@ public:
 
     NODISCARD bool can_open_settings_menu() const noexcept;
 
+    bool open_settings_menu();
+
+    bool close_settings_menu_action();
+
     bool toggle_settings_menu();
+
+    NODISCARD bool can_open_game_menu_from_start() const noexcept;
+
+    bool open_game_menu_from_start();
 
     NODISCARD bool can_open_cheat_menu() const noexcept;
 
