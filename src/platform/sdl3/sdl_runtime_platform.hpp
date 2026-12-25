@@ -84,6 +84,10 @@ public:
 
     NODISCARD std::pair<std::int16_t, std::int16_t> left_stick_raw() const noexcept;
 
+    NODISCARD std::int16_t left_trigger_raw() const noexcept;
+
+    NODISCARD bool is_raw_l2_button_down() const noexcept;
+
     NODISCARD bool poll_event(compat::HostEvent& event) override;
 
     NODISCARD bool synchronize_name_text_input(

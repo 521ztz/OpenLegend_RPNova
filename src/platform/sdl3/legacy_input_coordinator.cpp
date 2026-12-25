@@ -397,34 +397,47 @@ void LegacyInputCoordinator::process_host_events(
                 std::to_string(static_cast<int>(game_.view())) +
                 " handled=" + (game_.handle_system_back() ? "true" : "false"));
         } else if (event.type == compat::HostEventType::gamepad_disconnected) {
-            left_stick_x_ = 0.0f;
-            left_stick_y_ = 0.0f;
-            dpad_left_ = false;
-            dpad_right_ = false;
-            dpad_up_ = false;
-            dpad_down_ = false;
-            dpad_8way_active_ = false;
-            release_stick_menu_key(key_repeat, input_now);
-            const auto dpad_releases = gamepad_yes_no_.release_active_dpad_keys();
-            dispatch_gamepad_actions(dpad_releases, key_repeat, input_now, frame_tick);
-            isometric_move_.reset();
-            gamepad_yes_no_.reset();
+            speed_boost_.clear();
+            if (!platform.has_gamepad()) {
+                left_stick_x_ = 0.0f;
+                left_stick_y_ = 0.0f;
+                dpad_left_ = false;
+                dpad_right_ = false;
+                dpad_up_ = false;
+                dpad_down_ = false;
+                dpad_8way_active_ = false;
+                release_stick_menu_key(key_repeat, input_now);
+                const auto dpad_releases = gamepad_yes_no_.release_active_dpad_keys();
+                dispatch_gamepad_actions(dpad_releases, key_repeat, input_now, frame_tick);
+                isometric_move_.reset();
+                gamepad_yes_no_.reset();
+            } else {
+                resync_speed_boost(platform);
+            }
+        } else if (event.type == compat::HostEventType::gamepad_l2_button) {
+            speed_boost_.update_button(event.l2_button_pressed);
         } else if (event.type == compat::HostEventType::gamepad_axis) {
-            const float normalized = std::clamp(
-                static_cast<float>(event.axis_value) / 32767.0f, -1.0f, 1.0f);
-            if (event.gamepad_axis == compat::GamepadAxis::left_x) {
-                raw_left_stick_x_ = event.axis_value;
-                left_stick_x_ = normalized;
-            } else if (event.gamepad_axis == compat::GamepadAxis::left_y) {
-                raw_left_stick_y_ = event.axis_value;
-                left_stick_y_ = normalized;
+            if (event.gamepad_axis == compat::GamepadAxis::left_trigger) {
+                speed_boost_.update_axis(event.axis_value);
+            } else if (event.gamepad_axis == compat::GamepadAxis::right_trigger) {
+                // R2 is intentionally unused.
+            } else {
+                const float normalized = std::clamp(
+                    static_cast<float>(event.axis_value) / 32767.0f, -1.0f, 1.0f);
+                if (event.gamepad_axis == compat::GamepadAxis::left_x) {
+                    raw_left_stick_x_ = event.axis_value;
+                    left_stick_x_ = normalized;
+                } else if (event.gamepad_axis == compat::GamepadAxis::left_y) {
+                    raw_left_stick_y_ = event.axis_value;
+                    left_stick_y_ = normalized;
+                }
+                if (std::hypot(left_stick_x_, left_stick_y_) >=
+                    input::IsometricMoveController::kEnterDeadzone) {
+                    using_gamepad_ = true;
+                    game_.set_gamepad_prompt_mode(true, gamepad_yes_no_.swap_ab());
+                }
+                sync_stick_input(key_repeat, input_now, frame_tick);
             }
-            if (std::hypot(left_stick_x_, left_stick_y_) >=
-                input::IsometricMoveController::kEnterDeadzone) {
-                using_gamepad_ = true;
-                game_.set_gamepad_prompt_mode(true, gamepad_yes_no_.swap_ab());
-            }
-            sync_stick_input(key_repeat, input_now, frame_tick);
         } else if (event.source == compat::HostInputSource::gamepad &&
                    (event.type == compat::HostEventType::key_down ||
                     event.type == compat::HostEventType::key_up)) {
@@ -934,6 +947,31 @@ void LegacyInputCoordinator::dispatch_key_down(
         }
     }
     keyboard_.clear_last_key();
+}
+
+void LegacyInputCoordinator::resync_speed_boost(
+    const SdlRuntimePlatform& platform) noexcept {
+    if (!platform.has_gamepad()) {
+        speed_boost_.clear();
+        return;
+    }
+    speed_boost_.resync_from_hardware(
+        platform.left_trigger_raw(), platform.is_raw_l2_button_down());
+}
+
+void LegacyInputCoordinator::sync_speed_boost(
+    const SdlRuntimePlatform& platform) noexcept {
+    if (!platform.has_gamepad()) {
+        speed_boost_.clear();
+        return;
+    }
+    speed_boost_.update_axis(platform.left_trigger_raw());
+    speed_boost_.update_button(platform.is_raw_l2_button_down());
+}
+
+std::uint32_t LegacyInputCoordinator::effective_speed_multiplier() const noexcept {
+    return speed_boost_.effective_multiplier(
+        game_.allows_speed_boost(), game_.gamepad_settings().speed_multiplier);
 }
 
 }  // namespace openlegend::platform::sdl3

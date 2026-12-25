@@ -418,6 +418,35 @@ NODISCARD bool is_yes_no_key(const std::uint8_t translated_key) noexcept {
     return translated_key == input::legacy_key::yes || translated_key == input::legacy_key::no;
 }
 
+NODISCARD constexpr bool scene_step_allows_speed_boost(
+    const scene::SceneStepKind kind) noexcept {
+    switch (kind) {
+    case scene::SceneStepKind::stay:
+    case scene::SceneStepKind::moved:
+    case scene::SceneStepKind::scripted_move:
+    case scene::SceneStepKind::camera_pan:
+    case scene::SceneStepKind::present:
+    case scene::SceneStepKind::fade_from_black:
+    case scene::SceneStepKind::fade_to_black:
+    case scene::SceneStepKind::scene_title:
+    case scene::SceneStepKind::battle:
+    case scene::SceneStepKind::return_world:
+        return true;
+    case scene::SceneStepKind::dialogue:
+    case scene::SceneStepKind::notice:
+    case scene::SceneStepKind::question:
+    case scene::SceneStepKind::wait_key:
+    case scene::SceneStepKind::load_menu:
+    case scene::SceneStepKind::death_menu:
+    case scene::SceneStepKind::load_slot:
+    case scene::SceneStepKind::shop:
+    case scene::SceneStepKind::open_ui:
+    case scene::SceneStepKind::quit:
+        return false;
+    }
+    return false;
+}
+
 NODISCARD std::string_view scene_step_name(const scene::SceneStepKind kind) noexcept {
     switch (kind) {
     case scene::SceneStepKind::stay: return "stay";
@@ -2851,6 +2880,55 @@ bool LegacyGameRuntime::uses_fade_frame_clock() const noexcept {
         scene_effect_kind_ == SceneEffectKind::fade_from_black ||
         (view_ == LegacyGameView::battle && battle_session_ != nullptr &&
          battle_session_->phase() == battle::BattleSessionPhase::initial_fade);
+}
+
+bool LegacyGameRuntime::allows_speed_boost() const noexcept {
+    if (world_minimap_open_ ||
+        awaiting_yes_no() ||
+        death_menu_accepts_input() ||
+        scene_death_menu_active_ ||
+        pending_io_ != PendingIo::none ||
+        title_startup_phase_ != TitleStartupPhase::none ||
+        pending_title_result_.has_value()) {
+        return false;
+    }
+    switch (view_) {
+    case LegacyGameView::title:
+    case LegacyGameView::name_entry:
+    case LegacyGameView::attributes:
+    case LegacyGameView::game_menu:
+    case LegacyGameView::settings:
+    case LegacyGameView::cheat_menu:
+    case LegacyGameView::exit_confirm:
+    case LegacyGameView::error:
+    case LegacyGameView::exited:
+        return false;
+    case LegacyGameView::world:
+        if (world_menu_event_phase_ == WorldMenuEventPhase::running &&
+            world_menu_event_session_ != nullptr) {
+            return scene_step_allows_speed_boost(
+                world_menu_event_session_->pending().kind);
+        }
+        return world_session_ != nullptr;
+    case LegacyGameView::scene:
+        if (scene_session_ == nullptr) {
+            return false;
+        }
+        if (scene_effect_kind_ == SceneEffectKind::fade_to_black ||
+            scene_effect_kind_ == SceneEffectKind::fade_from_black) {
+            return true;
+        }
+        return scene_step_allows_speed_boost(scene_session_->pending().kind);
+    case LegacyGameView::battle:
+        if (battle_session_ == nullptr) {
+            return false;
+        }
+        if (battle_transition_phase_ != BattleTransitionPhase::none) {
+            return true;
+        }
+        return battle_session_->allows_speed_boost();
+    }
+    return false;
 }
 
 RgbaFadeOverlay LegacyGameRuntime::rgba_fade_overlay() const noexcept {

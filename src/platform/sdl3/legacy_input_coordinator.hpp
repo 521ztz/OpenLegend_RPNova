@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "openlegend/attributes.hpp"
@@ -11,6 +12,7 @@
 #include "openlegend/input/isometric_move_controller.hpp"
 #include "openlegend/input/key_repeat.hpp"
 #include "openlegend/input/legacy_keyboard.hpp"
+#include "openlegend/input/speed_boost_controller.hpp"
 
 namespace openlegend::app {
 class LegacyGameRuntime;
@@ -70,6 +72,18 @@ public:
         std::chrono::steady_clock::time_point now) const noexcept;
 
     NODISCARD bool waits_for_menu_input() const noexcept;
+
+    void clear_speed_boost() noexcept { speed_boost_.clear(); }
+
+    void resync_speed_boost(const SdlRuntimePlatform& platform) noexcept;
+
+    void sync_speed_boost(const SdlRuntimePlatform& platform) noexcept;
+
+    NODISCARD std::uint32_t effective_speed_multiplier() const noexcept;
+
+    NODISCARD std::string_view speed_boost_source_name() const noexcept {
+        return speed_boost_.active_source_name();
+    }
 
 private:
     void synchronize();
@@ -137,6 +151,7 @@ private:
     input::LegacyKeyboard keyboard_;
     input::GamepadYesNoController gamepad_yes_no_;
     input::IsometricMoveController isometric_move_;
+    input::SpeedBoostController speed_boost_;
     bool using_gamepad_{};
     bool stick_diagnostics_enabled_{false};
     std::int16_t raw_left_stick_x_{};

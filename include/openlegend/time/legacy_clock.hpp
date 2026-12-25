@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <limits>
 
 #include "openlegend/attributes.hpp"
 
@@ -27,20 +28,72 @@ public:
     virtual void idle() noexcept = 0;
 };
 
+class ScaledGameClock {
+public:
+    static constexpr std::uint32_t kMinMultiplier = 1U;
+    static constexpr std::uint32_t kMaxMultiplier = 4U;
+
+    explicit ScaledGameClock(
+        std::chrono::steady_clock::time_point initial_time =
+            std::chrono::steady_clock::now()) noexcept;
+
+    void advance_to(std::chrono::steady_clock::time_point now) noexcept;
+
+    void set_multiplier(
+        std::uint32_t multiplier,
+        std::chrono::steady_clock::time_point now) noexcept;
+
+    void pause(std::chrono::steady_clock::time_point now) noexcept;
+
+    void resume(std::chrono::steady_clock::time_point now) noexcept;
+
+    NODISCARD std::chrono::nanoseconds elapsed() const noexcept {
+        return game_elapsed_;
+    }
+
+    NODISCARD std::chrono::nanoseconds elapsed_at(
+        std::chrono::steady_clock::time_point now) const noexcept;
+
+    NODISCARD std::chrono::nanoseconds real_time_for_game_duration(
+        std::chrono::nanoseconds game_duration) const noexcept;
+
+    NODISCARD std::uint32_t multiplier() const noexcept { return multiplier_; }
+
+    NODISCARD bool paused() const noexcept { return paused_; }
+
+private:
+    std::chrono::steady_clock::time_point last_real_time_;
+    std::chrono::nanoseconds game_elapsed_{};
+    std::uint32_t multiplier_{kMinMultiplier};
+    bool paused_{};
+};
+
 class SteadyBiosTickSource final : public TickSource {
 public:
     SteadyBiosTickSource() noexcept;
 
+    explicit SteadyBiosTickSource(const ScaledGameClock& clock) noexcept;
+
     NODISCARD std::uint32_t tick() const noexcept override;
 
+    NODISCARD std::uint32_t tick_at(
+        std::chrono::steady_clock::time_point now) const noexcept;
+
     NODISCARD std::chrono::nanoseconds time_until_next_tick() const noexcept;
+
+    NODISCARD std::chrono::nanoseconds time_until_next_tick_at(
+        std::chrono::steady_clock::time_point now) const noexcept;
 
     void idle() noexcept override;
 
 private:
+    NODISCARD std::chrono::nanoseconds elapsed_at(
+        std::chrono::steady_clock::time_point now) const noexcept;
+
     NODISCARD std::chrono::steady_clock::time_point next_tick_deadline() const noexcept;
 
     std::chrono::steady_clock::time_point origin_;
+    const ScaledGameClock* clock_{};
 };
 
 class SteadyFadeFrameSource final : public TickSource {
@@ -49,13 +102,29 @@ public:
 
     explicit SteadyFadeFrameSource(std::chrono::nanoseconds frame_period) noexcept;
 
+    explicit SteadyFadeFrameSource(const ScaledGameClock& clock) noexcept;
+
+    SteadyFadeFrameSource(
+        const ScaledGameClock& clock,
+        std::chrono::nanoseconds frame_period) noexcept;
+
     NODISCARD std::uint32_t tick() const noexcept override;
+
+    NODISCARD std::uint32_t tick_at(
+        std::chrono::steady_clock::time_point now) const noexcept;
+
+    NODISCARD std::chrono::nanoseconds time_until_next_tick_at(
+        std::chrono::steady_clock::time_point now) const noexcept;
 
     void idle() noexcept override;
 
 private:
+    NODISCARD std::chrono::nanoseconds elapsed_at(
+        std::chrono::steady_clock::time_point now) const noexcept;
+
     std::chrono::steady_clock::time_point origin_;
     std::chrono::nanoseconds frame_period_;
+    const ScaledGameClock* clock_{};
 };
 
 NODISCARD std::int32_t legacy_delay_tick_count(std::int32_t argument) noexcept;

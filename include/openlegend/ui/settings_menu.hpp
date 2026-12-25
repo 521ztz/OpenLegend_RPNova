@@ -13,6 +13,7 @@ enum class SettingsMenuItem : std::uint8_t {
     wall_slide,
     dpad_mode,
     swap_ab,
+    speed_multiplier,
     count,
 };
 

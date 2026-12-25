@@ -16,6 +16,7 @@ enum class HostEventType {
     key_down,
     key_up,
     gamepad_axis,
+    gamepad_l2_button,
     gamepad_disconnected,
     text_editing,
     text_input,
@@ -173,6 +174,7 @@ struct HostEvent {
     GamepadButton gamepad_button{GamepadButton::none};
     GamepadAxis gamepad_axis{GamepadAxis::none};
     std::int16_t axis_value{};
+    bool l2_button_pressed{};
 };
 
 class RuntimePlatform {

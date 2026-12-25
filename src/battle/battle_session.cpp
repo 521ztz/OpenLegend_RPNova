@@ -276,6 +276,71 @@ std::size_t BattleSession::player_status_party_count() const noexcept {
     return player_status_.has_value() ? player_status_->party_count : 0U;
 }
 
+bool BattleSession::allows_speed_boost() const noexcept {
+    switch (phase_) {
+    case BattleSessionPhase::party_selection:
+    case BattleSessionPhase::player_action_initial_present:
+    case BattleSessionPhase::player_action_return_present:
+    case BattleSessionPhase::player_action:
+    case BattleSessionPhase::player_action_selected:
+    case BattleSessionPhase::player_magic_selection:
+    case BattleSessionPhase::player_attack_direction:
+    case BattleSessionPhase::player_item_selection:
+    case BattleSessionPhase::player_item_context_present:
+    case BattleSessionPhase::player_item_effect_present:
+    case BattleSessionPhase::player_item_effect_wait:
+    case BattleSessionPhase::player_status_selection:
+    case BattleSessionPhase::player_status_page_present:
+    case BattleSessionPhase::player_status_page_wait:
+    case BattleSessionPhase::player_movement_select:
+    case BattleSessionPhase::player_targeting_select:
+    case BattleSessionPhase::battle_outcome:
+    case BattleSessionPhase::battle_outcome_wait:
+    case BattleSessionPhase::post_battle_message_present:
+    case BattleSessionPhase::post_battle_message_wait:
+    case BattleSessionPhase::complete:
+        return false;
+    case BattleSessionPhase::initial_fade_to_black:
+    case BattleSessionPhase::initial_present:
+    case BattleSessionPhase::initial_fade:
+    case BattleSessionPhase::round_start:
+    case BattleSessionPhase::actor_present:
+    case BattleSessionPhase::round_wait:
+    case BattleSessionPhase::player_movement_step_present:
+    case BattleSessionPhase::player_movement_wait:
+    case BattleSessionPhase::player_effect_prelude_present:
+    case BattleSessionPhase::player_effect_prelude_wait:
+    case BattleSessionPhase::player_magic_frame_present:
+    case BattleSessionPhase::player_magic_wait:
+    case BattleSessionPhase::player_damage_frame_present:
+    case BattleSessionPhase::player_damage_wait:
+    case BattleSessionPhase::player_attack_commit_present:
+    case BattleSessionPhase::player_attack_commit_wait:
+    case BattleSessionPhase::player_attack_level_present:
+    case BattleSessionPhase::player_attack_level_wait:
+    case BattleSessionPhase::automatic_present:
+    case BattleSessionPhase::ai_action:
+    case BattleSessionPhase::ai_prelude_present:
+    case BattleSessionPhase::ai_wait:
+    case BattleSessionPhase::ai_item_effect_present:
+    case BattleSessionPhase::ai_item_post_effect_wait:
+    case BattleSessionPhase::ai_effect_prelude_present:
+    case BattleSessionPhase::ai_effect_prelude_wait:
+    case BattleSessionPhase::ai_magic_frame_present:
+    case BattleSessionPhase::ai_magic_wait:
+    case BattleSessionPhase::ai_damage_frame_present:
+    case BattleSessionPhase::ai_damage_wait:
+    case BattleSessionPhase::ai_attack_commit_present:
+    case BattleSessionPhase::ai_attack_commit_wait:
+    case BattleSessionPhase::ai_attack_level_present:
+    case BattleSessionPhase::ai_attack_level_wait:
+    case BattleSessionPhase::ai_movement_step_present:
+    case BattleSessionPhase::ai_movement_wait:
+        return true;
+    }
+    return false;
+}
+
 bool BattleSession::player_status_page_active() const noexcept {
     return (phase_ == BattleSessionPhase::player_status_page_present ||
             phase_ == BattleSessionPhase::player_status_page_wait) &&

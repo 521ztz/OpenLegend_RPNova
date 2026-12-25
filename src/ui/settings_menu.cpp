@@ -20,6 +20,8 @@ bool SettingsMenuController::item_locked(const SettingsMenuItem item) const noex
         return locks_.dpad_mode;
     case SettingsMenuItem::swap_ab:
         return locks_.swap_ab;
+    case SettingsMenuItem::speed_multiplier:
+        return locks_.speed_multiplier;
     case SettingsMenuItem::count:
         return false;
     }
@@ -81,6 +83,23 @@ SettingsMenuCommand SettingsMenuController::handle_key(
         case SettingsMenuItem::swap_ab:
             values_.swap_ab = !values_.swap_ab;
             break;
+        case SettingsMenuItem::speed_multiplier: {
+            auto current = values_.speed_multiplier;
+            if (current < input::kMinSpeedMultiplier ||
+                current > input::kMaxSpeedMultiplier) {
+                current = input::kDefaultSpeedMultiplier;
+            }
+            if (translated_key == input::legacy_key::left) {
+                values_.speed_multiplier = current == input::kMinSpeedMultiplier
+                    ? input::kMaxSpeedMultiplier
+                    : static_cast<std::uint8_t>(current - 1U);
+            } else {
+                values_.speed_multiplier = current == input::kMaxSpeedMultiplier
+                    ? input::kMinSpeedMultiplier
+                    : static_cast<std::uint8_t>(current + 1U);
+            }
+            break;
+        }
         case SettingsMenuItem::count:
             return SettingsMenuCommand::none;
         }

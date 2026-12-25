@@ -378,10 +378,13 @@ void log_resolved_configuration(
                 : "legacy_4way"} +
         " swap_ab=" +
         std::string{configuration.gamepad.values.swap_ab ? "true" : "false"} +
+        " speed_multiplier=" +
+        std::to_string(static_cast<int>(configuration.gamepad.values.speed_multiplier)) +
         " locks=" +
         std::to_string(static_cast<int>(configuration.gamepad.locks.wall_slide)) + "," +
         std::to_string(static_cast<int>(configuration.gamepad.locks.dpad_mode)) + "," +
-        std::to_string(static_cast<int>(configuration.gamepad.locks.swap_ab)));
+        std::to_string(static_cast<int>(configuration.gamepad.locks.swap_ab)) + "," +
+        std::to_string(static_cast<int>(configuration.gamepad.locks.speed_multiplier)));
 }
 
 void save_window_state(

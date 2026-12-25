@@ -328,15 +328,50 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
             settings.menu_repeat_delay,
             settings.menu_repeat_interval};
         FramePresenter frame_presenter;
-        timing::SteadyBiosTickSource tick_source;
+        timing::ScaledGameClock game_clock{std::chrono::steady_clock::now()};
+        timing::SteadyBiosTickSource tick_source{game_clock};
         timing::SteadyFadeFrameSource fade_frame_source{
-            settings.fade_frame_delay};
+            game_clock, settings.fade_frame_delay};
         FadeTiming fade_timing;
-        auto previous_motion_time = std::chrono::steady_clock::now();
-        auto motion_frame_deadline = previous_motion_time;
-        auto weather_frame_deadline = previous_motion_time;
-        auto previous_weather_presentation_time = previous_motion_time;
+        auto previous_motion_game_time = game_clock.elapsed();
+        auto motion_frame_deadline = std::chrono::steady_clock::now();
+        auto weather_frame_deadline = motion_frame_deadline;
+        auto previous_weather_game_time = game_clock.elapsed();
         std::uint64_t timed_motion_sequence = 0U;
+        std::uint32_t active_speed_multiplier = 1U;
+        const auto update_speed_multiplier =
+            [&](const std::chrono::steady_clock::time_point now) {
+                input_coordinator.sync_speed_boost(platform);
+                const auto next_multiplier =
+                    input_coordinator.effective_speed_multiplier();
+                if (next_multiplier == active_speed_multiplier) {
+                    return;
+                }
+                const auto previous_multiplier = active_speed_multiplier;
+                game_clock.set_multiplier(next_multiplier, now);
+                active_speed_multiplier = next_multiplier;
+                if (previous_multiplier == 1U && next_multiplier > 1U) {
+                    diagnostics::log_info(
+                        "speed boost started multiplier=" +
+                        std::to_string(next_multiplier) +
+                        " view=" + std::string{game_view_name(game.view())} +
+                        " source=" +
+                        std::string{input_coordinator.speed_boost_source_name()});
+                } else if (previous_multiplier > 1U && next_multiplier == 1U) {
+                    diagnostics::log_info(
+                        "speed boost stopped previous_multiplier=" +
+                        std::to_string(previous_multiplier) +
+                        " view=" + std::string{game_view_name(game.view())});
+                } else {
+                    diagnostics::log_info(
+                        "speed boost changed multiplier=" +
+                        std::to_string(previous_multiplier) + "->" +
+                        std::to_string(next_multiplier) +
+                        " view=" + std::string{game_view_name(game.view())} +
+                        " source=" +
+                        std::string{input_coordinator.speed_boost_source_name()});
+                }
+            };
         std::uint64_t observed_weather_revision = game.weather_revision();
         std::uint64_t observed_weather_position_revision =
             game.weather_position_revision();
@@ -355,6 +390,19 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
         while (running) {
             if (platform.suspended()) {
                 if (!audio_paused) {
+                    const auto pause_now = std::chrono::steady_clock::now();
+                    game_clock.pause(pause_now);
+                    input_coordinator.clear_speed_boost();
+                    if (active_speed_multiplier > 1U) {
+                        const auto previous_multiplier = active_speed_multiplier;
+                        game_clock.set_multiplier(1U, pause_now);
+                        active_speed_multiplier = 1U;
+                        diagnostics::log_info(
+                            "speed boost stopped previous_multiplier=" +
+                            std::to_string(previous_multiplier) +
+                            " view=" + std::string{game_view_name(game.view())} +
+                            " reason=backgrounded");
+                    }
                     audio_device.pause();
                     audio_paused = true;
                     diagnostics::log_info("app backgrounded; audio paused");
@@ -368,43 +416,51 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
                 continue;
             }
             if (audio_paused) {
+                const auto resume_now = std::chrono::steady_clock::now();
+                game_clock.resume(resume_now);
+                input_coordinator.resync_speed_boost(platform);
                 audio_device.resume();
                 audio_paused = false;
-                previous_motion_time = std::chrono::steady_clock::now();
-                previous_weather_presentation_time = previous_motion_time;
+                previous_motion_game_time = game_clock.elapsed();
+                previous_weather_game_time = game_clock.elapsed();
                 diagnostics::log_info("app foregrounded; audio resumed");
+                update_speed_multiplier(resume_now);
             }
             const bool measure_fade_iteration = fade_timing.active;
             const auto motion_time = std::chrono::steady_clock::now();
+            const auto motion_game_time = game_clock.elapsed_at(motion_time);
             const auto active_motion_sequence = game.motion_sequence();
             const bool motion_active_at_frame_start =
                 active_motion_sequence != 0U;
             if (active_motion_sequence == 0U) {
-                previous_motion_time = motion_time;
+                previous_motion_game_time = motion_game_time;
                 timed_motion_sequence = 0U;
             } else if (active_motion_sequence != timed_motion_sequence) {
-                previous_motion_time = motion_time;
+                previous_motion_game_time = motion_game_time;
                 timed_motion_sequence = active_motion_sequence;
             } else {
-                game.advance_motion(motion_time - previous_motion_time);
-                previous_motion_time = std::chrono::steady_clock::now();
+                game.advance_motion(motion_game_time - previous_motion_game_time);
+                previous_motion_game_time =
+                    game_clock.elapsed_at(std::chrono::steady_clock::now());
                 timed_motion_sequence = game.motion_sequence();
             }
             const auto motion_finished_at = std::chrono::steady_clock::now();
             if (measure_fade_iteration) {
                 fade_timing.motion_time += motion_finished_at - motion_time;
             }
-            const auto frame_tick = tick_source.tick();
-            const auto fade_frame_tick = fade_frame_source.tick();
             const auto input_now = std::chrono::steady_clock::now();
+            const auto pre_input_tick = tick_source.tick_at(input_now);
             key_repeat.begin_frame();
             input_coordinator.synchronize_repeat_context(
                 key_repeat, input_now);
             input_coordinator.process_host_events(
-                platform, key_repeat, frame_tick, running);
-            input_coordinator.dispatch_repeats(key_repeat, frame_tick);
+                platform, key_repeat, pre_input_tick, running);
+            input_coordinator.dispatch_repeats(key_repeat, pre_input_tick);
             input_coordinator.apply_game_input(platform, key_repeat);
             const auto input_finished_at = std::chrono::steady_clock::now();
+            update_speed_multiplier(input_finished_at);
+            const auto frame_tick = tick_source.tick_at(input_finished_at);
+            const auto fade_frame_tick = fade_frame_source.tick_at(input_finished_at);
             if (measure_fade_iteration) {
                 fade_timing.input_time += input_finished_at - motion_finished_at;
             }
@@ -429,7 +485,8 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
             const auto motion_sequence = game.motion_sequence();
             if (motion_active && motion_sequence != timed_motion_sequence) {
                 timed_motion_sequence = motion_sequence;
-                previous_motion_time = std::chrono::steady_clock::now();
+                previous_motion_game_time =
+                    game_clock.elapsed_at(std::chrono::steady_clock::now());
             }
             const auto logic_finished_at = std::chrono::steady_clock::now();
             if (measure_fade_iteration) {
@@ -462,6 +519,7 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
             const auto weather_position_revision =
                 game.weather_position_revision();
             const auto presentation_time = std::chrono::steady_clock::now();
+            const auto weather_game_time = game_clock.elapsed_at(presentation_time);
             const auto revision_delta =
                 weather_revision - observed_weather_revision;
             const auto position_revision_delta =
@@ -477,8 +535,7 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
                 weather_subpixel_numerator = 0;
             } else {
                 const auto elapsed = std::clamp(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        presentation_time - previous_weather_presentation_time),
+                    weather_game_time - previous_weather_game_time,
                     std::chrono::nanoseconds::zero(),
                     timing::kBiosTickDuration);
                 const auto duration_count = timing::kBiosTickDuration.count();
@@ -529,7 +586,7 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
             }
             observed_weather_revision = weather_revision;
             observed_weather_position_revision = weather_position_revision;
-            previous_weather_presentation_time = presentation_time;
+            previous_weather_game_time = weather_game_time;
             const bool fade_frame = game.uses_fade_frame_clock();
             if (!settings.smoke_test) {
                 if (fade_frame && !fade_timing.active) {
@@ -540,6 +597,7 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
                 }
             }
             input_coordinator.after_advance(key_repeat);
+            update_speed_multiplier(std::chrono::steady_clock::now());
             dispatch_audio_commands(game, audio_worker);
             report_audio_errors(audio_worker);
             const auto prepare_finished_at = std::chrono::steady_clock::now();
@@ -612,12 +670,13 @@ LegacyRuntimeLoopResult run_legacy_runtime_loop(
                 if (endpoint_continued ||
                     (presented_tick_finished && motion_completed_this_frame)) {
                     const auto resumed_at = std::chrono::steady_clock::now();
+                    const auto resumed_game_time = game_clock.elapsed_at(resumed_at);
                     if (endpoint_continued ||
                         game.resume_motion_after_endpoint_presented(
-                            resumed_at - motion_time)) {
+                            resumed_game_time - motion_game_time)) {
                         motion_active = true;
                         timed_motion_sequence = game.motion_sequence();
-                        previous_motion_time = resumed_at;
+                        previous_motion_game_time = resumed_game_time;
                         motion_frame_deadline =
                             resumed_at + settings.motion_frame_interval;
                         if (motion_vsync_available &&

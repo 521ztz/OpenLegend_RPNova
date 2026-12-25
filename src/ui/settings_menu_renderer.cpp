@@ -68,6 +68,8 @@ NODISCARD std::u8string_view item_label(const SettingsMenuItem item) noexcept {
         return settings_strings::dpad_mode_label;
     case SettingsMenuItem::swap_ab:
         return settings_strings::swap_ab_label;
+    case SettingsMenuItem::speed_multiplier:
+        return settings_strings::speed_multiplier_label;
     case SettingsMenuItem::count:
         return {};
     }
@@ -95,6 +97,13 @@ NODISCARD std::u8string item_value_text(
             menu.values().swap_ab
                 ? settings_strings::value_on
                 : settings_strings::value_off};
+    case SettingsMenuItem::speed_multiplier:
+        switch (menu.values().speed_multiplier) {
+        case 2U: return std::u8string{settings_strings::speed_2x};
+        case 4U: return std::u8string{settings_strings::speed_4x};
+        case 3U:
+        default: return std::u8string{settings_strings::speed_3x};
+        }
     case SettingsMenuItem::count:
         return {};
     }
@@ -202,14 +211,15 @@ bool SettingsMenuRenderer::render(
     const int label_x = box_x + pad_x + scale(12);
     const int value_x = box_x + scale(92);
     const int value_available_width = std::max(1, box_x + box_width - pad_x - value_x);
-    const int first_row_y = box_y + scale(34);
-    const int row_step = scale(23);
+    const int first_row_y = box_y + scale(31);
+    const int row_step = scale(21);
     const auto row_metrics = ui_renderer.font_metrics(framebuffer, kRowFont);
-    constexpr std::array<SettingsMenuItem, 4U> kItems{
+    constexpr std::array<SettingsMenuItem, 5U> kItems{
         SettingsMenuItem::display_resolution,
         SettingsMenuItem::wall_slide,
         SettingsMenuItem::dpad_mode,
         SettingsMenuItem::swap_ab,
+        SettingsMenuItem::speed_multiplier,
     };
 
     for (std::size_t index = 0U; index < kItems.size(); ++index) {
@@ -285,7 +295,7 @@ bool SettingsMenuRenderer::render(
         if (!ui_renderer.draw_text_utf8(
                 framebuffer,
                 box_x + pad_x,
-                box_y + scale(132),
+                box_y + scale(140),
                 notice,
                 text_colors::severe_injury,
                 palette,

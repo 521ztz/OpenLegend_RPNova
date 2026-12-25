@@ -735,6 +735,8 @@ NODISCARD input::GamepadSettingsLocks gamepad_locks_from_user_document(
         gamepad->get(GamepadConfigurationLoadResult::dpad_mode_toml_key) != nullptr;
     locks.swap_ab =
         gamepad->get(GamepadConfigurationLoadResult::swap_ab_toml_key) != nullptr;
+    locks.speed_multiplier =
+        gamepad->get(GamepadConfigurationLoadResult::speed_multiplier_toml_key) != nullptr;
     return locks;
 }
 
@@ -784,6 +786,18 @@ NODISCARD GamepadConfigurationLoadResult gamepad_configuration_from_document(
             return result;
         }
         result.values.swap_ab = value->get();
+    }
+    if (const toml::node* speed_node =
+            gamepad->get(GamepadConfigurationLoadResult::speed_multiplier_toml_key);
+        speed_node != nullptr) {
+        const auto* value = speed_node->as_integer();
+        if (value == nullptr ||
+            value->get() < static_cast<std::int64_t>(input::kMinSpeedMultiplier) ||
+            value->get() > static_cast<std::int64_t>(input::kMaxSpeedMultiplier)) {
+            result.status = GamepadConfigurationStatus::invalid_speed_multiplier;
+            return result;
+        }
+        result.values.speed_multiplier = static_cast<std::uint8_t>(value->get());
     }
     result.loaded_from_file = true;
     return result;
@@ -1131,7 +1145,7 @@ bool save_gamepad_configuration(
         detail = configuration_path.string() + ": " + loaded.detail;
         return false;
     }
-    if (locks.wall_slide && locks.dpad_mode && locks.swap_ab) {
+    if (locks.wall_slide && locks.dpad_mode && locks.swap_ab && locks.speed_multiplier) {
         return true;
     }
     const auto previous = loaded.values;
@@ -1151,6 +1165,14 @@ bool save_gamepad_configuration(
         gamepad.insert_or_assign(
             GamepadConfigurationLoadResult::swap_ab_toml_key,
             settings.swap_ab);
+    }
+    if (!locks.speed_multiplier) {
+        gamepad.insert_or_assign(
+            GamepadConfigurationLoadResult::speed_multiplier_toml_key,
+            static_cast<std::int64_t>(std::clamp<std::uint8_t>(
+                settings.speed_multiplier,
+                input::kMinSpeedMultiplier,
+                input::kMaxSpeedMultiplier)));
     }
     return write_program_configuration(configuration_path, previous, loaded.values, detail);
 }
@@ -1496,6 +1518,8 @@ std::string_view gamepad_configuration_status_message(
         return "[gamepad] dpad_mode must be legacy_4way or isometric_8way";
     case GamepadConfigurationStatus::invalid_swap_ab:
         return "[gamepad] swap_ab must be a boolean";
+    case GamepadConfigurationStatus::invalid_speed_multiplier:
+        return "[gamepad] speed_multiplier must be an integer from 2 to 4";
     }
     return "unknown gamepad configuration status";
 }

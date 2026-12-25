@@ -193,6 +193,34 @@ NODISCARD SDL_GamepadButton sdl_button_from_gamepad(
     }
 }
 
+inline constexpr int kAndroidRawL2JoystickButton = 15;
+
+NODISCARD bool is_joystick_button_bound_on_gamepad(
+    SDL_Gamepad* const gamepad,
+    const int joystick_button) noexcept {
+    if (gamepad == nullptr || joystick_button < 0) {
+        return false;
+    }
+    int count = 0;
+    SDL_GamepadBinding** bindings = SDL_GetGamepadBindings(gamepad, &count);
+    if (bindings == nullptr) {
+        return false;
+    }
+    bool bound = false;
+    for (int i = 0; i < count; ++i) {
+        const SDL_GamepadBinding* binding = bindings[i];
+        if (binding != nullptr &&
+            binding->input_type == SDL_GAMEPAD_BINDTYPE_BUTTON &&
+            binding->input.button == joystick_button &&
+            binding->output_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {
+            bound = true;
+            break;
+        }
+    }
+    SDL_free(bindings);
+    return bound;
+}
+
 }  // namespace
 
 SdlRuntimePlatform::SdlRuntimePlatform(
@@ -565,6 +593,33 @@ std::pair<std::int16_t, std::int16_t> SdlRuntimePlatform::left_stick_raw() const
     return {best_x, best_y};
 }
 
+std::int16_t SdlRuntimePlatform::left_trigger_raw() const noexcept {
+    std::int16_t max_value = 0;
+    for (SDL_Gamepad* gamepad : gamepads_) {
+        const auto value = static_cast<std::int16_t>(
+            SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
+        if (value > max_value) {
+            max_value = value;
+        }
+    }
+    return max_value;
+}
+
+bool SdlRuntimePlatform::is_raw_l2_button_down() const noexcept {
+    for (SDL_Gamepad* gamepad : gamepads_) {
+        SDL_Joystick* joystick = SDL_GetGamepadJoystick(gamepad);
+        if (joystick == nullptr ||
+            SDL_GetNumJoystickButtons(joystick) <= kAndroidRawL2JoystickButton ||
+            is_joystick_button_bound_on_gamepad(gamepad, kAndroidRawL2JoystickButton)) {
+            continue;
+        }
+        if (SDL_GetJoystickButton(joystick, kAndroidRawL2JoystickButton)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
     int pending_back = g_pending_system_back.load(std::memory_order_acquire);
     while (pending_back > 0) {
@@ -598,10 +653,8 @@ bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
         add_gamepad(sdl_event.gdevice.which);
     } else if (sdl_event.type == SDL_EVENT_GAMEPAD_REMOVED) {
         remove_gamepad(sdl_event.gdevice.which);
-        if (!has_gamepad()) {
-            event.type = compat::HostEventType::gamepad_disconnected;
-            event.source = compat::HostInputSource::gamepad;
-        }
+        event.type = compat::HostEventType::gamepad_disconnected;
+        event.source = compat::HostInputSource::gamepad;
     } else if (sdl_event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
         const auto axis = gamepad_axis_from_sdl(sdl_event.gaxis.axis);
         if (axis != compat::GamepadAxis::none) {
@@ -609,6 +662,21 @@ bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
             event.source = compat::HostInputSource::gamepad;
             event.gamepad_axis = axis;
             event.axis_value = sdl_event.gaxis.value;
+        }
+    } else if (sdl_event.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN ||
+               sdl_event.type == SDL_EVENT_JOYSTICK_BUTTON_UP) {
+        if (sdl_event.jbutton.button == kAndroidRawL2JoystickButton) {
+            for (SDL_Gamepad* gamepad : gamepads_) {
+                if (SDL_GetGamepadID(gamepad) == sdl_event.jbutton.which &&
+                    !is_joystick_button_bound_on_gamepad(
+                        gamepad, kAndroidRawL2JoystickButton)) {
+                    event.type = compat::HostEventType::gamepad_l2_button;
+                    event.source = compat::HostInputSource::gamepad;
+                    event.l2_button_pressed =
+                        sdl_event.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN;
+                    break;
+                }
+            }
         }
     } else if (sdl_event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
                sdl_event.type == SDL_EVENT_GAMEPAD_BUTTON_UP) {

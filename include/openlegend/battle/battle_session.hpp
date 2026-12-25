@@ -251,6 +251,8 @@ public:
 
     NODISCARD BattleSessionPhase phase() const noexcept { return phase_; }
 
+    NODISCARD bool allows_speed_boost() const noexcept;
+
     NODISCARD std::int16_t battle_id() const noexcept { return data_.battle_id(); }
 
     NODISCARD bool grants_experience() const noexcept { return grants_experience_; }

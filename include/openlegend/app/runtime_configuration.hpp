@@ -290,6 +290,7 @@ enum class GamepadConfigurationStatus {
     invalid_wall_slide,
     invalid_dpad_mode,
     invalid_swap_ab,
+    invalid_speed_multiplier,
 };
 
 struct GamepadConfigurationLoadResult {
@@ -297,10 +298,12 @@ struct GamepadConfigurationLoadResult {
     static constexpr std::string_view wall_slide_toml_key = "wall_slide";
     static constexpr std::string_view dpad_mode_toml_key = "dpad_mode";
     static constexpr std::string_view swap_ab_toml_key = "swap_ab";
-    static constexpr std::array<std::string_view, 3U> toml_field_order{
+    static constexpr std::string_view speed_multiplier_toml_key = "speed_multiplier";
+    static constexpr std::array<std::string_view, 4U> toml_field_order{
         wall_slide_toml_key,
         dpad_mode_toml_key,
         swap_ab_toml_key,
+        speed_multiplier_toml_key,
     };
 
     GamepadConfigurationStatus status{GamepadConfigurationStatus::ready};

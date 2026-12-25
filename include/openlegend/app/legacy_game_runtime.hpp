@@ -301,6 +301,8 @@ public:
 
     NODISCARD bool uses_fade_frame_clock() const noexcept;
 
+    NODISCARD bool allows_speed_boost() const noexcept;
+
     NODISCARD RgbaFadeOverlay rgba_fade_overlay() const noexcept;
 
     void set_battle_confirmation_state(bool active) noexcept;
