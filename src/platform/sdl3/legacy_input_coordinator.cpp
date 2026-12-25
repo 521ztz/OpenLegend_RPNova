@@ -341,12 +341,19 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
                 std::string{game_.dismiss_name_text_input() ? "true" : "false"});
             break;
         case input::GamepadSpecialAction::backspace_or_cancel_name_entry: {
-            const bool ime_composing =
-                game_.wants_text_input() && platform != nullptr && platform->is_ime_composing();
-            const auto result = game_.handle_gamepad_name_entry_b(ime_composing);
+            const auto ime_kind =
+                (game_.wants_text_input() && platform != nullptr)
+                    ? platform->query_ime_composition_kind()
+                    : ImeCompositionKind::none;
+            const bool blocking_composing =
+                ime_kind == ImeCompositionKind::blocking_composing;
+            const bool finish_latin =
+                ime_kind == ImeCompositionKind::latin_composing;
+            const auto result = game_.handle_gamepad_name_entry_b(blocking_composing);
             if (result == app::NameEntryBResult::erased_character &&
                 game_.wants_text_input() && platform != nullptr) {
-                platform->sync_name_text_input_committed_text(game_.name_utf8());
+                platform->sync_name_text_input_committed_text(
+                    game_.name_utf8(), finish_latin);
             }
             const std::string_view outcome = [&]() {
                 switch (result) {
@@ -359,19 +366,40 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
                 }
                 return "noop";
             }();
+            const std::string_view kind_name = [&]() {
+                switch (ime_kind) {
+                case ImeCompositionKind::none: return "none";
+                case ImeCompositionKind::latin_composing: return "latin_composing";
+                case ImeCompositionKind::blocking_composing: return "blocking_composing";
+                }
+                return "none";
+            }();
             diagnostics::log_info(
                 "name_entry gamepad_b outcome=" + std::string{outcome} +
-                " ime_composing=" + std::string{ime_composing ? "true" : "false"} +
+                " ime_kind=" + std::string{kind_name} +
                 " name_bytes=" + std::to_string(game_.name_input_cursor_bytes()));
             break;
         }
         case input::GamepadSpecialAction::confirm_name_entry: {
-            const bool ime_composing = platform != nullptr && platform->is_ime_composing();
-            const bool accepted = game_.confirm_name_entry(ime_composing);
+            const auto ime_kind =
+                (game_.wants_text_input() && platform != nullptr)
+                    ? platform->query_ime_composition_kind()
+                    : ImeCompositionKind::none;
+            const bool blocking_composing =
+                ime_kind == ImeCompositionKind::blocking_composing;
+            const bool accepted = game_.confirm_name_entry(blocking_composing);
+            const std::string_view kind_name = [&]() {
+                switch (ime_kind) {
+                case ImeCompositionKind::none: return "none";
+                case ImeCompositionKind::latin_composing: return "latin_composing";
+                case ImeCompositionKind::blocking_composing: return "blocking_composing";
+                }
+                return "none";
+            }();
             diagnostics::log_info(
                 "name_entry start confirm accepted=" +
                 std::string{accepted ? "true" : "false"} +
-                " ime_composing=" + std::string{ime_composing ? "true" : "false"});
+                " ime_kind=" + std::string{kind_name});
             break;
         }
         case input::GamepadSpecialAction::return_to_name_entry:

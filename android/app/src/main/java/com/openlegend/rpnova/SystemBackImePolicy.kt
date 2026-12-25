@@ -23,6 +23,17 @@ enum class ImeVisibilityEvent {
     HIDDEN,
 }
 
+enum class ImeLanguageKind {
+    LATIN_ALPHABET,
+    CJK_OR_UNKNOWN,
+}
+
+enum class ImeCompositionState(val code: Int) {
+    NONE(0),
+    LATIN_COMPOSING(1),
+    BLOCKING_COMPOSING(2),
+}
+
 enum class PreImeBackAction {
     PASS_THROUGH,
     DISMISS_IME,
@@ -91,6 +102,67 @@ class ImeVisibilityTracker {
 }
 
 object SystemBackImePolicy {
+    const val ANDROID_INPUT_TYPE_CLASS_TEXT = 0x00000001
+    const val ANDROID_INPUT_TYPE_TEXT_VARIATION_NORMAL = 0x00000000
+    const val ANDROID_INPUT_TYPE_TEXT_FLAG_CAP_SENTENCES = 0x00004000
+    const val ANDROID_INPUT_TYPE_TEXT_FLAG_AUTO_CORRECT = 0x00008000
+    const val ANDROID_INPUT_TYPE_TEXT_FLAG_AUTO_COMPLETE = 0x00010000
+    const val ANDROID_INPUT_TYPE_TEXT_FLAG_MULTI_LINE = 0x00020000
+    const val ANDROID_INPUT_TYPE_TEXT_FLAG_NO_SUGGESTIONS = 0x00080000
+    const val SDL_DEFAULT_ANDROID_INPUT_TYPE =
+        ANDROID_INPUT_TYPE_CLASS_TEXT or
+            ANDROID_INPUT_TYPE_TEXT_VARIATION_NORMAL or
+            ANDROID_INPUT_TYPE_TEXT_FLAG_CAP_SENTENCES or
+            ANDROID_INPUT_TYPE_TEXT_FLAG_AUTO_CORRECT or
+            ANDROID_INPUT_TYPE_TEXT_FLAG_AUTO_COMPLETE or
+            ANDROID_INPUT_TYPE_TEXT_FLAG_MULTI_LINE
+
+    fun buildNameEntryInputType(sdlDefault: Int = SDL_DEFAULT_ANDROID_INPUT_TYPE): Int {
+        return (sdlDefault and
+            (ANDROID_INPUT_TYPE_TEXT_FLAG_AUTO_CORRECT or
+                ANDROID_INPUT_TYPE_TEXT_FLAG_AUTO_COMPLETE).inv()) or
+            ANDROID_INPUT_TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    }
+
+    fun classifyImeLanguage(languageTag: String?, locale: String?): ImeLanguageKind {
+        val raw = languageTag?.takeIf { it.isNotBlank() } ?: locale?.takeIf { it.isNotBlank() }
+            ?: return ImeLanguageKind.CJK_OR_UNKNOWN
+        val primary = raw.trim().lowercase().replace('_', '-').substringBefore('-')
+        return if (primary == "en" || primary == "zz") {
+            ImeLanguageKind.LATIN_ALPHABET
+        } else {
+            ImeLanguageKind.CJK_OR_UNKNOWN
+        }
+    }
+
+    fun classifyImeComposition(
+        composingStart: Int,
+        composingEnd: Int,
+        languageTag: String?,
+        locale: String?,
+    ): ImeCompositionState {
+        if (!isComposingSpanActive(composingStart, composingEnd)) {
+            return ImeCompositionState.NONE
+        }
+        return if (classifyImeLanguage(languageTag, locale) == ImeLanguageKind.LATIN_ALPHABET) {
+            ImeCompositionState.LATIN_COMPOSING
+        } else {
+            ImeCompositionState.BLOCKING_COMPOSING
+        }
+    }
+
+    fun shouldBlockStartConfirm(state: ImeCompositionState): Boolean {
+        return state == ImeCompositionState.BLOCKING_COMPOSING
+    }
+
+    fun shouldBlockGamepadBackspace(state: ImeCompositionState): Boolean {
+        return state == ImeCompositionState.BLOCKING_COMPOSING
+    }
+
+    fun shouldFinishComposingOnGamepadBackspace(state: ImeCompositionState): Boolean {
+        return state == ImeCompositionState.LATIN_COMPOSING
+    }
+
     fun isSoftKeyboardVisible(snapshot: SoftKeyboardSnapshot): Boolean {
         // API 30+ WindowInsets.Type.ime() is authoritative when attached.
         if (snapshot.imeInsetsVisible != null) {
