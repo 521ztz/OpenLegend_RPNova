@@ -3340,12 +3340,28 @@ void LegacyGameRuntime::set_name_input_method(
     const input::NameInputMethod input_method) noexcept {
     if (view_ == LegacyGameView::name_entry && name_editor_.has_value()) {
         name_editor_->set_input_method(input_method);
+        if (name_editor_->input_method() != input::NameInputMethod::modern &&
+            (name_text_input_requested_ || name_text_input_reopen_pending_ ||
+             name_text_input_awaiting_show_)) {
+            name_text_input_hide_pending_ = name_text_input_requested_;
+            name_text_input_requested_ = false;
+            name_text_input_reopen_pending_ = false;
+            name_text_input_awaiting_show_ = false;
+        }
     }
 }
 
 void LegacyGameRuntime::toggle_name_input_method() noexcept {
     if (view_ == LegacyGameView::name_entry && name_editor_.has_value()) {
         name_editor_->toggle_input_method();
+        if (name_editor_->input_method() != input::NameInputMethod::modern &&
+            (name_text_input_requested_ || name_text_input_reopen_pending_ ||
+             name_text_input_awaiting_show_)) {
+            name_text_input_hide_pending_ = name_text_input_requested_;
+            name_text_input_requested_ = false;
+            name_text_input_reopen_pending_ = false;
+            name_text_input_awaiting_show_ = false;
+        }
     }
 }
 
