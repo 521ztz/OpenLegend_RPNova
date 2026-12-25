@@ -1,19 +1,32 @@
 package com.openlegend.rpnova
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
+import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.FileOutputStream
 
+data class DocumentTreeScanResult(
+    val sourceLabel: String,
+    val resolvedPath: String?,
+    val audit: AssetAuditResult,
+)
+
 object StorageSetup {
-    const val DEFAULT_SHARED_ROOT_PATH = "/sdcard/OpenLegend"
+    const val DATA_FOLDER_NAME = "OpenLegend"
+    const val DEFAULT_SHARED_ROOT_PATH = "/sdcard/$DATA_FOLDER_NAME"
     const val EXTRA_ROOT_DIR = "com.openlegend.rpnova.ROOT_DIR"
 
     private const val PREFS_NAME = "openlegend_setup"
     private const val KEY_PREFERRED_ROOT = "preferred_root"
+    private const val KEY_PREFERRED_KIND = "preferred_kind"
     private const val MOD_ASSET_PATH = "mods/original.toml"
 
     private val DEFAULT_CONFIG_TOML = """
@@ -32,61 +45,201 @@ object StorageSetup {
         # height = 320
     """.trimIndent() + "\n"
 
-    fun sharedRoot(): File = File(DEFAULT_SHARED_ROOT_PATH)
+    fun sharedRoot(): File = File("/sdcard", DATA_FOLDER_NAME)
 
     fun appPrivateRoot(context: Context): File {
         val base = context.getExternalFilesDir(null) ?: context.filesDir
-        return File(base, "OpenLegend")
+        return File(base, DATA_FOLDER_NAME)
     }
+
+    fun supportsSdCardSelection(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     fun hasAllFilesAccess(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {
-            true
+            false
         }
     }
 
-    fun hasRequiredDosFiles(dataDir: File): Boolean {
-        if (!dataDir.isDirectory) return false
-        val names = dataDir.list()?.map { it.lowercase() }?.toSet() ?: return false
-        return names.contains("z.com") && names.contains("z.dat")
+    fun hasStoragePermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            val readOk = context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+            val writeOk = context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+            readOk && writeOk
+        }
     }
 
-    fun savePreferredRoot(context: Context, root: File) {
+    fun savedPreferredRootPath(context: Context): String? {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PREFERRED_ROOT, null)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun loadSavedLocation(context: Context): SavedLocation? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rootPath = prefs.getString(KEY_PREFERRED_ROOT, null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val kindName = prefs.getString(KEY_PREFERRED_KIND, null)
+        val kind = kindName?.let { runCatching { StorageKind.valueOf(it) }.getOrNull() }
+            ?: StoragePolicy.inferStorageKind(rootPath, appPrivateRoot(context).absolutePath)
+        return SavedLocation(rootPath = rootPath, kind = kind)
+    }
+
+    fun savePreferredLocation(context: Context, root: File, kind: StorageKind) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_PREFERRED_ROOT, root.absolutePath)
+            .putString(KEY_PREFERRED_KIND, kind.name)
             .apply()
     }
 
-    fun resolveReadyRoot(context: Context): File? {
-        val candidates = mutableListOf<File>()
-        val savedPath = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_PREFERRED_ROOT, null)
-        if (!savedPath.isNullOrBlank()) {
-            val saved = File(savedPath)
-            if (isAccessibleRoot(context, saved)) {
-                candidates.add(saved)
-            }
-        }
-        if (hasAllFilesAccess()) {
-            candidates.add(sharedRoot())
-        }
-        candidates.add(appPrivateRoot(context))
-
-        return candidates.distinctBy { it.absolutePath }
-            .firstOrNull { hasRequiredDosFiles(File(it, "data")) }
+    fun hasCompleteGameData(root: File): Boolean {
+        val dataDir = File(root, SafeDataCopier.DATA_DIR_NAME)
+        if (!dataDir.isDirectory) return false
+        val names = dataDir.list()?.toList() ?: return false
+        return GameAssetManifest.hasAllRequiredFiles(names)
     }
 
-    private fun isAccessibleRoot(context: Context, root: File): Boolean {
-        val privatePath = appPrivateRoot(context).absolutePath
-        return root.absolutePath.startsWith(privatePath) || hasAllFilesAccess()
+    fun queryMountedSdCardRoots(context: Context): List<File> {
+        if (!supportsSdCardSelection()) {
+            return emptyList()
+        }
+        val roots = mutableListOf<File>()
+        val seenNormalized = mutableSetOf<String>()
+
+        val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+        if (storageManager != null) {
+            for (volume in storageManager.storageVolumes) {
+                if (volume.isPrimary || !volume.isRemovable) continue
+                if (volume.state != Environment.MEDIA_MOUNTED) continue
+                val dir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    volume.directory
+                } else {
+                    null
+                } ?: continue
+                val candidate = File(dir, DATA_FOLDER_NAME)
+                val norm = StoragePolicy.normalizeAndroidStoragePath(candidate.absolutePath)
+                if (seenNormalized.add(norm)) {
+                    roots.add(candidate)
+                }
+            }
+        }
+
+        // Secondary fallback via getExternalFilesDirs(null) in case a ROM omits volume.directory.
+        if (roots.isEmpty()) {
+            val externalDirs = context.getExternalFilesDirs(null)
+            for (index in 1 until externalDirs.size) {
+                val extDir = externalDirs[index] ?: continue
+                val volumeRoot = extractVolumeRoot(extDir) ?: continue
+                val candidate = File(volumeRoot, DATA_FOLDER_NAME)
+                val norm = StoragePolicy.normalizeAndroidStoragePath(candidate.absolutePath)
+                if (seenNormalized.add(norm)) {
+                    roots.add(candidate)
+                }
+            }
+        }
+
+        return roots
+    }
+
+    private fun extractVolumeRoot(externalFilesDir: File): File? {
+        val marker = "/Android/data/"
+        val path = externalFilesDir.absolutePath
+        val markerIndex = path.indexOf(marker)
+        if (markerIndex <= 0) return null
+        val rootPath = path.substring(0, markerIndex)
+        return File(rootPath).takeIf { it.isDirectory && it.canRead() }
+    }
+
+    fun availableBytesFor(targetDir: File): Long {
+        var cursor: File? = targetDir
+        while (cursor != null && !cursor.exists()) {
+            cursor = cursor.parentFile
+        }
+        val probe = cursor ?: return 0L
+        return runCatching {
+            val stat = StatFs(probe.absolutePath)
+            stat.availableBytes
+        }.getOrDefault(0L)
+    }
+
+    fun latestSaveTimestampMillis(root: File): Long? {
+        val saveDirs = listOf(
+            File(root, "save"),
+            File(root, "save/autosave/current"),
+        )
+        var latest: Long? = null
+        for (dir in saveDirs) {
+            if (!dir.isDirectory) continue
+            val files = dir.listFiles() ?: continue
+            for (file in files) {
+                if (!file.isFile) continue
+                val name = file.name.lowercase()
+                val isSaveFile = name.endsWith(".grp") || name.endsWith(".toml")
+                if (!isSaveFile) continue
+                val mtime = file.lastModified()
+                if (mtime > 0L && (latest == null || mtime > latest)) {
+                    latest = mtime
+                }
+            }
+        }
+        return latest
+    }
+
+    fun buildStorageCandidate(kind: StorageKind, root: File, displayName: String): StorageCandidate {
+        return StorageCandidate(
+            kind = kind,
+            rootPath = root.absolutePath,
+            displayName = displayName,
+            availableBytes = availableBytesFor(root),
+            hasCompleteData = hasCompleteGameData(root),
+            latestSaveEpochMs = latestSaveTimestampMillis(root),
+        )
+    }
+
+    fun evaluateStartupDecision(context: Context): StartupDecision {
+        val saved = loadSavedLocation(context)
+        val internal = buildStorageCandidate(
+            kind = StorageKind.INTERNAL,
+            root = sharedRoot(),
+            displayName = "機內儲存空間",
+        )
+        val sdRoots = queryMountedSdCardRoots(context)
+        val sdCards = sdRoots.mapIndexed { index, root ->
+            val label = if (sdRoots.size == 1) "記憶卡" else "記憶卡 ${index + 1}"
+            buildStorageCandidate(
+                kind = StorageKind.SD_CARD,
+                root = root,
+                displayName = label,
+            )
+        }
+        val legacyPrivateRoot = appPrivateRoot(context)
+        val legacyPrivate = if (hasCompleteGameData(legacyPrivateRoot)) {
+            buildStorageCandidate(
+                kind = StorageKind.APP_PRIVATE,
+                root = legacyPrivateRoot,
+                displayName = "舊版 App 專用空間",
+            )
+        } else {
+            null
+        }
+        return StoragePolicy.resolveStartupDecision(
+            saved = saved,
+            internal = internal,
+            sdCards = sdCards,
+            legacyAppPrivate = legacyPrivate,
+            supportsSdCard = supportsSdCardSelection(),
+        )
     }
 
     fun bootstrapRootFiles(context: Context, root: File): Result<Unit> {
         return runCatching {
-            val dataDir = File(root, "data")
+            val dataDir = File(root, SafeDataCopier.DATA_DIR_NAME)
             val saveDir = File(root, "save")
             val logsDir = File(root, "logs")
             val modsDir = File(root, "mods")
@@ -111,67 +264,102 @@ object StorageSetup {
         }
     }
 
-    fun copyDocumentTreeToData(
-        context: Context,
-        treeUri: Uri,
-        targetDataDir: File,
-        onProgress: (copied: Int, total: Int, name: String) -> Unit,
-    ): Result<Int> {
+    fun scanDocumentTree(context: Context, treeUri: Uri): Result<DocumentTreeScanResult> {
         return runCatching {
             val pickedRoot = DocumentFile.fromTreeUri(context, treeUri)
                 ?: throw IllegalArgumentException("無法讀取所選資料夾")
 
-            val sourceDir = findDataDirectory(pickedRoot)
-                ?: throw IllegalArgumentException("資料夾內找不到 Z.COM 與 Z.DAT，請選擇原版金庸群俠傳 DOS 檔案資料夾")
+            val baseResolvedPath = resolveTreeBasePath(treeUri)
+            val candidates = mutableListOf<DirectoryScanCandidate>()
+            collectCandidates(
+                dir = pickedRoot,
+                depth = 0,
+                maxDepth = 2,
+                relativeSegments = emptyList(),
+                baseResolvedPath = baseResolvedPath,
+                out = candidates,
+            )
 
-            val files = sourceDir.listFiles().filter { it.isFile && !it.name.isNullOrBlank() }
-            if (files.isEmpty()) {
-                throw IllegalArgumentException("所選資料夾內沒有檔案")
-            }
-            if (!targetDataDir.exists() && !targetDataDir.mkdirs()) {
-                throw IllegalStateException("無法建立目標資料夾：${targetDataDir.absolutePath}")
-            }
+            val best = GameAssetManifest.selectBestSourceDirectory(candidates)
+                ?: throw IllegalArgumentException("所選資料夾內沒有可檢查的檔案")
 
-            var copied = 0
-            val total = files.size
-            for (doc in files) {
-                val fileName = doc.name ?: continue
-                onProgress(copied, total, fileName)
-                val dest = File(targetDataDir, fileName)
-                val input = context.contentResolver.openInputStream(doc.uri)
-                    ?: throw IllegalStateException("無法開啟檔案：$fileName")
-                input.use { src ->
-                    FileOutputStream(dest).use { dst ->
-                        src.copyTo(dst)
-                    }
-                }
-                copied += 1
-            }
-
-            if (!hasRequiredDosFiles(targetDataDir)) {
-                throw IllegalStateException("複製完成後仍缺少 Z.COM 或 Z.DAT")
-            }
-            copied
+            val audit = GameAssetManifest.inspectFileEntries(best.files)
+            DocumentTreeScanResult(
+                sourceLabel = best.pathLabel,
+                resolvedPath = best.resolvedPath,
+                audit = audit,
+            )
         }
     }
 
-    private fun findDataDirectory(dir: DocumentFile): DocumentFile? {
-        if (containsRequiredDosFiles(dir)) {
-            return dir
-        }
-        for (child in dir.listFiles()) {
-            if (child.isDirectory && containsRequiredDosFiles(child)) {
-                return child
+    private fun collectCandidates(
+        dir: DocumentFile,
+        depth: Int,
+        maxDepth: Int,
+        relativeSegments: List<String>,
+        baseResolvedPath: String?,
+        out: MutableList<DirectoryScanCandidate>,
+    ) {
+        val children = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+        val files = children
+            .filter { it.isFile && !it.name.isNullOrBlank() }
+            .map { doc ->
+                SourceFileInfo(
+                    id = doc.uri.toString(),
+                    name = doc.name!!,
+                    sizeBytes = doc.length(),
+                )
             }
+
+        val label = if (relativeSegments.isEmpty()) {
+            dir.name ?: "所選資料夾"
+        } else {
+            relativeSegments.joinToString("/")
         }
-        return null
+        val resolvedPath = baseResolvedPath?.let { base ->
+            if (relativeSegments.isEmpty()) base else "$base/${relativeSegments.joinToString("/")}"
+        }
+        out.add(
+            DirectoryScanCandidate(
+                depth = depth,
+                pathLabel = label,
+                resolvedPath = resolvedPath,
+                files = files,
+            ),
+        )
+
+        if (depth >= maxDepth) {
+            return
+        }
+        for (child in children) {
+            if (!child.isDirectory) continue
+            val childName = child.name ?: continue
+            collectCandidates(
+                dir = child,
+                depth = depth + 1,
+                maxDepth = maxDepth,
+                relativeSegments = relativeSegments + childName,
+                baseResolvedPath = baseResolvedPath,
+                out = out,
+            )
+        }
     }
 
-    private fun containsRequiredDosFiles(dir: DocumentFile): Boolean {
-        val names = dir.listFiles()
-            .filter { it.isFile }
-            .mapNotNull { it.name?.lowercase() }
-            .toSet()
-        return names.contains("z.com") && names.contains("z.dat")
+    private fun resolveTreeBasePath(treeUri: Uri): String? {
+        if (treeUri.authority != "com.android.externalstorage.documents") {
+            return null
+        }
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return null
+        val colon = docId.indexOf(':')
+        if (colon < 0) return null
+        val volume = docId.substring(0, colon)
+        val relPath = docId.substring(colon + 1).trim('/')
+        val rootPrefix = if (volume.equals("primary", ignoreCase = true)) {
+            "/storage/emulated/0"
+        } else {
+            "/storage/$volume"
+        }
+        return if (relPath.isEmpty()) rootPrefix else "$rootPrefix/$relPath"
     }
 }

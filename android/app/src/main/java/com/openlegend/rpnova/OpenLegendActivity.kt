@@ -372,10 +372,11 @@ class OpenLegendActivity : SDLActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val rootDir = intent.getStringExtra(StorageSetup.EXTRA_ROOT_DIR)
             ?.takeIf { it.isNotBlank() }
-            ?: StorageSetup.DEFAULT_SHARED_ROOT_PATH
+            ?: StorageSetup.savedPreferredRootPath(this)
+            ?: StorageSetup.sharedRoot().absolutePath
         Os.setenv("OPENLEGEND_ANDROID_ROOT", rootDir, true)
 
-        val buildInfo = "${BuildConfig.GIT_COMMIT} ${BuildConfig.BUILD_TIME}"
+        val buildInfo = "${BuildConfig.VERSION_NAME} ${BuildConfig.GIT_COMMIT} ${BuildConfig.BUILD_TIME}"
         Log.i("OpenLegend", "APK build version=$buildInfo")
         Os.setenv("OPENLEGEND_BUILD_INFO", buildInfo, true)
 

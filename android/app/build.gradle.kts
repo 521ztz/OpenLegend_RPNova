@@ -1,5 +1,8 @@
+import java.io.File
+import java.io.FileInputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Properties
 
 fun gitShortHash(repoDir: java.io.File): String {
     return try {
@@ -26,6 +29,27 @@ val buildGitCommit: String = gitShortHash(rootProject.projectDir.parentFile)
 val buildTimestamp: String = LocalDateTime.now()
     .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
 
+val releaseSigningDir = rootProject.projectDir.parentFile.parentFile.resolve("signing")
+val releaseSigningPropsFile = releaseSigningDir.resolve("signing.properties")
+val releaseSigningProps = Properties().apply {
+    if (releaseSigningPropsFile.isFile) {
+        FileInputStream(releaseSigningPropsFile).use { load(it) }
+    }
+}
+val releaseStoreFileName = releaseSigningProps.getProperty("storeFile")?.trim().orEmpty()
+val releaseStoreFile: File? = if (releaseStoreFileName.isNotEmpty()) {
+    val candidate = File(releaseStoreFileName)
+    if (candidate.isAbsolute) candidate else releaseSigningDir.resolve(candidate)
+} else {
+    null
+}
+val hasReleaseSigning = releaseSigningPropsFile.isFile &&
+    releaseStoreFile != null &&
+    releaseStoreFile.isFile &&
+    !releaseSigningProps.getProperty("keyAlias").isNullOrBlank() &&
+    !releaseSigningProps.getProperty("storePassword").isNullOrBlank() &&
+    !releaseSigningProps.getProperty("keyPassword").isNullOrBlank()
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -40,8 +64,8 @@ android {
         applicationId = "com.openlegend.rpnova"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-p1"
+        versionCode = 10000
+        versionName = "1.0.0"
         buildConfigField("String", "GIT_COMMIT", "\"$buildGitCommit\"")
         buildConfigField("String", "BUILD_TIME", "\"$buildTimestamp\"")
 
@@ -70,12 +94,27 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseSigningProps.getProperty("storePassword")
+                keyAlias = releaseSigningProps.getProperty("keyAlias")
+                keyPassword = releaseSigningProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             isDebuggable = true
         }
         release {
+            isDebuggable = false
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
