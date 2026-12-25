@@ -155,7 +155,8 @@ BasicUiRenderer::BasicUiRenderer(const resource::DataRoot& data_root)
 bool BasicUiRenderer::render_name_entry(
     const TitleMenuRenderer& title,
     const NewGameNameEditor& editor,
-    render::IndexedFramebuffer& framebuffer) {
+    render::IndexedFramebuffer& framebuffer,
+    const bool show_soft_keyboard_hint) {
     if (!valid() || !title.render_background(framebuffer) ||
         !framebuffer.fill_rectangle(
             0, 140, 320U, 60U, palette_colors::menu_background)) {
@@ -259,6 +260,13 @@ bool BasicUiRenderer::render_name_entry(
                 text::Big5TextView{*label})) {
             return false;
         }
+    }
+    if (show_soft_keyboard_hint && modern_input && !editor.accepted()) {
+        const auto hint =
+            yes_no_prompt_style_ == text::YesNoPromptStyle::gamepad_ba
+                ? kNameKeyboardHintBa
+                : kNameKeyboardHintAb;
+        return draw_text_utf8(framebuffer, 96, 180, hint, text_colors::candidate);
     }
     return !editor.no_candidates() ||
         draw_text_utf8(framebuffer, 240, 161, kNoNameCandidates, text_colors::notice);

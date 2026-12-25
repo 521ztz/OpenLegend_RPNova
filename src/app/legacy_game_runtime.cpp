@@ -3339,13 +3339,27 @@ void LegacyGameRuntime::handle_text_editing(
 void LegacyGameRuntime::set_name_input_method(
     const input::NameInputMethod input_method) noexcept {
     if (view_ == LegacyGameView::name_entry && name_editor_.has_value()) {
+        const auto previous = name_editor_->input_method();
         name_editor_->set_input_method(input_method);
+        if (input_method == input::NameInputMethod::modern &&
+            previous != input::NameInputMethod::modern) {
+            name_text_input_requested_ = true;
+            name_text_input_reopen_pending_ = true;
+            name_text_input_awaiting_show_ = true;
+        }
     }
 }
 
 void LegacyGameRuntime::toggle_name_input_method() noexcept {
     if (view_ == LegacyGameView::name_entry && name_editor_.has_value()) {
+        const auto previous = name_editor_->input_method();
         name_editor_->toggle_input_method();
+        if (name_editor_->input_method() == input::NameInputMethod::modern &&
+            previous != input::NameInputMethod::modern) {
+            name_text_input_requested_ = true;
+            name_text_input_reopen_pending_ = true;
+            name_text_input_awaiting_show_ = true;
+        }
     }
 }
 
@@ -3359,7 +3373,81 @@ input::NameInputMethod LegacyGameRuntime::name_input_method() const noexcept {
 bool LegacyGameRuntime::wants_text_input() const noexcept {
     return view_ == LegacyGameView::name_entry && name_editor_.has_value() &&
         name_editor_->input_method() == input::NameInputMethod::modern &&
-        !name_editor_->accepted();
+        !name_editor_->accepted() &&
+        name_text_input_requested_;
+}
+
+bool LegacyGameRuntime::name_entry_modern_active() const noexcept {
+    return view_ == LegacyGameView::name_entry && name_editor_.has_value() &&
+        name_editor_->input_method() == input::NameInputMethod::modern &&
+        !name_editor_->accepted() &&
+        !translated_key_input_blocked();
+}
+
+bool LegacyGameRuntime::name_entry_empty() const noexcept {
+    return !name_editor_.has_value() || name_editor_->name().empty();
+}
+
+bool LegacyGameRuntime::name_text_input_hidden() const noexcept {
+    return name_entry_modern_active() && !name_text_input_requested_;
+}
+
+bool LegacyGameRuntime::request_name_text_input() noexcept {
+    if (!name_entry_modern_active()) {
+        return false;
+    }
+    name_text_input_requested_ = true;
+    name_text_input_reopen_pending_ = true;
+    name_text_input_awaiting_show_ = true;
+    return true;
+}
+
+void LegacyGameRuntime::notify_name_text_input_shown() noexcept {
+    name_text_input_awaiting_show_ = false;
+    if (name_entry_modern_active()) {
+        name_text_input_requested_ = true;
+    }
+}
+
+void LegacyGameRuntime::notify_name_text_input_hidden(
+    const bool explicit_user_dismiss) noexcept {
+    // Ignore stale SDL_EVENT_SCREEN_KEYBOARD_HIDDEN emitted while a reopen is in flight.
+    if (!explicit_user_dismiss && name_text_input_awaiting_show_) {
+        return;
+    }
+    name_text_input_requested_ = false;
+    name_text_input_reopen_pending_ = false;
+    name_text_input_awaiting_show_ = false;
+    if (view_ == LegacyGameView::name_entry && name_editor_.has_value()) {
+        name_editor_->handle_text_editing(u8"");
+    }
+}
+
+bool LegacyGameRuntime::take_name_text_input_reopen_request() noexcept {
+    const bool requested = name_text_input_reopen_pending_;
+    name_text_input_reopen_pending_ = false;
+    return requested;
+}
+
+bool LegacyGameRuntime::cancel_name_entry_to_title() {
+    if (view_ != LegacyGameView::name_entry || translated_key_input_blocked()) {
+        return false;
+    }
+    return_to_title();
+    return true;
+}
+
+bool LegacyGameRuntime::return_to_name_entry_from_attributes() noexcept {
+    if (!awaiting_new_game_attributes() || !name_editor_.has_value()) {
+        return false;
+    }
+    attribute_controller_.reset();
+    name_editor_->resume_editing();
+    name_text_input_requested_ = true;
+    name_text_input_reopen_pending_ = true;
+    name_text_input_awaiting_show_ = true;
+    set_view(LegacyGameView::name_entry, "return to name entry from attributes");
+    return true;
 }
 
 std::size_t LegacyGameRuntime::name_input_cursor_bytes() const noexcept {
@@ -3837,7 +3925,10 @@ bool LegacyGameRuntime::render() {
     case LegacyGameView::name_entry:
         return name_editor_.has_value() &&
                basic_renderer_.render_name_entry(
-                   *title_renderer_, *name_editor_, framebuffer_);
+                   *title_renderer_,
+                   *name_editor_,
+                   framebuffer_,
+                   name_text_input_hidden());
     case LegacyGameView::attributes: {
         const auto* ranger = game_state_.ranger();
         return ranger != nullptr && name_editor_.has_value() &&
@@ -4761,6 +4852,9 @@ void LegacyGameRuntime::clear_gameplay_session_state() noexcept {
     pending_name_accept_ = false;
     pending_new_game_wait_present_ = false;
     pending_new_game_scene_start_ = false;
+    name_text_input_requested_ = false;
+    name_text_input_reopen_pending_ = false;
+    name_text_input_awaiting_show_ = false;
     scene_request_.reset();
     battle_request_.reset();
     pending_menu_item_slot_.reset();
@@ -5316,6 +5410,9 @@ void LegacyGameRuntime::begin_new_game() {
         show_error(name_editor_->error(), LegacyGameView::title);
         return;
     }
+    name_text_input_requested_ = true;
+    name_text_input_reopen_pending_ = true;
+    name_text_input_awaiting_show_ = true;
     set_view(LegacyGameView::name_entry, "new game baseline loaded");
 }
 

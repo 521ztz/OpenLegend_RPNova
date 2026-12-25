@@ -20,6 +20,8 @@ enum class HostEventType {
     gamepad_disconnected,
     text_editing,
     text_input,
+    soft_keyboard_shown,
+    soft_keyboard_hidden,
 };
 
 enum class HostKey : std::uint8_t {
@@ -175,6 +177,7 @@ struct HostEvent {
     GamepadAxis gamepad_axis{GamepadAxis::none};
     std::int16_t axis_value{};
     bool l2_button_pressed{};
+    bool soft_keyboard_user_dismissed{};
 };
 
 class RuntimePlatform {

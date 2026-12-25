@@ -43,6 +43,8 @@ public:
 
     void toggle_input_method() noexcept;
 
+    void resume_editing() noexcept;
+
     NODISCARD bool valid() const noexcept { return error_.empty(); }
 
     NODISCARD const std::string& error() const noexcept { return error_; }

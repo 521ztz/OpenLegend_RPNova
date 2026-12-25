@@ -219,6 +219,13 @@ void NewGameNameEditor::toggle_input_method() noexcept {
             : input::NameInputMethod::legacy);
 }
 
+void NewGameNameEditor::resume_editing() noexcept {
+    accepted_ = false;
+    clear_composition();
+    modern_composition_active_ = false;
+    sync_display_name();
+}
+
 std::size_t NewGameNameEditor::visible_candidate_count() const noexcept {
     std::size_t count = 0U;
     while (count < kCandidatesPerPage && visible_candidate(count).has_value()) {

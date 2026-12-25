@@ -15,6 +15,8 @@ namespace openlegend::platform::sdl3 {
 enum class SystemBackOutcome : std::uint8_t {
     open_exit_confirm,
     equivalent_to_b,
+    return_to_title,
+    return_to_name_entry,
     noop,
 };
 
@@ -23,6 +25,8 @@ NODISCARD inline std::string_view system_back_outcome_name(
     switch (outcome) {
     case SystemBackOutcome::open_exit_confirm: return "open_exit_confirm";
     case SystemBackOutcome::equivalent_to_b: return "equivalent_to_b";
+    case SystemBackOutcome::return_to_title: return "return_to_title";
+    case SystemBackOutcome::return_to_name_entry: return "return_to_name_entry";
     case SystemBackOutcome::noop: return "noop";
     }
     return "noop";
@@ -45,6 +49,17 @@ inline SystemBackOutcome dispatch_system_back(
     }
     if (game.translated_key_input_blocked() || game.uses_fade_frame_clock()) {
         return SystemBackOutcome::noop;
+    }
+
+    if (game.view() == app::LegacyGameView::attributes) {
+        return game.return_to_name_entry_from_attributes()
+            ? SystemBackOutcome::return_to_name_entry
+            : SystemBackOutcome::noop;
+    }
+    if (game.view() == app::LegacyGameView::name_entry) {
+        return game.cancel_name_entry_to_title()
+            ? SystemBackOutcome::return_to_title
+            : SystemBackOutcome::noop;
     }
 
     const auto cancel_key = gamepad_yes_no.resolve_system_back_cancel_key(now);

@@ -266,6 +266,24 @@ public:
 
     NODISCARD bool wants_text_input() const noexcept;
 
+    NODISCARD bool name_entry_modern_active() const noexcept;
+
+    NODISCARD bool name_entry_empty() const noexcept;
+
+    NODISCARD bool name_text_input_hidden() const noexcept;
+
+    bool request_name_text_input() noexcept;
+
+    void notify_name_text_input_shown() noexcept;
+
+    void notify_name_text_input_hidden(bool explicit_user_dismiss) noexcept;
+
+    NODISCARD bool take_name_text_input_reopen_request() noexcept;
+
+    bool cancel_name_entry_to_title();
+
+    bool return_to_name_entry_from_attributes() noexcept;
+
     NODISCARD std::size_t name_input_cursor_bytes() const noexcept;
 
     bool handle_world_input(
@@ -984,6 +1002,9 @@ private:
     bool pending_name_accept_{};
     bool pending_new_game_wait_present_{};
     bool pending_new_game_scene_start_{};
+    bool name_text_input_requested_{};
+    bool name_text_input_reopen_pending_{};
+    bool name_text_input_awaiting_show_{};
     std::optional<std::int16_t> scene_request_;
     std::optional<std::int16_t> battle_request_;
     std::optional<std::uint16_t> pending_menu_item_slot_;

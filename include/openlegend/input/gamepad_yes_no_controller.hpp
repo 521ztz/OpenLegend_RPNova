@@ -28,6 +28,7 @@ enum class GamepadSpecialAction : std::uint8_t {
     open_cheat_menu,
     close_cheat_menu,
     apply_baberuth_attributes,
+    open_name_keyboard,
 };
 
 struct GamepadKeyAction {
@@ -63,6 +64,9 @@ public:
     void set_attributes_roll_active(bool active) noexcept;
 
     NODISCARD bool attributes_roll_active() const noexcept { return attributes_roll_active_; }
+
+    void set_name_entry_state(
+        bool modern_active, bool soft_keyboard_visible, bool name_empty) noexcept;
 
     void set_paging_active(bool active) noexcept { paging_active_ = active; }
 
@@ -158,6 +162,9 @@ private:
     std::optional<bool> pending_swap_ab_;
     bool save_list_active_{};
     bool attributes_roll_active_{};
+    bool name_entry_modern_active_{};
+    bool name_entry_keyboard_visible_{};
+    bool name_entry_empty_{};
     bool paging_active_{};
     bool paging_repeat_enabled_{true};
     bool minimap_open_{};

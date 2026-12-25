@@ -8,6 +8,7 @@
 #include <exception>
 
 #if defined(__ANDROID__)
+#include <SDL3/SDL_system.h>
 #include <jni.h>
 #endif
 
@@ -22,6 +23,7 @@ namespace openlegend::platform::sdl3 {
 namespace {
 
 std::atomic<int> g_pending_system_back{0};
+std::atomic<int> g_pending_soft_keyboard_event{0};
 std::atomic<Uint32> g_system_back_event_type{0};
 
 NODISCARD compat::HostKey host_key_from_scancode(const SDL_Scancode scancode) noexcept {
@@ -621,6 +623,17 @@ bool SdlRuntimePlatform::is_raw_l2_button_down() const noexcept {
 }
 
 bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
+    const int pending_ime =
+        g_pending_soft_keyboard_event.exchange(0, std::memory_order_acq_rel);
+    if (pending_ime == 1 || pending_ime == 2) {
+        event = {};
+        event.type = pending_ime == 1
+            ? compat::HostEventType::soft_keyboard_shown
+            : compat::HostEventType::soft_keyboard_hidden;
+        event.soft_keyboard_user_dismissed = (pending_ime == 2);
+        return true;
+    }
+
     int pending_back = g_pending_system_back.load(std::memory_order_acquire);
     while (pending_back > 0) {
         if (g_pending_system_back.compare_exchange_weak(
@@ -701,70 +714,115 @@ bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
                sdl_event.text.text != nullptr) {
         event.type = compat::HostEventType::text_input;
         event.text = sdl_event.text.text;
+    } else if (sdl_event.type == SDL_EVENT_SCREEN_KEYBOARD_SHOWN) {
+        event.type = compat::HostEventType::soft_keyboard_shown;
+    } else if (sdl_event.type == SDL_EVENT_SCREEN_KEYBOARD_HIDDEN) {
+        event.type = compat::HostEventType::soft_keyboard_hidden;
+        event.soft_keyboard_user_dismissed = false;
     }
     return true;
 }
 
 bool SdlRuntimePlatform::synchronize_name_text_input(
-    const bool enabled, const std::size_t cursor_bytes) noexcept {
+    const bool enabled,
+    const std::size_t cursor_bytes,
+    const bool force_reopen) noexcept {
     if (window_ == nullptr) {
         return false;
     }
     if (!enabled) {
-        return !SDL_TextInputActive(window_) || SDL_StopTextInput(window_);
-    }
-    if (!SDL_TextInputActive(window_) && !SDL_StartTextInput(window_)) {
-        return false;
+        return (!SDL_TextInputActive(window_) && !SDL_ScreenKeyboardShown(window_)) ||
+            SDL_StopTextInput(window_);
     }
 
+    SDL_Rect text_area{0, 0, 1, 1};
+    int cursor = 0;
+    bool area_valid = false;
     int window_width = 0;
     int window_height = 0;
-    if (!SDL_GetWindowSize(window_, &window_width, &window_height)) {
-        return false;
-    }
-    const auto game_viewport = compat::proportional_viewport(
-        window_width, window_height, game_width_, game_height_);
-    const auto legacy_viewport =
-        render::fit_legacy_reference_viewport(game_width_, game_height_);
-    if (!game_viewport.valid() || !legacy_viewport.valid()) {
-        return false;
+    if (SDL_GetWindowSize(window_, &window_width, &window_height)) {
+        const auto game_viewport = compat::proportional_viewport(
+            window_width, window_height, game_width_, game_height_);
+        const auto legacy_viewport =
+            render::fit_legacy_reference_viewport(game_width_, game_height_);
+        if (game_viewport.valid() && legacy_viewport.valid()) {
+            constexpr int name_x = 113;
+            constexpr int name_y = 141;
+            constexpr int name_width = 50;
+            constexpr int name_height = 17;
+            constexpr int glyph_width = 8;
+            const auto legacy_scale_x = static_cast<float>(legacy_viewport.width) /
+                static_cast<float>(compat::kLegacyWidth);
+            const auto legacy_scale_y = static_cast<float>(legacy_viewport.height) /
+                static_cast<float>(compat::kLegacyHeight);
+            const auto map_x = [&](const int reference_x) {
+                const auto game_x = static_cast<float>(legacy_viewport.x) +
+                    static_cast<float>(reference_x) * legacy_scale_x;
+                return static_cast<int>(std::lround(
+                    game_viewport.x + game_x * game_viewport.scale));
+            };
+            const auto map_y = [&](const int reference_y) {
+                const auto game_y = static_cast<float>(legacy_viewport.y) +
+                    static_cast<float>(reference_y) * legacy_scale_y;
+                return static_cast<int>(std::lround(
+                    game_viewport.y + game_y * game_viewport.scale));
+            };
+            const auto mapped_width = static_cast<int>(std::lround(
+                static_cast<float>(name_width) * legacy_scale_x * game_viewport.scale));
+            const auto mapped_height = static_cast<int>(std::lround(
+                static_cast<float>(name_height) * legacy_scale_y * game_viewport.scale));
+            text_area = SDL_Rect{
+                map_x(name_x),
+                map_y(name_y),
+                std::max(1, mapped_width),
+                std::max(1, mapped_height)};
+            const auto bounded_cursor = std::min(cursor_bytes, std::size_t{6U});
+            cursor = static_cast<int>(std::lround(
+                static_cast<float>(bounded_cursor * std::size_t{glyph_width}) *
+                legacy_scale_x * game_viewport.scale));
+            area_valid = true;
+        }
     }
 
-    constexpr int name_x = 113;
-    constexpr int name_y = 141;
-    constexpr int name_width = 50;
-    constexpr int name_height = 17;
-    constexpr int glyph_width = 8;
-    const auto legacy_scale_x = static_cast<float>(legacy_viewport.width) /
-        static_cast<float>(compat::kLegacyWidth);
-    const auto legacy_scale_y = static_cast<float>(legacy_viewport.height) /
-        static_cast<float>(compat::kLegacyHeight);
-    const auto map_x = [&](const int reference_x) {
-        const auto game_x = static_cast<float>(legacy_viewport.x) +
-            static_cast<float>(reference_x) * legacy_scale_x;
-        return static_cast<int>(std::lround(
-            game_viewport.x + game_x * game_viewport.scale));
-    };
-    const auto map_y = [&](const int reference_y) {
-        const auto game_y = static_cast<float>(legacy_viewport.y) +
-            static_cast<float>(reference_y) * legacy_scale_y;
-        return static_cast<int>(std::lround(
-            game_viewport.y + game_y * game_viewport.scale));
-    };
-    const auto mapped_width = static_cast<int>(std::lround(
-        static_cast<float>(name_width) * legacy_scale_x * game_viewport.scale));
-    const auto mapped_height = static_cast<int>(std::lround(
-        static_cast<float>(name_height) * legacy_scale_y * game_viewport.scale));
-    const SDL_Rect text_area{
-        map_x(name_x),
-        map_y(name_y),
-        std::max(1, mapped_width),
-        std::max(1, mapped_height)};
-    const auto bounded_cursor = std::min(cursor_bytes, std::size_t{6U});
-    const auto cursor = static_cast<int>(std::lround(
-        static_cast<float>(bounded_cursor * std::size_t{glyph_width}) *
-        legacy_scale_x * game_viewport.scale));
-    return SDL_SetTextInputArea(window_, &text_area, cursor);
+    const bool area_ok = !area_valid || SDL_SetTextInputArea(window_, &text_area, cursor);
+    const bool screen_kb_was_shown = SDL_ScreenKeyboardShown(window_);
+    if ((!SDL_TextInputActive(window_) || force_reopen) && !SDL_StartTextInput(window_)) {
+        return false;
+    }
+#if defined(__ANDROID__)
+    if (force_reopen) {
+        auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+        auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+        if (env != nullptr && activity != nullptr) {
+            jclass clazz = env->GetObjectClass(activity);
+            if (clazz != nullptr) {
+                jmethodID method = env->GetStaticMethodID(
+                    clazz, "notifySoftKeyboardReopenRequested", "(ZIIII)Z");
+                if (method != nullptr) {
+                    static_cast<void>(env->CallStaticBooleanMethod(
+                        clazz,
+                        method,
+                        screen_kb_was_shown ? JNI_TRUE : JNI_FALSE,
+                        static_cast<jint>(text_area.x),
+                        static_cast<jint>(text_area.y),
+                        static_cast<jint>(text_area.w),
+                        static_cast<jint>(text_area.h)));
+                }
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                }
+                env->DeleteLocalRef(clazz);
+            }
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+            env->DeleteLocalRef(activity);
+        }
+    }
+#else
+    static_cast<void>(screen_kb_was_shown);
+#endif
+    return area_valid && area_ok;
 }
 
 void SdlRuntimePlatform::wait_for_event_or_timeout(
@@ -1116,6 +1174,16 @@ void notify_android_system_back_pressed() noexcept {
     }
 }
 
+void notify_android_soft_keyboard_state(const bool shown) noexcept {
+    g_pending_soft_keyboard_event.store(shown ? 1 : 2, std::memory_order_release);
+    const auto event_type = g_system_back_event_type.load(std::memory_order_acquire);
+    if (event_type != 0U) {
+        SDL_Event wakeup{};
+        wakeup.type = event_type;
+        static_cast<void>(SDL_PushEvent(&wakeup));
+    }
+}
+
 }  // namespace openlegend::platform::sdl3
 
 #if defined(__ANDROID__)
@@ -1123,5 +1191,17 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_openlegend_rpnova_OpenLegendActivity_nativeOnSystemBackPressed(
     JNIEnv*, jobject) {
     openlegend::platform::sdl3::notify_android_system_back_pressed();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_openlegend_rpnova_OpenLegendActivity_nativeOnSoftKeyboardShown(
+    JNIEnv*, jobject) {
+    openlegend::platform::sdl3::notify_android_soft_keyboard_state(true);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_openlegend_rpnova_OpenLegendActivity_nativeOnSoftKeyboardHidden(
+    JNIEnv*, jobject) {
+    openlegend::platform::sdl3::notify_android_soft_keyboard_state(false);
 }
 #endif

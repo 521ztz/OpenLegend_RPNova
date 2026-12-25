@@ -104,6 +104,10 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
 
     gamepad_yes_no_.set_save_list_active(game_.save_list_active());
     gamepad_yes_no_.set_attributes_roll_active(game_.awaiting_new_game_attributes());
+    gamepad_yes_no_.set_name_entry_state(
+        game_.name_entry_modern_active(),
+        game_.wants_text_input(),
+        game_.name_entry_empty());
     gamepad_yes_no_.set_paging_active(game_.gamepad_paging_active());
     gamepad_yes_no_.set_paging_repeat_enabled(!game_.item_category_paging_active());
     gamepad_yes_no_.set_minimap_open(game_.world_minimap_open());
@@ -325,6 +329,11 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
                 "gamepad X baberuth attributes applied=" +
                 std::string{game_.apply_new_game_baberuth_cheat() ? "true" : "false"});
             break;
+        case input::GamepadSpecialAction::open_name_keyboard:
+            diagnostics::log_info(
+                "name_entry soft keyboard reopen requested=" +
+                std::string{game_.request_name_text_input() ? "true" : "false"});
+            break;
         case input::GamepadSpecialAction::none:
             break;
         }
@@ -512,6 +521,14 @@ void LegacyInputCoordinator::process_host_events(
             game_.handle_text_input(std::u8string_view{
                 reinterpret_cast<const char8_t*>(event.text.data()),
                 event.text.size()});
+        } else if (event.type == compat::HostEventType::soft_keyboard_shown) {
+            game_.notify_name_text_input_shown();
+            diagnostics::log_info("name_entry soft keyboard shown");
+        } else if (event.type == compat::HostEventType::soft_keyboard_hidden) {
+            game_.notify_name_text_input_hidden(event.soft_keyboard_user_dismissed);
+            diagnostics::log_info(
+                "name_entry soft keyboard hidden user_dismissed=" +
+                std::string{event.soft_keyboard_user_dismissed ? "true" : "false"});
         }
         synchronize();
         synchronize_name_text_input(platform);
@@ -819,8 +836,9 @@ void LegacyInputCoordinator::sync_scene_input_reset() {
 void LegacyInputCoordinator::synchronize_name_text_input(
     SdlRuntimePlatform& platform) {
     const auto enabled = game_.wants_text_input();
+    const auto force_reopen = enabled && game_.take_name_text_input_reopen_request();
     if (platform.synchronize_name_text_input(
-            enabled, game_.name_input_cursor_bytes())) {
+            enabled, game_.name_input_cursor_bytes(), force_reopen)) {
         text_input_failure_reported_ = false;
         return;
     }
@@ -833,7 +851,7 @@ void LegacyInputCoordinator::synchronize_name_text_input(
     }
     if (enabled) {
         game_.set_name_input_method(input::NameInputMethod::legacy);
-        static_cast<void>(platform.synchronize_name_text_input(false, 0U));
+        static_cast<void>(platform.synchronize_name_text_input(false, 0U, false));
     }
 }
 

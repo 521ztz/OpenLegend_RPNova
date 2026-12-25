@@ -5,9 +5,11 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.system.Os
+import android.text.InputType
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -15,8 +17,39 @@ import android.view.inputmethod.InputMethodManager
 import org.libsdl.app.SDLActivity
 
 class OpenLegendActivity : SDLActivity() {
+    companion object {
+        @Volatile
+        private var activeInstance: OpenLegendActivity? = null
+
+        @JvmStatic
+        fun notifySoftKeyboardReopenRequested(
+            forceShow: Boolean,
+            x: Int,
+            y: Int,
+            w: Int,
+            h: Int,
+        ): Boolean {
+            activeInstance?.onReopenSoftKeyboardRequested()
+            return if (forceShow) {
+                SDLActivity.showTextInput(
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NORMAL,
+                    x,
+                    y,
+                    w,
+                    h,
+                )
+            } else {
+                true
+            }
+        }
+    }
+
     private external fun nativeOnSystemBackPressed()
-    private var backForwardingToIme = false
+    private external fun nativeOnSoftKeyboardShown()
+    private external fun nativeOnSoftKeyboardHidden()
+    private var dismissingIme = false
+    private val imeTracker = ImeVisibilityTracker()
+    private var globalLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
 
     private fun readSoftKeyboardSnapshot(): SoftKeyboardSnapshot {
         val decorView = window?.decorView
@@ -69,6 +102,46 @@ class OpenLegendActivity : SDLActivity() {
         }
     }
 
+    private fun dispatchSoftKeyboardShown() {
+        try {
+            nativeOnSoftKeyboardShown()
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
+    private fun dispatchSoftKeyboardHidden() {
+        try {
+            nativeOnSoftKeyboardHidden()
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
+    private fun onReopenSoftKeyboardRequested() {
+        imeTracker.onReopenRequestedByNative()
+    }
+
+    private fun onObservedSoftKeyboardVisibility(nowVisible: Boolean) {
+        when (imeTracker.onObservedVisibility(nowVisible)) {
+            ImeVisibilityEvent.SHOWN -> dispatchSoftKeyboardShown()
+            ImeVisibilityEvent.HIDDEN -> dispatchSoftKeyboardHidden()
+            ImeVisibilityEvent.NONE -> Unit
+        }
+    }
+
+    private fun dismissSoftKeyboard() {
+        if (imeTracker.onDismissRequestedByBack() == ImeVisibilityEvent.HIDDEN) {
+            dispatchSoftKeyboardHidden()
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window?.insetsController?.hide(WindowInsets.Type.ime())
+        }
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val token = SDLActivity.mTextEdit?.windowToken ?: window?.decorView?.windowToken
+        if (token != null) {
+            imm?.hideSoftInputFromWindow(token, 0)
+        }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             val decision = SystemBackImePolicy.decideBackKey(
@@ -76,11 +149,14 @@ class OpenLegendActivity : SDLActivity() {
                 actionUp = event.action == KeyEvent.ACTION_UP,
                 repeatCount = event.repeatCount,
                 softKeyboardVisible = isSoftKeyboardVisible(),
-                forwardingToIme = backForwardingToIme,
+                dismissingIme = dismissingIme,
             )
-            backForwardingToIme = decision.nextForwardingToIme
+            dismissingIme = decision.nextDismissingIme
             return when (decision.action) {
-                BackKeyAction.FORWARD_TO_IME -> super.dispatchKeyEvent(event)
+                BackKeyAction.DISMISS_IME -> {
+                    dismissSoftKeyboard()
+                    true
+                }
                 BackKeyAction.DISPATCH_TO_GAME -> {
                     dispatchSystemBack()
                     true
@@ -95,15 +171,30 @@ class OpenLegendActivity : SDLActivity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (isSoftKeyboardVisible()) {
-            super.onBackPressed()
+            dismissSoftKeyboard()
             return
         }
         dispatchSystemBack()
     }
 
     override fun onPause() {
-        backForwardingToIme = false
+        dismissingIme = false
+        imeTracker.onPause()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        globalLayoutListener?.let { listener ->
+            val observer = window?.decorView?.viewTreeObserver
+            if (observer != null && observer.isAlive) {
+                observer.removeOnGlobalLayoutListener(listener)
+            }
+        }
+        globalLayoutListener = null
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        super.onDestroy()
     }
 
     override fun getLibraries(): Array<String> {
@@ -128,6 +219,24 @@ class OpenLegendActivity : SDLActivity() {
 
         super.onCreate(savedInstanceState)
         applyImmersiveFullscreen()
+        activeInstance = this
+        attachImeVisibilityObserver()
+    }
+
+    private fun attachImeVisibilityObserver() {
+        val decorView = window?.decorView ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            decorView.setOnApplyWindowInsetsListener { view, insets ->
+                onObservedSoftKeyboardVisibility(insets.isVisible(WindowInsets.Type.ime()))
+                view.onApplyWindowInsets(insets)
+            }
+        } else {
+            val listener = ViewTreeObserver.OnGlobalLayoutListener {
+                onObservedSoftKeyboardVisibility(isSoftKeyboardVisible())
+            }
+            globalLayoutListener = listener
+            decorView.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

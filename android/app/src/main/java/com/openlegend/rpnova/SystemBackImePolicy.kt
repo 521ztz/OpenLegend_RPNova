@@ -12,15 +12,65 @@ data class SoftKeyboardSnapshot(
 )
 
 enum class BackKeyAction {
-    FORWARD_TO_IME,
+    DISMISS_IME,
     DISPATCH_TO_GAME,
     CONSUME_NOOP,
 }
 
+enum class ImeVisibilityEvent {
+    NONE,
+    SHOWN,
+    HIDDEN,
+}
+
 data class BackDispatchResult(
     val action: BackKeyAction,
-    val nextForwardingToIme: Boolean,
+    val nextDismissingIme: Boolean,
 )
+
+class ImeVisibilityTracker {
+    var visible: Boolean = false
+        private set
+    private var suppressShownUntilHidden: Boolean = false
+
+    @Synchronized
+    fun onObservedVisibility(nowVisible: Boolean): ImeVisibilityEvent {
+        if (suppressShownUntilHidden) {
+            if (!nowVisible) {
+                suppressShownUntilHidden = false
+                visible = false
+            }
+            return ImeVisibilityEvent.NONE
+        }
+        if (!visible && nowVisible) {
+            visible = true
+            return ImeVisibilityEvent.SHOWN
+        }
+        if (visible && !nowVisible) {
+            visible = false
+            return ImeVisibilityEvent.HIDDEN
+        }
+        return ImeVisibilityEvent.NONE
+    }
+
+    @Synchronized
+    fun onDismissRequestedByBack(): ImeVisibilityEvent {
+        suppressShownUntilHidden = true
+        visible = false
+        return ImeVisibilityEvent.HIDDEN
+    }
+
+    @Synchronized
+    fun onReopenRequestedByNative() {
+        suppressShownUntilHidden = false
+    }
+
+    @Synchronized
+    fun onPause() {
+        visible = false
+        suppressShownUntilHidden = false
+    }
+}
 
 object SystemBackImePolicy {
     fun isSoftKeyboardVisible(snapshot: SoftKeyboardSnapshot): Boolean {
@@ -51,36 +101,24 @@ object SystemBackImePolicy {
         actionUp: Boolean,
         repeatCount: Int,
         softKeyboardVisible: Boolean,
-        forwardingToIme: Boolean,
+        dismissingIme: Boolean,
     ): BackDispatchResult {
         return when {
             actionDown && repeatCount == 0 -> {
                 if (softKeyboardVisible) {
-                    BackDispatchResult(BackKeyAction.FORWARD_TO_IME, true)
+                    BackDispatchResult(BackKeyAction.DISMISS_IME, true)
                 } else {
                     BackDispatchResult(BackKeyAction.DISPATCH_TO_GAME, false)
                 }
             }
             actionDown && repeatCount > 0 -> {
-                if (forwardingToIme) {
-                    BackDispatchResult(BackKeyAction.FORWARD_TO_IME, true)
-                } else {
-                    BackDispatchResult(BackKeyAction.CONSUME_NOOP, false)
-                }
+                BackDispatchResult(BackKeyAction.CONSUME_NOOP, dismissingIme)
             }
             actionUp -> {
-                if (forwardingToIme) {
-                    BackDispatchResult(BackKeyAction.FORWARD_TO_IME, false)
-                } else {
-                    BackDispatchResult(BackKeyAction.CONSUME_NOOP, false)
-                }
+                BackDispatchResult(BackKeyAction.CONSUME_NOOP, false)
             }
             else -> {
-                if (forwardingToIme) {
-                    BackDispatchResult(BackKeyAction.FORWARD_TO_IME, true)
-                } else {
-                    BackDispatchResult(BackKeyAction.CONSUME_NOOP, false)
-                }
+                BackDispatchResult(BackKeyAction.CONSUME_NOOP, dismissingIme)
             }
         }
     }

@@ -48,7 +48,8 @@ public:
     NODISCARD bool render_name_entry(
         const TitleMenuRenderer& title,
         const NewGameNameEditor& editor,
-        render::IndexedFramebuffer& framebuffer);
+        render::IndexedFramebuffer& framebuffer,
+        bool show_soft_keyboard_hint = false);
 
     NODISCARD bool render_attributes(
         const model::RoleState& protagonist,
