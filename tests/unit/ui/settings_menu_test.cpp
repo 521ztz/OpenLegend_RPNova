@@ -1592,6 +1592,66 @@ void test_start_closes_all_game_menu_layers(const std::filesystem::path& data_ro
     std::filesystem::remove_all(save_root);
 }
 
+void test_release_version_label_fits_all_presets(const std::filesystem::path& data_root) {
+    const auto save_root =
+        std::filesystem::temp_directory_path() / "openlegend_version_label_fit";
+    std::filesystem::remove_all(save_root);
+    std::filesystem::create_directories(save_root);
+
+    const std::string version_label = "1.0.0 4925ad9 2026-12-25 22:30";
+    for (const auto res : {
+             openlegend::app::GameResolution{426, 320},
+             openlegend::app::GameResolution{640, 480},
+             openlegend::app::GameResolution{640, 360},
+         }) {
+        LegacyGameRuntime runtime{data_root, save_root, 12345U, res};
+        OL_CHECK(runtime.valid());
+        runtime.set_build_version_label(version_label);
+        Access::finish_title_startup(runtime);
+
+        // Title screen: right-aligned footer must fit inside [4, width - 4] with margin.
+        constexpr openlegend::render::rgba::FontSize kTitleVersionFont{7U};
+        const auto title_metrics = openlegend::render::rgba::font_metrics(
+            openlegend::render::rgba::FontSize{static_cast<std::uint16_t>(
+                openlegend::render::scale_legacy_reference_length(
+                    kTitleVersionFont.pixel_height, res.width, res.height))});
+        const int title_text_w = static_cast<int>(version_label.size()) *
+            static_cast<int>(title_metrics.ascii_width);
+        OL_CHECK(title_text_w <= res.width - 8);
+
+        openlegend::render::RgbaFramebuffer title_fb;
+        OL_CHECK(title_fb.set_dimensions(res.width, res.height, 1));
+        OL_CHECK(runtime.render());
+        OL_CHECK(runtime.render_modern_ui(title_fb));
+
+        // Settings menu: footer "版本：" + label must fit inside box inner width.
+        const auto scale = [res](const int value) {
+            return openlegend::render::scale_legacy_reference_length(
+                value, res.width, res.height);
+        };
+        const int box_width = std::min(res.width - 2, scale(308));
+        const int pad_x = scale(12);
+        const int inner_width = box_width - 2 * pad_x;
+        constexpr openlegend::render::rgba::FontSize kSettingsVersionFont{8U};
+        const auto settings_metrics = openlegend::render::rgba::font_metrics(
+            openlegend::render::rgba::FontSize{static_cast<std::uint16_t>(
+                scale(kSettingsVersionFont.pixel_height))});
+        // "版本：" is 3 full-width glyphs (3 * big5_width).
+        const int settings_text_w = 3 * static_cast<int>(settings_metrics.big5_width) +
+            static_cast<int>(version_label.size()) *
+                static_cast<int>(settings_metrics.ascii_width);
+        OL_CHECK(settings_text_w <= inner_width);
+
+        OL_CHECK(runtime.toggle_settings_menu());
+        openlegend::render::RgbaFramebuffer settings_fb;
+        OL_CHECK(settings_fb.set_dimensions(res.width, res.height, 1));
+        OL_CHECK(runtime.render());
+        OL_CHECK(runtime.render_modern_ui(settings_fb));
+    }
+
+    std::filesystem::remove_all(save_root);
+}
+
 int main() {
     const auto data_root = openlegend::test::game_data_root();
     test_scene_start_survives_idle_loop_frames(data_root);
@@ -1601,5 +1661,6 @@ int main() {
     test_forbidden_states_ignore_start(data_root);
     test_switches_persistence_locks_swap_release_and_error(data_root);
     test_big5_encoding_and_rendering(data_root);
+    test_release_version_label_fits_all_presets(data_root);
     return openlegend::test::failures == 0 ? 0 : 1;
 }
