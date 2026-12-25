@@ -270,15 +270,23 @@ public:
 
     NODISCARD bool name_entry_empty() const noexcept;
 
+    NODISCARD bool name_entry_has_composition() const noexcept;
+
     NODISCARD bool name_text_input_hidden() const noexcept;
 
     bool request_name_text_input() noexcept;
+
+    bool dismiss_name_text_input() noexcept;
+
+    bool confirm_name_entry(bool external_ime_composing = false);
 
     void notify_name_text_input_shown() noexcept;
 
     void notify_name_text_input_hidden(bool explicit_user_dismiss) noexcept;
 
     NODISCARD bool take_name_text_input_reopen_request() noexcept;
+
+    NODISCARD bool take_name_text_input_hide_request() noexcept;
 
     bool cancel_name_entry_to_title();
 
@@ -1005,6 +1013,7 @@ private:
     bool name_text_input_requested_{};
     bool name_text_input_reopen_pending_{};
     bool name_text_input_awaiting_show_{};
+    bool name_text_input_hide_pending_{};
     std::optional<std::int16_t> scene_request_;
     std::optional<std::int16_t> battle_request_;
     std::optional<std::uint16_t> pending_menu_item_slot_;

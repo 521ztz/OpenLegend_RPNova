@@ -80,6 +80,10 @@ public:
 
     NODISCARD bool accepted() const noexcept { return accepted_; }
 
+    NODISCARD bool has_modern_composition() const noexcept {
+        return modern_composition_active_;
+    }
+
     NODISCARD render::PaletteIndex cursor_color() const noexcept {
         return cursor_bright_
             ? render::legacy_color::name_cursor_bright

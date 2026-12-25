@@ -3339,27 +3339,13 @@ void LegacyGameRuntime::handle_text_editing(
 void LegacyGameRuntime::set_name_input_method(
     const input::NameInputMethod input_method) noexcept {
     if (view_ == LegacyGameView::name_entry && name_editor_.has_value()) {
-        const auto previous = name_editor_->input_method();
         name_editor_->set_input_method(input_method);
-        if (input_method == input::NameInputMethod::modern &&
-            previous != input::NameInputMethod::modern) {
-            name_text_input_requested_ = true;
-            name_text_input_reopen_pending_ = true;
-            name_text_input_awaiting_show_ = true;
-        }
     }
 }
 
 void LegacyGameRuntime::toggle_name_input_method() noexcept {
     if (view_ == LegacyGameView::name_entry && name_editor_.has_value()) {
-        const auto previous = name_editor_->input_method();
         name_editor_->toggle_input_method();
-        if (name_editor_->input_method() == input::NameInputMethod::modern &&
-            previous != input::NameInputMethod::modern) {
-            name_text_input_requested_ = true;
-            name_text_input_reopen_pending_ = true;
-            name_text_input_awaiting_show_ = true;
-        }
     }
 }
 
@@ -3388,6 +3374,11 @@ bool LegacyGameRuntime::name_entry_empty() const noexcept {
     return !name_editor_.has_value() || name_editor_->name().empty();
 }
 
+bool LegacyGameRuntime::name_entry_has_composition() const noexcept {
+    return view_ == LegacyGameView::name_entry && name_editor_.has_value() &&
+        name_editor_->has_modern_composition();
+}
+
 bool LegacyGameRuntime::name_text_input_hidden() const noexcept {
     return name_entry_modern_active() && !name_text_input_requested_;
 }
@@ -3399,13 +3390,42 @@ bool LegacyGameRuntime::request_name_text_input() noexcept {
     name_text_input_requested_ = true;
     name_text_input_reopen_pending_ = true;
     name_text_input_awaiting_show_ = true;
+    name_text_input_hide_pending_ = false;
     return true;
 }
 
-void LegacyGameRuntime::notify_name_text_input_shown() noexcept {
+bool LegacyGameRuntime::dismiss_name_text_input() noexcept {
+    if (!name_entry_modern_active()) {
+        return false;
+    }
+    name_text_input_requested_ = false;
+    name_text_input_reopen_pending_ = false;
     name_text_input_awaiting_show_ = false;
-    if (name_entry_modern_active()) {
-        name_text_input_requested_ = true;
+    name_text_input_hide_pending_ = true;
+    name_editor_->handle_text_editing(u8"");
+    return true;
+}
+
+bool LegacyGameRuntime::confirm_name_entry(const bool external_ime_composing) {
+    if (!name_entry_modern_active() || name_entry_empty() ||
+        name_entry_has_composition() || external_ime_composing) {
+        return false;
+    }
+    static_cast<void>(handle_key(input::legacy_key::enter, false, false));
+    if (pending_name_accept_) {
+        name_text_input_requested_ = false;
+        name_text_input_reopen_pending_ = false;
+        name_text_input_awaiting_show_ = false;
+        name_text_input_hide_pending_ = true;
+    }
+    return pending_name_accept_;
+}
+
+void LegacyGameRuntime::notify_name_text_input_shown() noexcept {
+    // Never flip name_text_input_requested_ back to true from a late/duplicate
+    // OS SHOWN event; only explicit user action may request opening the IME.
+    if (name_text_input_requested_) {
+        name_text_input_awaiting_show_ = false;
     }
 }
 
@@ -3418,6 +3438,7 @@ void LegacyGameRuntime::notify_name_text_input_hidden(
     name_text_input_requested_ = false;
     name_text_input_reopen_pending_ = false;
     name_text_input_awaiting_show_ = false;
+    name_text_input_hide_pending_ = false;
     if (view_ == LegacyGameView::name_entry && name_editor_.has_value()) {
         name_editor_->handle_text_editing(u8"");
     }
@@ -3426,6 +3447,12 @@ void LegacyGameRuntime::notify_name_text_input_hidden(
 bool LegacyGameRuntime::take_name_text_input_reopen_request() noexcept {
     const bool requested = name_text_input_reopen_pending_;
     name_text_input_reopen_pending_ = false;
+    return requested;
+}
+
+bool LegacyGameRuntime::take_name_text_input_hide_request() noexcept {
+    const bool requested = name_text_input_hide_pending_;
+    name_text_input_hide_pending_ = false;
     return requested;
 }
 
@@ -3443,9 +3470,10 @@ bool LegacyGameRuntime::return_to_name_entry_from_attributes() noexcept {
     }
     attribute_controller_.reset();
     name_editor_->resume_editing();
-    name_text_input_requested_ = true;
-    name_text_input_reopen_pending_ = true;
-    name_text_input_awaiting_show_ = true;
+    name_text_input_requested_ = false;
+    name_text_input_reopen_pending_ = false;
+    name_text_input_awaiting_show_ = false;
+    name_text_input_hide_pending_ = false;
     set_view(LegacyGameView::name_entry, "return to name entry from attributes");
     return true;
 }
@@ -3529,6 +3557,12 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
                 break;
             }
             pending_name_accept_ = true;
+            if (name_text_input_requested_) {
+                name_text_input_requested_ = false;
+                name_text_input_reopen_pending_ = false;
+                name_text_input_awaiting_show_ = false;
+                name_text_input_hide_pending_ = true;
+            }
             // sub_27A26 passes 30 to sub_3DB83, which waits 30 / 40 + 1 ticks.
             begin_scene_effect(
                 SceneEffectKind::present,
@@ -4855,6 +4889,7 @@ void LegacyGameRuntime::clear_gameplay_session_state() noexcept {
     name_text_input_requested_ = false;
     name_text_input_reopen_pending_ = false;
     name_text_input_awaiting_show_ = false;
+    name_text_input_hide_pending_ = false;
     scene_request_.reset();
     battle_request_.reset();
     pending_menu_item_slot_.reset();
@@ -5410,9 +5445,10 @@ void LegacyGameRuntime::begin_new_game() {
         show_error(name_editor_->error(), LegacyGameView::title);
         return;
     }
-    name_text_input_requested_ = true;
-    name_text_input_reopen_pending_ = true;
-    name_text_input_awaiting_show_ = true;
+    name_text_input_requested_ = false;
+    name_text_input_reopen_pending_ = false;
+    name_text_input_awaiting_show_ = false;
+    name_text_input_hide_pending_ = false;
     set_view(LegacyGameView::name_entry, "new game baseline loaded");
 }
 

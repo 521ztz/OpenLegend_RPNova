@@ -17,6 +17,7 @@
 #include "openlegend/diagnostics/log.hpp"
 #include "openlegend/render/native_motion_projection.hpp"
 #include "openlegend/render/reference_layout.hpp"
+#include "name_text_input_sync.hpp"
 #include "sdl_poll_event_filter.hpp"
 
 namespace openlegend::platform::sdl3 {
@@ -625,12 +626,17 @@ bool SdlRuntimePlatform::is_raw_l2_button_down() const noexcept {
 bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
     const int pending_ime =
         g_pending_soft_keyboard_event.exchange(0, std::memory_order_acq_rel);
-    if (pending_ime == 1 || pending_ime == 2) {
+    if (pending_ime == 1 || pending_ime == 2 || pending_ime == 3) {
         event = {};
-        event.type = pending_ime == 1
-            ? compat::HostEventType::soft_keyboard_shown
-            : compat::HostEventType::soft_keyboard_hidden;
-        event.soft_keyboard_user_dismissed = (pending_ime == 2);
+        if (pending_ime == 1) {
+            event.type = compat::HostEventType::soft_keyboard_shown;
+        } else if (pending_ime == 2) {
+            event.type = compat::HostEventType::soft_keyboard_hidden;
+            event.soft_keyboard_user_dismissed = true;
+        } else {
+            event.type = compat::HostEventType::soft_keyboard_dismiss_requested;
+            event.soft_keyboard_user_dismissed = true;
+        }
         return true;
     }
 
@@ -723,16 +729,104 @@ bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
     return true;
 }
 
+bool SdlRuntimePlatform::is_ime_composing() const noexcept {
+#if defined(__ANDROID__)
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    bool composing = false;
+    if (env != nullptr && activity != nullptr) {
+        jclass clazz = env->GetObjectClass(activity);
+        if (clazz != nullptr) {
+            jmethodID method = env->GetStaticMethodID(clazz, "isImeComposing", "()Z");
+            if (method != nullptr) {
+                composing = env->CallStaticBooleanMethod(clazz, method) == JNI_TRUE;
+            }
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+            env->DeleteLocalRef(clazz);
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(activity);
+    }
+    return composing;
+#else
+    return false;
+#endif
+}
+
 bool SdlRuntimePlatform::synchronize_name_text_input(
     const bool enabled,
     const std::size_t cursor_bytes,
-    const bool force_reopen) noexcept {
+    const bool force_reopen,
+    const bool force_hide) noexcept {
     if (window_ == nullptr) {
         return false;
     }
+    const bool text_active = SDL_TextInputActive(window_);
+    const bool screen_shown = SDL_ScreenKeyboardShown(window_);
+    const auto plan = plan_name_text_input_sync(
+        enabled, force_reopen, force_hide, text_active, screen_shown);
+
     if (!enabled) {
-        return (!SDL_TextInputActive(window_) && !SDL_ScreenKeyboardShown(window_)) ||
-            SDL_StopTextInput(window_);
+        bool ok = true;
+        if (plan.call_stop_text_input) {
+            diagnostics::log_info(
+                "ime sdl_stop_text_input text_active=" +
+                std::string{text_active ? "true" : "false"} +
+                " screen_shown=" + std::string{screen_shown ? "true" : "false"} +
+                " force_hide=" + std::string{force_hide ? "true" : "false"});
+            ok = SDL_StopTextInput(window_);
+#if defined(__ANDROID__)
+            auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+            auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+            if (env != nullptr && activity != nullptr) {
+                jclass clazz = env->GetObjectClass(activity);
+                if (clazz != nullptr) {
+                    jmethodID method = env->GetStaticMethodID(
+                        clazz, "notifySoftKeyboardHideRequested", "(Z)V");
+                    if (method != nullptr) {
+                        env->CallStaticVoidMethod(clazz, method, JNI_FALSE);
+                    }
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                    }
+                    env->DeleteLocalRef(clazz);
+                }
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                }
+                env->DeleteLocalRef(activity);
+            }
+#endif
+        } else if (plan.android_fallback_hide) {
+            diagnostics::log_info("ime android_fallback_hide requested");
+#if defined(__ANDROID__)
+            auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+            auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+            if (env != nullptr && activity != nullptr) {
+                jclass clazz = env->GetObjectClass(activity);
+                if (clazz != nullptr) {
+                    jmethodID method = env->GetStaticMethodID(
+                        clazz, "notifySoftKeyboardHideRequested", "(Z)V");
+                    if (method != nullptr) {
+                        env->CallStaticVoidMethod(clazz, method, JNI_TRUE);
+                    }
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                    }
+                    env->DeleteLocalRef(clazz);
+                }
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                }
+                env->DeleteLocalRef(activity);
+            }
+#endif
+        }
+        return ok;
     }
 
     SDL_Rect text_area{0, 0, 1, 1};
@@ -785,12 +879,21 @@ bool SdlRuntimePlatform::synchronize_name_text_input(
     }
 
     const bool area_ok = !area_valid || SDL_SetTextInputArea(window_, &text_area, cursor);
-    const bool screen_kb_was_shown = SDL_ScreenKeyboardShown(window_);
-    if ((!SDL_TextInputActive(window_) || force_reopen) && !SDL_StartTextInput(window_)) {
-        return false;
+    if (plan.call_start_text_input) {
+        diagnostics::log_info(
+            "ime sdl_start_text_input text_active=" +
+            std::string{text_active ? "true" : "false"} +
+            " screen_shown=" + std::string{screen_shown ? "true" : "false"} +
+            " force_reopen=" + std::string{force_reopen ? "true" : "false"});
+        if (!SDL_StartTextInput(window_)) {
+            return false;
+        }
     }
 #if defined(__ANDROID__)
-    if (force_reopen) {
+    if (plan.call_android_reopen_notify) {
+        diagnostics::log_info(
+            "ime android_reopen_notify force_show=" +
+            std::string{plan.android_fallback_show ? "true" : "false"});
         auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
         auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
         if (env != nullptr && activity != nullptr) {
@@ -802,7 +905,7 @@ bool SdlRuntimePlatform::synchronize_name_text_input(
                     static_cast<void>(env->CallStaticBooleanMethod(
                         clazz,
                         method,
-                        screen_kb_was_shown ? JNI_TRUE : JNI_FALSE,
+                        plan.android_fallback_show ? JNI_TRUE : JNI_FALSE,
                         static_cast<jint>(text_area.x),
                         static_cast<jint>(text_area.y),
                         static_cast<jint>(text_area.w),
@@ -819,8 +922,6 @@ bool SdlRuntimePlatform::synchronize_name_text_input(
             env->DeleteLocalRef(activity);
         }
     }
-#else
-    static_cast<void>(screen_kb_was_shown);
 #endif
     return area_valid && area_ok;
 }
@@ -1174,8 +1275,8 @@ void notify_android_system_back_pressed() noexcept {
     }
 }
 
-void notify_android_soft_keyboard_state(const bool shown) noexcept {
-    g_pending_soft_keyboard_event.store(shown ? 1 : 2, std::memory_order_release);
+void notify_android_soft_keyboard_state(const int state) noexcept {
+    g_pending_soft_keyboard_event.store(state, std::memory_order_release);
     const auto event_type = g_system_back_event_type.load(std::memory_order_acquire);
     if (event_type != 0U) {
         SDL_Event wakeup{};
@@ -1196,12 +1297,18 @@ Java_com_openlegend_rpnova_OpenLegendActivity_nativeOnSystemBackPressed(
 extern "C" JNIEXPORT void JNICALL
 Java_com_openlegend_rpnova_OpenLegendActivity_nativeOnSoftKeyboardShown(
     JNIEnv*, jobject) {
-    openlegend::platform::sdl3::notify_android_soft_keyboard_state(true);
+    openlegend::platform::sdl3::notify_android_soft_keyboard_state(1);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_openlegend_rpnova_OpenLegendActivity_nativeOnSoftKeyboardHidden(
     JNIEnv*, jobject) {
-    openlegend::platform::sdl3::notify_android_soft_keyboard_state(false);
+    openlegend::platform::sdl3::notify_android_soft_keyboard_state(2);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_openlegend_rpnova_OpenLegendActivity_nativeOnSoftKeyboardDismissRequested(
+    JNIEnv*, jobject) {
+    openlegend::platform::sdl3::notify_android_soft_keyboard_state(3);
 }
 #endif

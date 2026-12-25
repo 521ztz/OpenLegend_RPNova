@@ -61,6 +61,13 @@ class ImeVisibilityTracker {
     }
 
     @Synchronized
+    fun onDismissRequestedByNative(): ImeVisibilityEvent {
+        suppressShownUntilHidden = true
+        visible = false
+        return ImeVisibilityEvent.NONE
+    }
+
+    @Synchronized
     fun onReopenRequestedByNative() {
         suppressShownUntilHidden = false
     }
@@ -96,13 +103,21 @@ object SystemBackImePolicy {
             snapshot.immAcceptingText
     }
 
+    fun isComposingSpanActive(composingStart: Int, composingEnd: Int): Boolean {
+        return composingStart >= 0 && composingEnd >= 0 && composingStart != composingEnd
+    }
+
     fun decideBackKey(
         actionDown: Boolean,
         actionUp: Boolean,
         repeatCount: Int,
         softKeyboardVisible: Boolean,
         dismissingIme: Boolean,
+        isFallback: Boolean = false,
     ): BackDispatchResult {
+        if (isFallback) {
+            return BackDispatchResult(BackKeyAction.CONSUME_NOOP, dismissingIme)
+        }
         return when {
             actionDown && repeatCount == 0 -> {
                 if (softKeyboardVisible) {

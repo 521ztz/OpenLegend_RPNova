@@ -90,8 +90,13 @@ public:
 
     NODISCARD bool poll_event(compat::HostEvent& event) override;
 
+    NODISCARD bool is_ime_composing() const noexcept;
+
     NODISCARD bool synchronize_name_text_input(
-        bool enabled, std::size_t cursor_bytes, bool force_reopen = false) noexcept;
+        bool enabled,
+        std::size_t cursor_bytes,
+        bool force_reopen = false,
+        bool force_hide = false) noexcept;
 
     void wait_for_event_or_timeout(std::chrono::nanoseconds timeout) noexcept;
 

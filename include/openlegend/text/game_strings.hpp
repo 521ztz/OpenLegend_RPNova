@@ -93,14 +93,22 @@ inline constexpr std::u8string_view zhuyin_prompt = u8"（注音）：";
 inline constexpr std::u8string_view alphanumeric_prompt = u8"（英數）：";
 inline constexpr std::u8string_view modern_name_input_prompt = u8"（現代輸入）：";
 inline constexpr std::u8string_view name_input_method_hint = u8"F12：切換輸入";
-inline constexpr std::u8string_view name_keyboard_hint_ab = u8"X：鍵盤　A：確定";
-inline constexpr std::u8string_view name_keyboard_hint_ba = u8"X：鍵盤　B：確定";
+inline constexpr std::u8string_view name_empty_hint_ab = u8"A：輸入姓名　B：返回";
+inline constexpr std::u8string_view name_empty_hint_ba = u8"B：輸入姓名　A：返回";
+inline constexpr std::u8string_view name_filled_hint_ab = u8"A：修改姓名　Start：確定　B：返回";
+inline constexpr std::u8string_view name_filled_hint_ba = u8"B：修改姓名　Start：確定　A：返回";
 inline constexpr std::u8string_view no_name_candidates = u8"無此字";
 inline constexpr std::u8string_view candidate_both_pages = u8"＜／＞";
 inline constexpr std::u8string_view candidate_previous_page = u8"＜";
 inline constexpr std::u8string_view candidate_next_page = u8"＞";
 inline constexpr std::u8string_view attribute_question =
     u8"   這樣的屬性滿意嗎？（Ｙ／Ｎ）";
+inline constexpr std::u8string_view attribute_question_gamepad =
+    u8"   這樣的屬性滿意嗎？";
+inline constexpr std::u8string_view attribute_hint_ab =
+    u8"A／Start：接受　Y：重擲　B：返回";
+inline constexpr std::u8string_view attribute_hint_ba =
+    u8"B／Start：接受　Y：重擲　A：返回";
 inline constexpr std::u8string_view quit_prompt = u8"真要離開遊戲（Ｙ／Ｎ）";
 inline constexpr std::u8string_view return_to_title_question = u8"返回主選單？";
 inline constexpr std::u8string_view return_to_title_prompt = u8"返回主選單？（Ｙ／Ｎ）";
@@ -419,13 +427,18 @@ inline constexpr auto kZhuyinPrompt = zhuyin_prompt;
 inline constexpr auto kAlnumPrompt = alphanumeric_prompt;
 inline constexpr auto kModernNameInputPrompt = modern_name_input_prompt;
 inline constexpr auto kNameInputMethodHint = name_input_method_hint;
-inline constexpr auto kNameKeyboardHintAb = name_keyboard_hint_ab;
-inline constexpr auto kNameKeyboardHintBa = name_keyboard_hint_ba;
+inline constexpr auto kNameEmptyHintAb = name_empty_hint_ab;
+inline constexpr auto kNameEmptyHintBa = name_empty_hint_ba;
+inline constexpr auto kNameFilledHintAb = name_filled_hint_ab;
+inline constexpr auto kNameFilledHintBa = name_filled_hint_ba;
 inline constexpr auto kNoNameCandidates = no_name_candidates;
 inline constexpr auto kCandidateBothPages = candidate_both_pages;
 inline constexpr auto kCandidatePreviousPage = candidate_previous_page;
 inline constexpr auto kCandidateNextPage = candidate_next_page;
 inline constexpr auto kAttributeQuestion = attribute_question;
+inline constexpr auto kAttributeQuestionGamepad = attribute_question_gamepad;
+inline constexpr auto kAttributeHintAb = attribute_hint_ab;
+inline constexpr auto kAttributeHintBa = attribute_hint_ba;
 inline constexpr auto kQuitPrompt = quit_prompt;
 inline constexpr auto kReturnToTitleQuestion = return_to_title_question;
 inline constexpr auto kReturnToTitlePrompt = return_to_title_prompt;

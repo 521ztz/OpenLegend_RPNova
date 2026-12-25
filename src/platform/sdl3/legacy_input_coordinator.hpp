@@ -135,7 +135,8 @@ private:
         std::uint32_t frame_tick);
 
     void dispatch_gamepad_special_actions(
-        const std::vector<input::GamepadSpecialAction>& actions);
+        const std::vector<input::GamepadSpecialAction>& actions,
+        const SdlRuntimePlatform* platform = nullptr);
 
     void log_stick_step_diagnostics(
         std::chrono::steady_clock::time_point now,

@@ -79,16 +79,16 @@ void GamepadYesNoController::set_attributes_roll_active(const bool active) noexc
 
 void GamepadYesNoController::set_name_entry_state(
     const bool modern_active,
-    const bool soft_keyboard_visible,
-    const bool name_empty) noexcept {
+    const bool soft_keyboard_visible) noexcept {
     if (modern_active &&
         (!name_entry_modern_active_ ||
          name_entry_keyboard_visible_ != soft_keyboard_visible)) {
         require_release_mask_ |= held_buttons_mask_;
+        start_hold_active_ = false;
+        start_close_pending_ = false;
     }
     name_entry_modern_active_ = modern_active;
     name_entry_keyboard_visible_ = soft_keyboard_visible;
-    name_entry_empty_ = name_empty;
 }
 
 void GamepadYesNoController::set_cheat_menu_open(const bool open) noexcept {
@@ -338,34 +338,38 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
             return actions;
         }
         if (name_entry_modern_active_) {
-            if (name_entry_keyboard_visible_) {
-                if (button == compat::GamepadButton::west ||
-                    button == confirm_button()) {
-                    return actions;
+            if (button == compat::GamepadButton::west ||
+                button == compat::GamepadButton::north) {
+                return actions;
+            }
+            if (button == compat::GamepadButton::start) {
+                if (!was_held && (require_release_mask_ & bit) == 0U) {
+                    require_release_mask_ |= bit;
+                    start_hold_active_ = false;
+                    start_close_pending_ = false;
+                    special_actions_.push_back(
+                        GamepadSpecialAction::confirm_name_entry);
                 }
-            } else {
-                if (button == compat::GamepadButton::west) {
-                    if (!was_held && (require_release_mask_ & bit) == 0U) {
-                        require_release_mask_ |= bit;
-                        special_actions_.push_back(
-                            GamepadSpecialAction::open_name_keyboard);
-                    }
-                    return actions;
+                return actions;
+            }
+            if (button == confirm_button()) {
+                if (!name_entry_keyboard_visible_ &&
+                    !was_held && (require_release_mask_ & bit) == 0U) {
+                    require_release_mask_ |= bit;
+                    special_actions_.push_back(
+                        GamepadSpecialAction::open_name_keyboard);
                 }
-                if (button == confirm_button()) {
-                    if (!was_held && (require_release_mask_ & bit) == 0U) {
-                        if (name_entry_empty_) {
-                            require_release_mask_ |= bit;
-                            special_actions_.push_back(
-                                GamepadSpecialAction::open_name_keyboard);
-                        } else {
-                            active_normal_keys_[index] = compat::HostKey::enter;
-                            actions.push_back(
-                                GamepadKeyAction{compat::HostKey::enter, true, false});
-                        }
-                    }
-                    return actions;
+                return actions;
+            }
+            if (button == cancel_button()) {
+                if (!was_held && (require_release_mask_ & bit) == 0U) {
+                    require_release_mask_ |= bit;
+                    special_actions_.push_back(
+                        name_entry_keyboard_visible_
+                            ? GamepadSpecialAction::dismiss_name_keyboard
+                            : GamepadSpecialAction::cancel_name_entry);
                 }
+                return actions;
             }
         }
         if (button == compat::GamepadButton::west) {
@@ -438,8 +442,21 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
     }
 
     if (mode_ == YesNoPromptMode::standard) {
-        if (attributes_roll_active_ && button == compat::GamepadButton::west) {
-            special_actions_.push_back(GamepadSpecialAction::apply_baberuth_attributes);
+        if (attributes_roll_active_) {
+            if (button == compat::GamepadButton::west) {
+                special_actions_.push_back(GamepadSpecialAction::apply_baberuth_attributes);
+            } else if (button == compat::GamepadButton::north) {
+                require_release_mask_ |= bit;
+                actions.push_back(GamepadKeyAction{compat::HostKey::n, true, false});
+                actions.push_back(GamepadKeyAction{compat::HostKey::n, false, false});
+            } else if (button == confirm_button() || button == compat::GamepadButton::start) {
+                require_release_mask_ |= bit;
+                actions.push_back(GamepadKeyAction{compat::HostKey::y, true, false});
+                actions.push_back(GamepadKeyAction{compat::HostKey::y, false, false});
+            } else if (button == cancel_button()) {
+                require_release_mask_ |= bit;
+                special_actions_.push_back(GamepadSpecialAction::return_to_name_entry);
+            }
             return actions;
         }
         if (button == confirm_button()) {
@@ -571,7 +588,6 @@ void GamepadYesNoController::reset() noexcept {
     attributes_roll_active_ = false;
     name_entry_modern_active_ = false;
     name_entry_keyboard_visible_ = false;
-    name_entry_empty_ = false;
     paging_active_ = false;
     paging_repeat_enabled_ = true;
     minimap_open_ = false;

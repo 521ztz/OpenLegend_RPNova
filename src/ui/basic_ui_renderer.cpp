@@ -261,12 +261,23 @@ bool BasicUiRenderer::render_name_entry(
             return false;
         }
     }
-    if (show_soft_keyboard_hint && modern_input && !editor.accepted()) {
-        const auto hint =
-            yes_no_prompt_style_ == text::YesNoPromptStyle::gamepad_ba
-                ? kNameKeyboardHintBa
-                : kNameKeyboardHintAb;
-        return draw_text_utf8(framebuffer, 96, 180, hint, text_colors::candidate);
+    if (show_soft_keyboard_hint && modern_input && !editor.accepted() &&
+        yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard) {
+        const bool swapped = yes_no_prompt_style_ == text::YesNoPromptStyle::gamepad_ba;
+        if (editor.name().empty()) {
+            return draw_text_utf8(
+                framebuffer,
+                80,
+                180,
+                swapped ? kNameEmptyHintBa : kNameEmptyHintAb,
+                text_colors::candidate);
+        }
+        return draw_text_utf8(
+            framebuffer,
+            28,
+            180,
+            swapped ? kNameFilledHintBa : kNameFilledHintAb,
+            text_colors::candidate);
     }
     return !editor.no_candidates() ||
         draw_text_utf8(framebuffer, 240, 161, kNoNameCandidates, text_colors::notice);
@@ -282,15 +293,15 @@ bool BasicUiRenderer::render_attributes(
     framebuffer.clear(palette_colors::menu_background);
     text::GameText question;
     question.append_legacy(text::Big5TextView{name});
-    auto prompt_template = kAttributeQuestion;
     const bool gamepad_prompt =
         yes_no_prompt_style_ != text::YesNoPromptStyle::keyboard;
-    if (gamepad_prompt && prompt_template.starts_with(u8"   ")) {
-        prompt_template.remove_prefix(2U);
+    if (gamepad_prompt) {
+        question.append_utf8(kAttributeQuestionGamepad);
+    } else {
+        question.append_utf8(text::format_yes_no_prompt(kAttributeQuestion, yes_no_prompt_style_));
     }
-    question.append_utf8(text::format_yes_no_prompt(prompt_template, yes_no_prompt_style_));
     if (!draw_text_mixed(
-            framebuffer, gamepad_prompt ? 4 : 8, 8, question, text_colors::attribute_question)) {
+            framebuffer, 8, 8, question, text_colors::attribute_question)) {
         return false;
     }
     for (std::size_t index = 0U; index < kRandomAttributeWords.size(); ++index) {
@@ -351,11 +362,15 @@ bool BasicUiRenderer::render_attributes(
         return false;
     }
     if (gamepad_prompt) {
+        const auto hint =
+            yes_no_prompt_style_ == text::YesNoPromptStyle::gamepad_ba
+                ? kAttributeHintBa
+                : kAttributeHintAb;
         return draw_text_utf8(
             framebuffer,
-            116,
+            32,
             178,
-            u8"X：密技屬性",
+            hint,
             text_colors::attribute_question);
     }
     return true;

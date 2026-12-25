@@ -106,8 +106,7 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
     gamepad_yes_no_.set_attributes_roll_active(game_.awaiting_new_game_attributes());
     gamepad_yes_no_.set_name_entry_state(
         game_.name_entry_modern_active(),
-        game_.wants_text_input(),
-        game_.name_entry_empty());
+        game_.wants_text_input());
     gamepad_yes_no_.set_paging_active(game_.gamepad_paging_active());
     gamepad_yes_no_.set_paging_repeat_enabled(!game_.item_category_paging_active());
     gamepad_yes_no_.set_minimap_open(game_.world_minimap_open());
@@ -285,7 +284,8 @@ void LegacyInputCoordinator::log_stick_step_diagnostics(
 }
 
 void LegacyInputCoordinator::dispatch_gamepad_special_actions(
-    const std::vector<input::GamepadSpecialAction>& actions) {
+    const std::vector<input::GamepadSpecialAction>& actions,
+    const SdlRuntimePlatform* const platform) {
     for (const auto action : actions) {
         switch (action) {
         case input::GamepadSpecialAction::toggle_status_items:
@@ -331,8 +331,32 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
             break;
         case input::GamepadSpecialAction::open_name_keyboard:
             diagnostics::log_info(
-                "name_entry soft keyboard reopen requested=" +
+                "ime request_show source=gamepad_a requested=" +
                 std::string{game_.request_name_text_input() ? "true" : "false"});
+            break;
+        case input::GamepadSpecialAction::dismiss_name_keyboard:
+            diagnostics::log_info(
+                "ime request_hide source=gamepad_b dismissed=" +
+                std::string{game_.dismiss_name_text_input() ? "true" : "false"});
+            break;
+        case input::GamepadSpecialAction::cancel_name_entry:
+            diagnostics::log_info(
+                "name_entry cancel_to_title source=gamepad_b cancelled=" +
+                std::string{game_.cancel_name_entry_to_title() ? "true" : "false"});
+            break;
+        case input::GamepadSpecialAction::confirm_name_entry: {
+            const bool ime_composing = platform != nullptr && platform->is_ime_composing();
+            const bool accepted = game_.confirm_name_entry(ime_composing);
+            diagnostics::log_info(
+                "name_entry start confirm accepted=" +
+                std::string{accepted ? "true" : "false"} +
+                " ime_composing=" + std::string{ime_composing ? "true" : "false"});
+            break;
+        }
+        case input::GamepadSpecialAction::return_to_name_entry:
+            diagnostics::log_info(
+                "attributes return_to_name_entry source=gamepad_b returned=" +
+                std::string{game_.return_to_name_entry_from_attributes() ? "true" : "false"});
             break;
         case input::GamepadSpecialAction::none:
             break;
@@ -479,7 +503,8 @@ void LegacyInputCoordinator::process_host_events(
                 event.repeat,
                 input_now);
             dispatch_gamepad_actions(actions, key_repeat, input_now, frame_tick);
-            dispatch_gamepad_special_actions(gamepad_yes_no_.take_special_actions());
+            dispatch_gamepad_special_actions(
+                gamepad_yes_no_.take_special_actions(), &platform);
             if (dpad_8way_active_) {
                 refresh_walking_sector();
             }
@@ -521,13 +546,19 @@ void LegacyInputCoordinator::process_host_events(
             game_.handle_text_input(std::u8string_view{
                 reinterpret_cast<const char8_t*>(event.text.data()),
                 event.text.size()});
+        } else if (event.type == compat::HostEventType::soft_keyboard_dismiss_requested) {
+            diagnostics::log_info(
+                "ime request_hide source=android_back dismissed=" +
+                std::string{game_.dismiss_name_text_input() ? "true" : "false"});
         } else if (event.type == compat::HostEventType::soft_keyboard_shown) {
             game_.notify_name_text_input_shown();
-            diagnostics::log_info("name_entry soft keyboard shown");
+            diagnostics::log_info(
+                "ime observed_shown requested=" +
+                std::string{game_.wants_text_input() ? "true" : "false"});
         } else if (event.type == compat::HostEventType::soft_keyboard_hidden) {
             game_.notify_name_text_input_hidden(event.soft_keyboard_user_dismissed);
             diagnostics::log_info(
-                "name_entry soft keyboard hidden user_dismissed=" +
+                "ime observed_hidden user_dismissed=" +
                 std::string{event.soft_keyboard_user_dismissed ? "true" : "false"});
         }
         synchronize();
@@ -837,8 +868,9 @@ void LegacyInputCoordinator::synchronize_name_text_input(
     SdlRuntimePlatform& platform) {
     const auto enabled = game_.wants_text_input();
     const auto force_reopen = enabled && game_.take_name_text_input_reopen_request();
+    const auto force_hide = !enabled && game_.take_name_text_input_hide_request();
     if (platform.synchronize_name_text_input(
-            enabled, game_.name_input_cursor_bytes(), force_reopen)) {
+            enabled, game_.name_input_cursor_bytes(), force_reopen, force_hide)) {
         text_input_failure_reported_ = false;
         return;
     }
@@ -851,7 +883,7 @@ void LegacyInputCoordinator::synchronize_name_text_input(
     }
     if (enabled) {
         game_.set_name_input_method(input::NameInputMethod::legacy);
-        static_cast<void>(platform.synchronize_name_text_input(false, 0U, false));
+        static_cast<void>(platform.synchronize_name_text_input(false, 0U, false, true));
     }
 }
 

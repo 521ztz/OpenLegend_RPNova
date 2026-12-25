@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.system.Os
 import android.text.InputType
 import android.util.Log
@@ -13,13 +14,24 @@ import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
+import java.lang.reflect.Field
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.libsdl.app.SDLActivity
 
 class OpenLegendActivity : SDLActivity() {
     companion object {
         @Volatile
         private var activeInstance: OpenLegendActivity? = null
+
+        @Volatile
+        private var dummyEditIcField: Field? = null
+
+        @Volatile
+        private var dummyEditIcFieldLookedUp = false
 
         @JvmStatic
         fun notifySoftKeyboardReopenRequested(
@@ -29,6 +41,7 @@ class OpenLegendActivity : SDLActivity() {
             w: Int,
             h: Int,
         ): Boolean {
+            Log.i("OpenLegend", "ime reopen_requested forceShow=$forceShow")
             activeInstance?.onReopenSoftKeyboardRequested()
             return if (forceShow) {
                 SDLActivity.showTextInput(
@@ -42,11 +55,53 @@ class OpenLegendActivity : SDLActivity() {
                 true
             }
         }
+
+        @JvmStatic
+        fun notifySoftKeyboardHideRequested(fallbackHide: Boolean) {
+            val activity = activeInstance ?: return
+            activity.onHideSoftKeyboardRequested(fallbackHide)
+        }
+
+        @JvmStatic
+        fun isImeComposing(): Boolean {
+            val activity = activeInstance ?: return false
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return activity.readImeComposingOnUiThread()
+            }
+            val result = AtomicBoolean(false)
+            val latch = CountDownLatch(1)
+            activity.runOnUiThread {
+                try {
+                    result.set(activity.readImeComposingOnUiThread())
+                } finally {
+                    latch.countDown()
+                }
+            }
+            return try {
+                latch.await(50L, TimeUnit.MILLISECONDS) && result.get()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+        }
+
+        private fun getDummyEditIcField(target: View): Field? {
+            if (!dummyEditIcFieldLookedUp) {
+                dummyEditIcField = runCatching {
+                    target.javaClass.getDeclaredField("ic").apply {
+                        isAccessible = true
+                    }
+                }.getOrNull()
+                dummyEditIcFieldLookedUp = true
+            }
+            return dummyEditIcField
+        }
     }
 
     private external fun nativeOnSystemBackPressed()
     private external fun nativeOnSoftKeyboardShown()
     private external fun nativeOnSoftKeyboardHidden()
+    private external fun nativeOnSoftKeyboardDismissRequested()
     private var dismissingIme = false
     private val imeTracker = ImeVisibilityTracker()
     private var globalLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
@@ -116,12 +171,48 @@ class OpenLegendActivity : SDLActivity() {
         }
     }
 
+    private fun dispatchSoftKeyboardDismissRequested() {
+        try {
+            nativeOnSoftKeyboardDismissRequested()
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
+    private fun readImeComposingOnUiThread(): Boolean {
+        val textEdit = SDLActivity.mTextEdit ?: return false
+        val ic = runCatching { getDummyEditIcField(textEdit)?.get(textEdit) }.getOrNull()
+        val baseIc = ic as? BaseInputConnection ?: return false
+        val editable = baseIc.editable ?: return false
+        val composingStart = BaseInputConnection.getComposingSpanStart(editable)
+        val composingEnd = BaseInputConnection.getComposingSpanEnd(editable)
+        return SystemBackImePolicy.isComposingSpanActive(composingStart, composingEnd)
+    }
+
     private fun onReopenSoftKeyboardRequested() {
         imeTracker.onReopenRequestedByNative()
     }
 
+    private fun onHideSoftKeyboardRequested(fallbackHide: Boolean) {
+        imeTracker.onDismissRequestedByNative()
+        if (!fallbackHide) {
+            return
+        }
+        runOnUiThread {
+            Log.i("OpenLegend", "ime android_fallback_hide")
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            val token = SDLActivity.mTextEdit?.windowToken ?: window?.decorView?.windowToken
+            if (token != null) {
+                imm?.hideSoftInputFromWindow(token, 0)
+            }
+        }
+    }
+
     private fun onObservedSoftKeyboardVisibility(nowVisible: Boolean) {
-        when (imeTracker.onObservedVisibility(nowVisible)) {
+        val event = imeTracker.onObservedVisibility(nowVisible)
+        if (event != ImeVisibilityEvent.NONE) {
+            Log.i("OpenLegend", "ime observed source=android_insets visible=$nowVisible event=$event")
+        }
+        when (event) {
             ImeVisibilityEvent.SHOWN -> dispatchSoftKeyboardShown()
             ImeVisibilityEvent.HIDDEN -> dispatchSoftKeyboardHidden()
             ImeVisibilityEvent.NONE -> Unit
@@ -129,27 +220,21 @@ class OpenLegendActivity : SDLActivity() {
     }
 
     private fun dismissSoftKeyboard() {
-        if (imeTracker.onDismissRequestedByBack() == ImeVisibilityEvent.HIDDEN) {
-            dispatchSoftKeyboardHidden()
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window?.insetsController?.hide(WindowInsets.Type.ime())
-        }
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        val token = SDLActivity.mTextEdit?.windowToken ?: window?.decorView?.windowToken
-        if (token != null) {
-            imm?.hideSoftInputFromWindow(token, 0)
-        }
+        imeTracker.onDismissRequestedByBack()
+        Log.i("OpenLegend", "ime dismiss_requested source=android_back")
+        dispatchSoftKeyboardDismissRequested()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            val isFallback = (event.flags and KeyEvent.FLAG_FALLBACK) != 0
             val decision = SystemBackImePolicy.decideBackKey(
                 actionDown = event.action == KeyEvent.ACTION_DOWN,
                 actionUp = event.action == KeyEvent.ACTION_UP,
                 repeatCount = event.repeatCount,
                 softKeyboardVisible = isSoftKeyboardVisible(),
                 dismissingIme = dismissingIme,
+                isFallback = isFallback,
             )
             dismissingIme = decision.nextDismissingIme
             return when (decision.action) {

@@ -22,6 +22,7 @@ enum class HostEventType {
     text_input,
     soft_keyboard_shown,
     soft_keyboard_hidden,
+    soft_keyboard_dismiss_requested,
 };
 
 enum class HostKey : std::uint8_t {
