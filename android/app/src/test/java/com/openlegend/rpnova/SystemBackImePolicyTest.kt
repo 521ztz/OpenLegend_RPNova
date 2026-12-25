@@ -407,6 +407,114 @@ fun main() {
     syncedAscii.updateText()
     assertEquals("sdl_ic_after_sync_commit_ascii", "ac", syncedAscii.gameText)
 
+    // 12. Name entry Android inputType flags: remove AUTO_CORRECT | AUTO_COMPLETE,
+    //     add NO_SUGGESTIONS, preserve CLASS_TEXT | CAP_SENTENCES | MULTI_LINE, zero password flags.
+    val nameInputType = SystemBackImePolicy.buildNameEntryInputType()
+    assertEquals("name_input_type_exact", 0xa4001, nameInputType)
+    assertEquals("name_input_type_no_autocorrect", 0, nameInputType and 0x08000)
+    assertEquals("name_input_type_no_autocomplete", 0, nameInputType and 0x10000)
+    assertTrue("name_input_type_has_no_suggestions", (nameInputType and 0x80000) != 0)
+    assertTrue("name_input_type_has_class_text", (nameInputType and 0x00001) != 0)
+    assertTrue("name_input_type_has_cap_sentences", (nameInputType and 0x04000) != 0)
+    assertTrue("name_input_type_has_multiline", (nameInputType and 0x20000) != 0)
+    val variation = nameInputType and 0xFF0
+    assertTrue("name_input_type_not_password", variation != 0x80 && variation != 0x90 && variation != 0xE0)
+
+    // 13. IME languageTag / locale classification (en & zz are LATIN_ALPHABET; CJK/unknown are conservative).
+    assertEquals("lang_en", ImeLanguageKind.LATIN_ALPHABET, SystemBackImePolicy.classifyImeLanguage("en", null))
+    assertEquals("lang_en_us", ImeLanguageKind.LATIN_ALPHABET, SystemBackImePolicy.classifyImeLanguage("en-US", null))
+    assertEquals("lang_en_gb", ImeLanguageKind.LATIN_ALPHABET, SystemBackImePolicy.classifyImeLanguage("en-GB", null))
+    assertEquals("lang_en_underscore", ImeLanguageKind.LATIN_ALPHABET, SystemBackImePolicy.classifyImeLanguage("en_US", null))
+    assertEquals("lang_zz", ImeLanguageKind.LATIN_ALPHABET, SystemBackImePolicy.classifyImeLanguage("zz", null))
+    assertEquals("lang_zz_upper", ImeLanguageKind.LATIN_ALPHABET, SystemBackImePolicy.classifyImeLanguage("ZZ-ZZ", null))
+    assertEquals("lang_fallback_locale_en", ImeLanguageKind.LATIN_ALPHABET, SystemBackImePolicy.classifyImeLanguage("", "en_US"))
+    assertEquals("lang_fallback_locale_zz", ImeLanguageKind.LATIN_ALPHABET, SystemBackImePolicy.classifyImeLanguage(null, "zz"))
+    assertEquals("lang_zh", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage("zh", null))
+    assertEquals("lang_zh_cn", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage("zh-CN", null))
+    assertEquals("lang_zh_tw", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage("zh-TW", null))
+    assertEquals("lang_zh_hant_tw", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage("zh-Hant-TW", null))
+    assertEquals("lang_fallback_locale_zh", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage("   ", "zh_CN"))
+    assertEquals("lang_ja", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage("ja", null))
+    assertEquals("lang_ko", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage("ko", null))
+    assertEquals("lang_null", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage(null, null))
+    assertEquals("lang_blank", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage("", ""))
+    assertEquals("lang_und", ImeLanguageKind.CJK_OR_UNKNOWN, SystemBackImePolicy.classifyImeLanguage("und", null))
+
+    // 14. Composition state classification & B/Start gating.
+    val stateNone = SystemBackImePolicy.classifyImeComposition(-1, -1, "zh-CN", null)
+    assertEquals("comp_state_none", ImeCompositionState.NONE, stateNone)
+    assertFalse("comp_none_b_allowed", SystemBackImePolicy.shouldBlockGamepadBackspace(stateNone))
+    assertFalse("comp_none_start_allowed", SystemBackImePolicy.shouldBlockStartConfirm(stateNone))
+    assertFalse("comp_none_no_finish", SystemBackImePolicy.shouldFinishComposingOnGamepadBackspace(stateNone))
+
+    for (tag in listOf("en", "en-US", "zz")) {
+        val stateLatin = SystemBackImePolicy.classifyImeComposition(0, 3, tag, null)
+        assertEquals("comp_state_latin_$tag", ImeCompositionState.LATIN_COMPOSING, stateLatin)
+        assertFalse("comp_latin_b_allowed_$tag", SystemBackImePolicy.shouldBlockGamepadBackspace(stateLatin))
+        assertFalse("comp_latin_start_allowed_$tag", SystemBackImePolicy.shouldBlockStartConfirm(stateLatin))
+        assertTrue("comp_latin_finish_$tag", SystemBackImePolicy.shouldFinishComposingOnGamepadBackspace(stateLatin))
+    }
+    for (tag in listOf("zh-CN", "zh-TW", "", null)) {
+        val stateBlock = SystemBackImePolicy.classifyImeComposition(1, 3, tag, null)
+        assertEquals("comp_state_block_$tag", ImeCompositionState.BLOCKING_COMPOSING, stateBlock)
+        assertTrue("comp_block_b_blocked_$tag", SystemBackImePolicy.shouldBlockGamepadBackspace(stateBlock))
+        assertTrue("comp_block_start_blocked_$tag", SystemBackImePolicy.shouldBlockStartConfirm(stateBlock))
+        assertFalse("comp_block_no_finish_$tag", SystemBackImePolicy.shouldFinishComposingOnGamepadBackspace(stateBlock))
+    }
+
+    // 15. SDLInputConnection Latin fallback delete + sync + continue typing.
+    // Case A: "abc" composing (0, 3) with "zz" -> finish composing, delete 'c' -> "ab", sync -> type 'd' -> "abd".
+    val latinA = SimulatedSdlIc(editable = "abc", committedText = "abc", gameText = "abc")
+    val stateA = SystemBackImePolicy.classifyImeComposition(0, 3, "zz", null)
+    assertFalse("latin_a_b_allowed", SystemBackImePolicy.shouldBlockGamepadBackspace(stateA))
+    assertTrue("latin_a_finish", SystemBackImePolicy.shouldFinishComposingOnGamepadBackspace(stateA))
+    latinA.gameText = "ab"
+    latinA.editable = latinA.gameText
+    latinA.committedText = latinA.gameText
+    latinA.editable = "abd"
+    latinA.updateText()
+    assertEquals("latin_a_continue_typing", "abd", latinA.gameText)
+
+    // Case B: Chinese "張" + English composing "ab" (1, 3) with "en-US" -> delete 'b', 'a', type '1', delete '1', delete '張'.
+    val latinB = SimulatedSdlIc(editable = "張ab", committedText = "張ab", gameText = "張ab")
+    val stateB = SystemBackImePolicy.classifyImeComposition(1, 3, "en-US", null)
+    assertFalse("latin_b_b_allowed", SystemBackImePolicy.shouldBlockGamepadBackspace(stateB))
+    latinB.gameText = "張a"
+    latinB.editable = latinB.gameText
+    latinB.committedText = latinB.gameText
+    latinB.gameText = "張"
+    latinB.editable = latinB.gameText
+    latinB.committedText = latinB.gameText
+    latinB.editable = "張1"
+    latinB.updateText()
+    assertEquals("latin_b_append_digit", "張1", latinB.gameText)
+    latinB.gameText = "張"
+    latinB.editable = latinB.gameText
+    latinB.committedText = latinB.gameText
+    latinB.gameText = ""
+    latinB.editable = ""
+    latinB.committedText = ""
+    assertEquals("latin_b_empty", "", latinB.gameText)
+
+    // Case C: English + digits + punctuation "A1!" -> delete '!', '1', 'A' -> "".
+    val latinC = SimulatedSdlIc(editable = "A1!", committedText = "A1!", gameText = "A1!")
+    for (expected in listOf("A1", "A", "")) {
+        latinC.gameText = expected
+        latinC.editable = expected
+        latinC.committedText = expected
+    }
+    assertEquals("latin_c_empty", "", latinC.gameText)
+
+    // Case D: Chinese composing "張wu" (1, 3) with "zh-CN" or unknown null -> B blocked, commit "無" -> "張無".
+    for (tag in listOf("zh-CN", null)) {
+        val cjkD = SimulatedSdlIc(editable = "張wu", committedText = "張wu", gameText = "張wu")
+        val stateD = SystemBackImePolicy.classifyImeComposition(1, 3, tag, null)
+        assertTrue("cjk_d_blocked_$tag", SystemBackImePolicy.shouldBlockGamepadBackspace(stateD))
+        cjkD.editable = "張無"
+        cjkD.updateText()
+        assertEquals("cjk_d_commit_preserves_prefix_$tag", "張無", cjkD.gameText)
+    }
+
     if (failures > 0) {
         System.err.println("SystemBackImePolicyTest FAILED ($failures failures)")
         kotlin.system.exitProcess(1)

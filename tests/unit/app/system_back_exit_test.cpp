@@ -1968,6 +1968,21 @@ void test_name_text_input_single_call_sync_plan() {
             }
         }
     }
+
+    // Android name entry inputType flags: remove AUTO_CORRECT | AUTO_COMPLETE, add NO_SUGGESTIONS,
+    // keep CLASS_TEXT | CAP_SENTENCES | MULTI_LINE, and never set password variation bits.
+    constexpr auto name_input_type =
+        openlegend::platform::sdl3::build_name_entry_android_input_type();
+    OL_CHECK(openlegend::platform::sdl3::kSdlDefaultAndroidTextInputType == 0x0003c001);
+    OL_CHECK(name_input_type == 0x000a4001);
+    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagAutoCorrect) == 0);
+    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagAutoComplete) == 0);
+    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagNoSuggestions) != 0);
+    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeClassText) != 0);
+    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagCapSentences) != 0);
+    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagMultiLine) != 0);
+    constexpr auto variation = name_input_type & 0x00000FF0;
+    OL_CHECK(variation != 0x80 && variation != 0x90 && variation != 0xE0);
 }
 
 void test_new_game_name_entry_and_attributes_flows(
@@ -2177,6 +2192,64 @@ void test_new_game_name_entry_and_attributes_flows(
         rt.handle_text_input(u8"B");
         OL_CHECK(rt.name_input_cursor_bytes() == 4U);
         OL_CHECK(rt.name_utf8() == u8"張AB");
+
+        // Mixed English + digits + punctuation while keyboard visible: B deletes char-by-char
+        // (long-press B only deletes 1 char), then typing again works.
+        rt.handle_text_input(u8"1!");
+        OL_CHECK(rt.name_input_cursor_bytes() == 6U);
+        OL_CHECK(rt.name_utf8() == u8"張AB1!");
+        for (const auto& [expected_bytes, expected_utf8] : {
+                 std::pair{std::size_t{5U}, std::u8string_view{u8"張AB1"}},
+                 std::pair{std::size_t{4U}, std::u8string_view{u8"張AB"}},
+                 std::pair{std::size_t{3U}, std::u8string_view{u8"張A"}},
+             }) {
+            now += std::chrono::milliseconds{100};
+            h.sync_state(now);
+            OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
+            handle_special(rt, h.pad.take_special_actions(), false);
+            OL_CHECK(h.pad.handle_button(cancel_btn, true, true, now + std::chrono::milliseconds{10}).empty());
+            OL_CHECK(h.pad.take_special_actions().empty());
+            static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
+            OL_CHECK(rt.name_input_cursor_bytes() == expected_bytes);
+            OL_CHECK(rt.name_utf8() == expected_utf8);
+            OL_CHECK(rt.wants_text_input());
+        }
+        // Delete 'A' then Chinese '張' (2 bytes), then type "ab12" and confirm directly with Start (Latin fallback: blocking_composing=false).
+        now += std::chrono::milliseconds{100};
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
+        handle_special(rt, h.pad.take_special_actions(), false);
+        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
+        OL_CHECK(rt.name_utf8() == u8"張");
+        now += std::chrono::milliseconds{100};
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
+        handle_special(rt, h.pad.take_special_actions(), false);
+        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
+        OL_CHECK(rt.name_entry_empty());
+        rt.handle_text_input(u8"ab12");
+        OL_CHECK(rt.name_utf8() == u8"ab12");
+        now += std::chrono::milliseconds{100};
+        h.sync_state(now);
+        OL_CHECK(h.pad.handle_button(GamepadButton::start, true, false, now).empty());
+        handle_special(rt, h.pad.take_special_actions(), false);
+        static_cast<void>(h.pad.handle_button(GamepadButton::start, false, false, now + std::chrono::milliseconds{10}));
+        OL_CHECK(Access::name_editor(rt)->accepted());
+        OL_CHECK(rt.take_name_text_input_hide_request());
+        advance_to_attributes(rt);
+        OL_CHECK(rt.view() == LegacyGameView::attributes);
+        OL_CHECK(rt.game_state().ranger()->roles[0].name == u8"ab12");
+        now += std::chrono::milliseconds{100};
+        OL_CHECK(h.press_system_back(now) == SystemBackOutcome::return_to_name_entry);
+        OL_CHECK(rt.view() == LegacyGameView::name_entry);
+        OL_CHECK(rt.name_utf8() == u8"ab12");
+        OL_CHECK(!rt.wants_text_input());
+        // Restore "張AB" for the downstream filled-hint check (return to title first so load_new_game_snapshot starts cleanly).
+        now += std::chrono::milliseconds{100};
+        OL_CHECK(h.press_system_back(now) == SystemBackOutcome::return_to_title);
+        OL_CHECK(rt.view() == LegacyGameView::title);
+        Access::load_new_game_snapshot(rt);
+        h.sync_state(now);
+        rt.handle_text_input(u8"張AB");
+        OL_CHECK(rt.name_input_cursor_bytes() == 4U);
 
         // Dismiss via system down-triangle -> name preserved -> filled hint differs between ab/ba.
         rt.notify_name_text_input_hidden(false);
