@@ -729,48 +729,8 @@ bool SdlRuntimePlatform::poll_event(compat::HostEvent& event) {
     return true;
 }
 
-bool SdlRuntimePlatform::is_ime_composing() const noexcept {
-    return query_ime_composition_kind() == ImeCompositionKind::blocking_composing;
-}
-
-ImeCompositionKind SdlRuntimePlatform::query_ime_composition_kind() const noexcept {
-#if defined(__ANDROID__)
-    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
-    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
-    jint state = 0;
-    if (env != nullptr && activity != nullptr) {
-        jclass clazz = env->GetObjectClass(activity);
-        if (clazz != nullptr) {
-            jmethodID method = env->GetStaticMethodID(
-                clazz, "queryImeCompositionState", "()I");
-            if (method != nullptr) {
-                state = env->CallStaticIntMethod(clazz, method);
-            }
-            if (env->ExceptionCheck()) {
-                env->ExceptionClear();
-                state = static_cast<jint>(ImeCompositionKind::blocking_composing);
-            }
-            env->DeleteLocalRef(clazz);
-        }
-        if (env->ExceptionCheck()) {
-            env->ExceptionClear();
-            state = static_cast<jint>(ImeCompositionKind::blocking_composing);
-        }
-        env->DeleteLocalRef(activity);
-    }
-    switch (state) {
-    case 0: return ImeCompositionKind::none;
-    case 1: return ImeCompositionKind::latin_composing;
-    default: return ImeCompositionKind::blocking_composing;
-    }
-#else
-    return ImeCompositionKind::none;
-#endif
-}
-
 void SdlRuntimePlatform::sync_name_text_input_committed_text(
-    const std::u8string_view utf8_text,
-    const bool finish_latin_composing) const noexcept {
+    const std::u8string_view utf8_text) const noexcept {
 #if defined(__ANDROID__)
     auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
     auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
@@ -778,7 +738,7 @@ void SdlRuntimePlatform::sync_name_text_input_committed_text(
         jclass clazz = env->GetObjectClass(activity);
         if (clazz != nullptr) {
             jmethodID method = env->GetStaticMethodID(
-                clazz, "syncCommittedNameText", "(Ljava/lang/String;Z)V");
+                clazz, "syncCommittedNameText", "(Ljava/lang/String;)V");
             if (method != nullptr) {
                 std::string text;
                 text.assign(
@@ -786,11 +746,7 @@ void SdlRuntimePlatform::sync_name_text_input_committed_text(
                     utf8_text.size());
                 jstring jtext = env->NewStringUTF(text.c_str());
                 if (jtext != nullptr) {
-                    env->CallStaticVoidMethod(
-                        clazz,
-                        method,
-                        jtext,
-                        finish_latin_composing ? JNI_TRUE : JNI_FALSE);
+                    env->CallStaticVoidMethod(clazz, method, jtext);
                     env->DeleteLocalRef(jtext);
                 }
             }
@@ -806,7 +762,6 @@ void SdlRuntimePlatform::sync_name_text_input_committed_text(
     }
 #else
     static_cast<void>(utf8_text);
-    static_cast<void>(finish_latin_composing);
 #endif
 }
 
@@ -933,25 +888,12 @@ bool SdlRuntimePlatform::synchronize_name_text_input(
 
     const bool area_ok = !area_valid || SDL_SetTextInputArea(window_, &text_area, cursor);
     if (plan.call_start_text_input) {
-        const auto android_input_type = build_name_entry_android_input_type();
         diagnostics::log_info(
             "ime sdl_start_text_input text_active=" +
             std::string{text_active ? "true" : "false"} +
             " screen_shown=" + std::string{screen_shown ? "true" : "false"} +
-            " force_reopen=" + std::string{force_reopen ? "true" : "false"} +
-            " android_input_type=0xa4001");
-        const SDL_PropertiesID props = SDL_CreateProperties();
-        if (props != 0U) {
-            static_cast<void>(SDL_SetNumberProperty(
-                props,
-                SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER,
-                static_cast<Sint64>(android_input_type)));
-            const bool started = SDL_StartTextInputWithProperties(window_, props);
-            SDL_DestroyProperties(props);
-            if (!started) {
-                return false;
-            }
-        } else if (!SDL_StartTextInput(window_)) {
+            " force_reopen=" + std::string{force_reopen ? "true" : "false"});
+        if (!SDL_StartTextInput(window_)) {
             return false;
         }
     }

@@ -91,13 +91,8 @@ public:
 
     NODISCARD bool poll_event(compat::HostEvent& event) override;
 
-    NODISCARD bool is_ime_composing() const noexcept;
-
-    NODISCARD ImeCompositionKind query_ime_composition_kind() const noexcept;
-
     void sync_name_text_input_committed_text(
-        std::u8string_view utf8_text,
-        bool finish_latin_composing = false) const noexcept;
+        std::u8string_view utf8_text) const noexcept;
 
     NODISCARD bool synchronize_name_text_input(
         bool enabled,

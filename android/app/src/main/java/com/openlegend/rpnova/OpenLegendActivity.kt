@@ -4,9 +4,8 @@ import android.content.Context
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
-import android.os.Looper
-import android.provider.Settings
 import android.system.Os
+import android.text.InputType
 import android.text.Selection
 import android.util.Log
 import android.view.KeyEvent
@@ -20,9 +19,6 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import java.lang.reflect.Field
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import org.libsdl.app.SDLActivity
 
 class OpenLegendActivity : SDLActivity() {
@@ -42,12 +38,6 @@ class OpenLegendActivity : SDLActivity() {
         @Volatile
         private var sdlIcCommittedTextFieldLookedUp = false
 
-        @Volatile
-        private var dummyEditInputTypeField: Field? = null
-
-        @Volatile
-        private var dummyEditInputTypeFieldLookedUp = false
-
         @JvmStatic
         fun notifySoftKeyboardReopenRequested(
             forceShow: Boolean,
@@ -56,16 +46,11 @@ class OpenLegendActivity : SDLActivity() {
             w: Int,
             h: Int,
         ): Boolean {
-            val inputType = SystemBackImePolicy.buildNameEntryInputType()
-            val meta = activeInstance?.readImeMetaSummary() ?: "ime_id=unknown"
-            Log.i(
-                "OpenLegend",
-                "ime reopen_requested forceShow=$forceShow input_type=0x${inputType.toString(16)} $meta",
-            )
+            Log.i("OpenLegend", "ime reopen_requested forceShow=$forceShow")
             activeInstance?.onReopenSoftKeyboardRequested()
             return if (forceShow) {
                 SDLActivity.showTextInput(
-                    inputType,
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NORMAL,
                     x,
                     y,
                     w,
@@ -83,42 +68,10 @@ class OpenLegendActivity : SDLActivity() {
         }
 
         @JvmStatic
-        fun queryImeCompositionState(): Int {
-            val activity = activeInstance ?: return ImeCompositionState.NONE.code
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                return activity.readImeCompositionStateOnUiThread().code
-            }
-            val result = AtomicInteger(ImeCompositionState.NONE.code)
-            val latch = CountDownLatch(1)
-            activity.runOnUiThread {
-                try {
-                    result.set(activity.readImeCompositionStateOnUiThread().code)
-                } finally {
-                    latch.countDown()
-                }
-            }
-            return try {
-                if (latch.await(50L, TimeUnit.MILLISECONDS)) {
-                    result.get()
-                } else {
-                    ImeCompositionState.BLOCKING_COMPOSING.code
-                }
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                ImeCompositionState.BLOCKING_COMPOSING.code
-            }
-        }
-
-        @JvmStatic
-        fun isImeComposing(): Boolean {
-            return queryImeCompositionState() == ImeCompositionState.BLOCKING_COMPOSING.code
-        }
-
-        @JvmStatic
-        fun syncCommittedNameText(text: String, finishLatinComposing: Boolean) {
+        fun syncCommittedNameText(text: String) {
             val activity = activeInstance ?: return
             activity.runOnUiThread {
-                activity.syncCommittedNameTextOnUiThread(text, finishLatinComposing)
+                activity.syncCommittedNameTextOnUiThread(text)
             }
         }
 
@@ -144,18 +97,6 @@ class OpenLegendActivity : SDLActivity() {
                 sdlIcCommittedTextFieldLookedUp = true
             }
             return sdlIcCommittedTextField
-        }
-
-        private fun getDummyEditInputTypeField(target: View): Field? {
-            if (!dummyEditInputTypeFieldLookedUp) {
-                dummyEditInputTypeField = runCatching {
-                    target.javaClass.getDeclaredField("input_type").apply {
-                        isAccessible = true
-                    }
-                }.getOrNull()
-                dummyEditInputTypeFieldLookedUp = true
-            }
-            return dummyEditInputTypeField
         }
     }
 
@@ -251,81 +192,16 @@ class OpenLegendActivity : SDLActivity() {
         }
     }
 
-    private data class ImeSubtypeInfo(
-        val imeId: String,
-        val languageTag: String?,
-        val locale: String?,
-        val inputType: Int,
-    )
-
-    private fun readImeSubtypeInfo(): ImeSubtypeInfo {
-        val imeId = runCatching {
-            Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-        }.getOrNull() ?: "unknown"
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        val subtype = runCatching { imm?.currentInputMethodSubtype }.getOrNull()
-        val langTag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            runCatching { subtype?.languageTag }.getOrNull()
-        } else {
-            null
-        }
-        val locale = @Suppress("DEPRECATION") runCatching { subtype?.locale }.getOrNull()
-        val inputType = SDLActivity.mTextEdit?.let { view ->
-            runCatching { getDummyEditInputTypeField(view)?.getInt(view) }.getOrNull()
-        } ?: 0
-        return ImeSubtypeInfo(imeId, langTag, locale, inputType)
-    }
-
-    private fun readImeMetaSummary(): String {
-        val info = readImeSubtypeInfo()
-        val lang = info.languageTag?.ifBlank { "<empty>" } ?: "<null>"
-        val loc = info.locale?.ifBlank { "<empty>" } ?: "<null>"
-        return "ime_id=${info.imeId} subtype_lang=$lang subtype_locale=$loc input_type=0x${info.inputType.toString(16)}"
-    }
-
-    private fun readImeCompositionStateOnUiThread(): ImeCompositionState {
-        if (!isSoftKeyboardVisible()) {
-            return ImeCompositionState.NONE
-        }
-        val textEdit = SDLActivity.mTextEdit ?: return ImeCompositionState.NONE
-        val ic = runCatching { getDummyEditIcField(textEdit)?.get(textEdit) }.getOrNull()
-        val baseIc = ic as? BaseInputConnection ?: return ImeCompositionState.NONE
-        val editable = baseIc.editable ?: return ImeCompositionState.NONE
-        val composingStart = BaseInputConnection.getComposingSpanStart(editable)
-        val composingEnd = BaseInputConnection.getComposingSpanEnd(editable)
-        val info = readImeSubtypeInfo()
-        val state = SystemBackImePolicy.classifyImeComposition(
-            composingStart,
-            composingEnd,
-            info.languageTag,
-            info.locale,
-        )
-        val lang = info.languageTag?.ifBlank { "<empty>" } ?: "<null>"
-        val loc = info.locale?.ifBlank { "<empty>" } ?: "<null>"
-        Log.i(
-            "OpenLegend",
-            "ime composition_state state=$state ime_id=${info.imeId} subtype_lang=$lang subtype_locale=$loc input_type=0x${info.inputType.toString(16)}",
-        )
-        return state
-    }
-
-    private fun syncCommittedNameTextOnUiThread(text: String, finishLatinComposing: Boolean) {
+    private fun syncCommittedNameTextOnUiThread(text: String) {
         val textEdit = SDLActivity.mTextEdit ?: return
         val ic = runCatching { getDummyEditIcField(textEdit)?.get(textEdit) }.getOrNull()
         val baseIc = ic as? BaseInputConnection ?: return
         val editable = baseIc.editable ?: return
         val composingStart = BaseInputConnection.getComposingSpanStart(editable)
         val composingEnd = BaseInputConnection.getComposingSpanEnd(editable)
-        var finishedLatin = false
-        if (SystemBackImePolicy.isComposingSpanActive(composingStart, composingEnd)) {
-            val info = readImeSubtypeInfo()
-            val langKind = SystemBackImePolicy.classifyImeLanguage(info.languageTag, info.locale)
-            if (!finishLatinComposing || langKind != ImeLanguageKind.LATIN_ALPHABET) {
-                Log.i("OpenLegend", "ime sync_committed skipped reason=composing")
-                return
-            }
+        val wasComposing = SystemBackImePolicy.isComposingSpanActive(composingStart, composingEnd)
+        if (wasComposing) {
             baseIc.finishComposingText()
-            finishedLatin = true
         }
         editable.replace(0, editable.length, text)
         BaseInputConnection.removeComposingSpans(editable)
@@ -337,7 +213,10 @@ class OpenLegendActivity : SDLActivity() {
         }
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.updateSelection(textEdit, text.length, text.length, -1, -1)
-        Log.i("OpenLegend", "ime sync_committed len=${text.length} finished_latin=$finishedLatin")
+        Log.i(
+            "OpenLegend",
+            "ime sync_committed strategy=update_selection len=${text.length} was_composing=$wasComposing",
+        )
     }
 
     private fun handlePreImeKeyEvent(event: KeyEvent): Boolean {

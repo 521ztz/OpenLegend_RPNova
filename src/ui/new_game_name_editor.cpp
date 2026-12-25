@@ -160,15 +160,12 @@ NameEditStatus NewGameNameEditor::handle_key(
     return NameEditStatus::editing;
 }
 
-GamepadBackspaceResult NewGameNameEditor::handle_gamepad_backspace(
-    const bool external_ime_composing) noexcept {
+GamepadBackspaceResult NewGameNameEditor::handle_gamepad_backspace() noexcept {
     if (!valid() || accepted_) {
         return GamepadBackspaceResult::noop;
     }
     if (input_method_ == input::NameInputMethod::modern) {
-        if (modern_composition_active_ || external_ime_composing) {
-            return GamepadBackspaceResult::blocked_modern_composition;
-        }
+        modern_composition_active_ = false;
         if (name_.empty()) {
             return GamepadBackspaceResult::empty;
         }
@@ -186,25 +183,29 @@ GamepadBackspaceResult NewGameNameEditor::handle_gamepad_backspace(
     return GamepadBackspaceResult::erased_character;
 }
 
-void NewGameNameEditor::handle_text_input(const std::u8string_view utf8_text) {
+bool NewGameNameEditor::handle_text_input(const std::u8string_view utf8_text) {
     if (!valid() || accepted_ || input_method_ != input::NameInputMethod::modern) {
-        return;
+        return false;
     }
 
     clear_composition();
     bool changed = false;
+    bool clamped = false;
     std::size_t offset = 0U;
     while (offset < utf8_text.size()) {
         const auto code_point = text::decode_next_utf8(utf8_text, offset);
         if (!code_point.has_value()) {
+            clamped = true;
             break;
         }
         const auto code = text::big5_code_for_unicode(*code_point);
         if (!code.has_value() || *code == 0U) {
+            clamped = true;
             break;
         }
         const auto unit_size = *code <= 0x7FU ? 1U : 2U;
         if (name_.size() + unit_size > model::kNewGameNameMaximumBytes) {
+            clamped = true;
             break;
         }
         if (unit_size == 1U) {
@@ -219,6 +220,28 @@ void NewGameNameEditor::handle_text_input(const std::u8string_view utf8_text) {
     if (changed) {
         sync_display_name();
     }
+    return clamped;
+}
+
+bool NewGameNameEditor::contains_unfinished_zhuyin() const noexcept {
+    std::size_t offset = 0U;
+    for (const auto unit_size : unit_sizes_) {
+        if (offset + unit_size > name_.size()) {
+            break;
+        }
+        if (unit_size == 2U) {
+            const auto big5 = static_cast<std::uint16_t>(
+                (static_cast<std::uint16_t>(name_[offset]) << 8U) |
+                static_cast<std::uint16_t>(name_[offset + 1U]));
+            // Big5 Zhuyin symbols (ㄅ..ㄩ) and tone marks (˙ˉˊˇˋ).
+            if ((big5 >= 0xA374U && big5 <= 0xA37EU) ||
+                (big5 >= 0xA3A1U && big5 <= 0xA3BFU)) {
+                return true;
+            }
+        }
+        offset += unit_size;
+    }
+    return false;
 }
 
 void NewGameNameEditor::handle_text_editing(

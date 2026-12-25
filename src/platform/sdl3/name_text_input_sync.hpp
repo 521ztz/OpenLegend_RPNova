@@ -1,39 +1,8 @@
 #pragma once
 
-#include <cstdint>
-
 #include "openlegend/attributes.hpp"
 
 namespace openlegend::platform::sdl3 {
-
-// Android InputType flags matching SDL 3.4.12 default text input (0x3c001).
-inline constexpr std::int32_t kAndroidInputTypeClassText = 0x00000001;
-inline constexpr std::int32_t kAndroidInputTypeTextVariationNormal = 0x00000000;
-inline constexpr std::int32_t kAndroidInputTypeTextFlagCapSentences = 0x00004000;
-inline constexpr std::int32_t kAndroidInputTypeTextFlagAutoCorrect = 0x00008000;
-inline constexpr std::int32_t kAndroidInputTypeTextFlagAutoComplete = 0x00010000;
-inline constexpr std::int32_t kAndroidInputTypeTextFlagMultiLine = 0x00020000;
-inline constexpr std::int32_t kAndroidInputTypeTextFlagNoSuggestions = 0x00080000;
-inline constexpr std::int32_t kSdlDefaultAndroidTextInputType =
-    kAndroidInputTypeClassText |
-    kAndroidInputTypeTextVariationNormal |
-    kAndroidInputTypeTextFlagCapSentences |
-    kAndroidInputTypeTextFlagAutoCorrect |
-    kAndroidInputTypeTextFlagAutoComplete |
-    kAndroidInputTypeTextFlagMultiLine;
-
-enum class ImeCompositionKind : std::uint8_t {
-    none = 0,
-    latin_composing = 1,
-    blocking_composing = 2,
-};
-
-NODISCARD constexpr std::int32_t build_name_entry_android_input_type(
-    const std::int32_t sdl_default = kSdlDefaultAndroidTextInputType) noexcept {
-    return (sdl_default &
-            ~(kAndroidInputTypeTextFlagAutoCorrect | kAndroidInputTypeTextFlagAutoComplete)) |
-        kAndroidInputTypeTextFlagNoSuggestions;
-}
 
 struct NameTextInputSyncPlan {
     bool call_start_text_input{};

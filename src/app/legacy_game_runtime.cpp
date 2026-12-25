@@ -3323,10 +3323,11 @@ scene::SceneInputReset LegacyGameRuntime::take_scene_input_reset_request() noexc
     return result;
 }
 
-void LegacyGameRuntime::handle_text_input(const std::u8string_view utf8_text) {
+bool LegacyGameRuntime::handle_text_input(const std::u8string_view utf8_text) {
     if (view_ == LegacyGameView::name_entry && name_editor_.has_value()) {
-        name_editor_->handle_text_input(utf8_text);
+        return name_editor_->handle_text_input(utf8_text);
     }
+    return false;
 }
 
 void LegacyGameRuntime::handle_text_editing(
@@ -3407,19 +3408,26 @@ bool LegacyGameRuntime::name_entry_has_composition() const noexcept {
         name_editor_->has_modern_composition();
 }
 
-NameEntryBResult LegacyGameRuntime::handle_gamepad_name_entry_b(
-    const bool external_ime_composing) {
+bool LegacyGameRuntime::name_entry_contains_unfinished_zhuyin() const noexcept {
+    return view_ == LegacyGameView::name_entry && name_editor_.has_value() &&
+        name_editor_->contains_unfinished_zhuyin();
+}
+
+NameEntryBResult LegacyGameRuntime::handle_gamepad_name_entry_b() {
     if (!name_entry_active()) {
         return NameEntryBResult::noop;
     }
-    switch (name_editor_->handle_gamepad_backspace(external_ime_composing)) {
-    case ui::GamepadBackspaceResult::blocked_modern_composition:
-        return NameEntryBResult::blocked_composing;
+    switch (name_editor_->handle_gamepad_backspace()) {
     case ui::GamepadBackspaceResult::cancelled_legacy_composition:
         return NameEntryBResult::cancelled_legacy_composition;
     case ui::GamepadBackspaceResult::erased_character:
         return NameEntryBResult::erased_character;
     case ui::GamepadBackspaceResult::empty:
+        if (wants_text_input()) {
+            return dismiss_name_text_input()
+                ? NameEntryBResult::dismissed_keyboard
+                : NameEntryBResult::noop;
+        }
         return cancel_name_entry_to_title()
             ? NameEntryBResult::returned_to_title
             : NameEntryBResult::noop;
@@ -3456,11 +3464,13 @@ bool LegacyGameRuntime::dismiss_name_text_input() noexcept {
     return true;
 }
 
-bool LegacyGameRuntime::confirm_name_entry(const bool external_ime_composing) {
+bool LegacyGameRuntime::confirm_name_entry() {
     if (!name_entry_modern_active() || name_entry_empty() ||
-        name_entry_has_composition() || external_ime_composing) {
+        name_entry_contains_unfinished_zhuyin()) {
         return false;
     }
+    // Clear any stale modern composition flag so handle_key(enter) accepts the on-screen name.
+    name_editor_->handle_text_editing(u8"");
     static_cast<void>(handle_key(input::legacy_key::enter, false, false));
     if (pending_name_accept_) {
         name_text_input_requested_ = false;

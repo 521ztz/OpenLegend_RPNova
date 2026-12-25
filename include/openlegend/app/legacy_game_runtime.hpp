@@ -122,9 +122,9 @@ enum class LegacyKeyStateReset : std::uint8_t {
 
 enum class NameEntryBResult : std::uint8_t {
     noop,
-    blocked_composing,
     cancelled_legacy_composition,
     erased_character,
+    dismissed_keyboard,
     returned_to_title,
 };
 
@@ -262,7 +262,7 @@ public:
         std::optional<std::uint32_t> bios_tick = std::nullopt,
         bool is_repeat = false);
 
-    void handle_text_input(std::u8string_view utf8_text);
+    NODISCARD bool handle_text_input(std::u8string_view utf8_text);
 
     void handle_text_editing(std::u8string_view composition) noexcept;
 
@@ -284,8 +284,9 @@ public:
 
     NODISCARD bool name_entry_has_composition() const noexcept;
 
-    NODISCARD NameEntryBResult handle_gamepad_name_entry_b(
-        bool external_ime_composing = false);
+    NODISCARD bool name_entry_contains_unfinished_zhuyin() const noexcept;
+
+    NODISCARD NameEntryBResult handle_gamepad_name_entry_b();
 
     NODISCARD bool name_text_input_hidden() const noexcept;
 
@@ -293,7 +294,7 @@ public:
 
     bool dismiss_name_text_input() noexcept;
 
-    bool confirm_name_entry(bool external_ime_composing = false);
+    bool confirm_name_entry();
 
     void notify_name_text_input_shown() noexcept;
 

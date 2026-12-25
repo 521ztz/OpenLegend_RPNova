@@ -341,65 +341,34 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
                 std::string{game_.dismiss_name_text_input() ? "true" : "false"});
             break;
         case input::GamepadSpecialAction::backspace_or_cancel_name_entry: {
-            const auto ime_kind =
-                (game_.wants_text_input() && platform != nullptr)
-                    ? platform->query_ime_composition_kind()
-                    : ImeCompositionKind::none;
-            const bool blocking_composing =
-                ime_kind == ImeCompositionKind::blocking_composing;
-            const bool finish_latin =
-                ime_kind == ImeCompositionKind::latin_composing;
-            const auto result = game_.handle_gamepad_name_entry_b(blocking_composing);
+            const auto result = game_.handle_gamepad_name_entry_b();
             if (result == app::NameEntryBResult::erased_character &&
                 game_.wants_text_input() && platform != nullptr) {
-                platform->sync_name_text_input_committed_text(
-                    game_.name_utf8(), finish_latin);
+                platform->sync_name_text_input_committed_text(game_.name_utf8());
             }
             const std::string_view outcome = [&]() {
                 switch (result) {
-                case app::NameEntryBResult::blocked_composing: return "blocked_composing";
                 case app::NameEntryBResult::cancelled_legacy_composition:
                     return "cancelled_legacy_composition";
                 case app::NameEntryBResult::erased_character: return "erased_character";
+                case app::NameEntryBResult::dismissed_keyboard: return "dismissed_keyboard";
                 case app::NameEntryBResult::returned_to_title: return "returned_to_title";
                 case app::NameEntryBResult::noop: return "noop";
                 }
                 return "noop";
             }();
-            const std::string_view kind_name = [&]() {
-                switch (ime_kind) {
-                case ImeCompositionKind::none: return "none";
-                case ImeCompositionKind::latin_composing: return "latin_composing";
-                case ImeCompositionKind::blocking_composing: return "blocking_composing";
-                }
-                return "none";
-            }();
             diagnostics::log_info(
                 "name_entry gamepad_b outcome=" + std::string{outcome} +
-                " ime_kind=" + std::string{kind_name} +
                 " name_bytes=" + std::to_string(game_.name_input_cursor_bytes()));
             break;
         }
         case input::GamepadSpecialAction::confirm_name_entry: {
-            const auto ime_kind =
-                (game_.wants_text_input() && platform != nullptr)
-                    ? platform->query_ime_composition_kind()
-                    : ImeCompositionKind::none;
-            const bool blocking_composing =
-                ime_kind == ImeCompositionKind::blocking_composing;
-            const bool accepted = game_.confirm_name_entry(blocking_composing);
-            const std::string_view kind_name = [&]() {
-                switch (ime_kind) {
-                case ImeCompositionKind::none: return "none";
-                case ImeCompositionKind::latin_composing: return "latin_composing";
-                case ImeCompositionKind::blocking_composing: return "blocking_composing";
-                }
-                return "none";
-            }();
+            const bool zhuyin_blocked = game_.name_entry_contains_unfinished_zhuyin();
+            const bool accepted = game_.confirm_name_entry();
             diagnostics::log_info(
                 "name_entry start confirm accepted=" +
                 std::string{accepted ? "true" : "false"} +
-                " ime_kind=" + std::string{kind_name});
+                " zhuyin_blocked=" + std::string{zhuyin_blocked ? "true" : "false"});
             break;
         }
         case input::GamepadSpecialAction::return_to_name_entry:
@@ -591,9 +560,15 @@ void LegacyInputCoordinator::process_host_events(
                 reinterpret_cast<const char8_t*>(event.text.data()),
                 event.text.size()});
         } else if (event.type == compat::HostEventType::text_input) {
-            game_.handle_text_input(std::u8string_view{
+            const bool clamped = game_.handle_text_input(std::u8string_view{
                 reinterpret_cast<const char8_t*>(event.text.data()),
                 event.text.size()});
+            if (clamped && game_.wants_text_input()) {
+                platform.sync_name_text_input_committed_text(game_.name_utf8());
+                diagnostics::log_info(
+                    "name_entry text_input_clamped name_bytes=" +
+                    std::to_string(game_.name_input_cursor_bytes()));
+            }
         } else if (event.type == compat::HostEventType::soft_keyboard_dismiss_requested) {
             diagnostics::log_info(
                 "ime request_hide source=android_back dismissed=" +
