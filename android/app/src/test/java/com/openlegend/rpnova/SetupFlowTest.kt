@@ -242,6 +242,50 @@ fun main() {
         StoragePolicy.hasSufficientSpace(140L * 1024L * 1024L, 102L * 1024L * 1024L),
     )
 
+    // 6b. SD card display name formatting & step wording.
+    assertEquals("sd_label_rpn", "記憶卡（RPN）", StoragePolicy.formatSdCardDisplayName("RPN", "1A2B-3C4D", "1A2B-3C4D"))
+    assertEquals("sd_label_rpn_trimmed", "記憶卡（RPN）", StoragePolicy.formatSdCardDisplayName(" RPN ", "1A2B-3C4D", "1A2B-3C4D"))
+    assertEquals("sd_label_null", "記憶卡", StoragePolicy.formatSdCardDisplayName(null, "1A2B-3C4D", "1A2B-3C4D"))
+    assertEquals("sd_label_empty", "記憶卡", StoragePolicy.formatSdCardDisplayName("", "1A2B-3C4D", "1A2B-3C4D"))
+    assertEquals("sd_label_blank", "記憶卡", StoragePolicy.formatSdCardDisplayName("   ", "1A2B-3C4D", "1A2B-3C4D"))
+    assertEquals("sd_label_matches_uuid", "記憶卡", StoragePolicy.formatSdCardDisplayName("1a2b-3c4d", "1A2B-3C4D", "other"))
+    assertEquals("sd_label_matches_dir", "記憶卡", StoragePolicy.formatSdCardDisplayName("MyDir", "other", "mydir"))
+    assertEquals("sd_label_volume_serial", "記憶卡", StoragePolicy.formatSdCardDisplayName("1234-ABCD", null, null))
+    assertEquals("sd_label_guid_uuid", "記憶卡", StoragePolicy.formatSdCardDisplayName("12345678-1234-1234-1234-123456789abc", null, null))
+    assertEquals("sd_label_hex_serial", "記憶卡", StoragePolicy.formatSdCardDisplayName("DEADBEEF01", null, null))
+    assertEquals("sd_label_generic_en", "記憶卡", StoragePolicy.formatSdCardDisplayName("SD card", null, null))
+    assertEquals("sd_label_generic_zh_sd", "記憶卡", StoragePolicy.formatSdCardDisplayName("SD 卡", null, null))
+    assertEquals("sd_label_generic_zh_card", "記憶卡", StoragePolicy.formatSdCardDisplayName("記憶卡", null, null))
+    assertEquals("sd_label_generic_portable", "記憶卡", StoragePolicy.formatSdCardDisplayName("Portable storage", null, null))
+
+    assertEquals(
+        "source_title_with_step1",
+        "第 2 步：原版遊戲檔案在哪裡？",
+        StoragePolicy.selectSourceFolderTitle(hasLocationStep = true),
+    )
+    assertEquals(
+        "source_title_without_step1",
+        "原版遊戲檔案在哪裡？",
+        StoragePolicy.selectSourceFolderTitle(hasLocationStep = false),
+    )
+
+    val internalDest = makeCandidate(StorageKind.INTERNAL, internalPath, complete = false)
+    val sdNamedDest = StorageCandidate(
+        kind = StorageKind.SD_CARD,
+        rootPath = sdPath,
+        displayName = "記憶卡（RPN）",
+        availableBytes = 10L * 1024L * 1024L * 1024L,
+        hasCompleteData = false,
+        latestSaveEpochMs = null,
+    )
+    val sdGenericDest = makeCandidate(StorageKind.SD_CARD, sdPath, complete = false)
+    assertEquals("dest_will_copy_internal", "將會複製到：機內儲存空間", StoragePolicy.destinationWillCopyLine(internalDest))
+    assertEquals("dest_will_copy_sd_named", "將會複製到：記憶卡（RPN）", StoragePolicy.destinationWillCopyLine(sdNamedDest))
+    assertEquals("dest_will_copy_sd_generic", "將會複製到：記憶卡", StoragePolicy.destinationWillCopyLine(sdGenericDest))
+    assertEquals("dest_copying_internal", "正在複製到：機內儲存空間", StoragePolicy.destinationCopyingLine(internalDest))
+    assertEquals("dest_copying_sd_named", "正在複製到：記憶卡（RPN）", StoragePolicy.destinationCopyingLine(sdNamedDest))
+    assertEquals("dest_copying_sd_generic", "正在複製到：記憶卡", StoragePolicy.destinationCopyingLine(sdGenericDest))
+
     // 7. SafeDataCopier tests on isolated temp directory.
     val tempRoot = Files.createTempDirectory("openlegend_setup_test_").toFile()
     try {
