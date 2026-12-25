@@ -16,16 +16,19 @@
 #include "openlegend/input/gamepad_yes_no_controller.hpp"
 #include "openlegend/input/key_repeat.hpp"
 #include "openlegend/input/legacy_key.hpp"
+#include "openlegend/input/legacy_keyboard.hpp"
 #include "openlegend/persistence/save_slot.hpp"
 #include "openlegend/render/indexed_framebuffer.hpp"
 #include "openlegend/render/rgba_framebuffer.hpp"
 #include "openlegend/scene/scene.hpp"
 #include "openlegend/text/big5.hpp"
 #include "openlegend/text/game_strings.hpp"
+#include "openlegend/ui/death_menu.hpp"
 #include "openlegend/ui/game_menu.hpp"
 #include "openlegend/ui/title_menu.hpp"
 #include "openlegend/world/world_map.hpp"
 #include "sdl_poll_event_filter.hpp"
+#include "system_back_dispatcher.hpp"
 #include "test_support.hpp"
 
 namespace openlegend::app {
@@ -178,9 +181,19 @@ struct LegacyGameRuntimeTestAccess {
         runtime.scene_motion_scripted_ = value;
     }
 
+    static void set_scene_camera_pan(
+        LegacyGameRuntime& runtime, const bool value) noexcept {
+        runtime.scene_motion_camera_pan_ = value;
+    }
+
     static void set_scene_question_presented(
         LegacyGameRuntime& runtime, const bool value) noexcept {
         runtime.scene_question_presented_ = value;
+    }
+
+    static void set_scene_shop_presented(
+        LegacyGameRuntime& runtime, const bool value) noexcept {
+        runtime.scene_shop_presented_ = value;
     }
 
     static void set_death_menu_active(
@@ -188,8 +201,102 @@ struct LegacyGameRuntimeTestAccess {
         runtime.scene_death_menu_active_ = value;
     }
 
+    static void set_death_menu_presented(
+        LegacyGameRuntime& runtime, const bool value) noexcept {
+        runtime.scene_death_menu_presented_ = value;
+    }
+
+    static ui::DeathMenuController& death_menu(LegacyGameRuntime& runtime) noexcept {
+        return runtime.death_menu_;
+    }
+
+    static void set_game_menu_items_presented(
+        LegacyGameRuntime& runtime, const bool value) noexcept {
+        runtime.game_menu_items_presented_ = value;
+    }
+
+    static void set_game_menu_item_stage_presented(
+        LegacyGameRuntime& runtime, const bool value) noexcept {
+        runtime.game_menu_item_stage_presented_ = value;
+    }
+
+    static void set_menu_return_view(
+        LegacyGameRuntime& runtime, const LegacyGameView view) noexcept {
+        runtime.menu_return_view_ = view;
+    }
+
+    static void set_settings_return_view(
+        LegacyGameRuntime& runtime, const LegacyGameView view) noexcept {
+        runtime.settings_return_view_ = view;
+    }
+
+    static ui::SettingsMenuController& settings_menu(LegacyGameRuntime& runtime) noexcept {
+        return runtime.settings_menu_;
+    }
+
+    static ui::CheatMenuController& cheat_menu(LegacyGameRuntime& runtime) noexcept {
+        return runtime.cheat_menu_;
+    }
+
+    static ui::NewGameNameEditor* name_editor(LegacyGameRuntime& runtime) noexcept {
+        return runtime.name_editor_ ? &(*runtime.name_editor_) : nullptr;
+    }
+
+    static void set_world_menu_event(
+        LegacyGameRuntime& runtime,
+        std::unique_ptr<scene::SceneSession> session,
+        const bool running) noexcept {
+        runtime.world_menu_event_session_ = std::move(session);
+        runtime.world_menu_event_phase_ = running
+            ? LegacyGameRuntime::WorldMenuEventPhase::running
+            : LegacyGameRuntime::WorldMenuEventPhase::none;
+    }
+
+    static std::unique_ptr<scene::SceneSession> make_death_menu_session(
+        LegacyGameRuntime& runtime, const std::int16_t scene_id) {
+        auto* live_snapshot = runtime.game_state_.snapshot();
+        if (live_snapshot == nullptr) {
+            return nullptr;
+        }
+        auto session = std::make_unique<scene::SceneSession>(
+            runtime.data_root_,
+            *live_snapshot,
+            runtime.random_,
+            scene_id,
+            false,
+            std::nullopt,
+            runtime.periodic_counter_,
+            std::nullopt,
+            scene::SceneSessionContext::scene,
+            runtime.startup_resources_.fixed_shadow_mask(),
+            runtime.startup_resources_.shifted_shadow_mask());
+        if (!session->valid()) {
+            return nullptr;
+        }
+        auto step = session->begin_event(190, 0, 0, 0);
+        for (int tries = 0; tries < 8 && step.kind != scene::SceneStepKind::battle; ++tries) {
+            step = session->resume(scene::SceneResponse::acknowledge);
+        }
+        if (step.kind != scene::SceneStepKind::battle) {
+            return nullptr;
+        }
+        step = session->resume(scene::SceneResponse::battle_defeat);
+        if (step.kind == scene::SceneStepKind::fade_from_black) {
+            step = session->resume(scene::SceneResponse::acknowledge);
+        }
+        if (step.kind != scene::SceneStepKind::death_menu) {
+            return nullptr;
+        }
+        session->set_yes_no_prompt_style(runtime.yes_no_prompt_style_);
+        return session;
+    }
+
     static bool start_battle(LegacyGameRuntime& runtime, const std::int16_t battle_id) {
         return runtime.start_battle(battle_id, false);
+    }
+
+    static battle::BattleSession* battle_session(LegacyGameRuntime& runtime) noexcept {
+        return runtime.battle_session_.get();
     }
 
     static void set_view(LegacyGameRuntime& runtime, const LegacyGameView view) {
@@ -206,6 +313,10 @@ struct LegacyGameRuntimeTestAccess {
 
     static void begin_fade_effect(LegacyGameRuntime& runtime) {
         runtime.begin_scene_effect(LegacyGameRuntime::SceneEffectKind::fade_to_black, 1U);
+    }
+
+    static void begin_fade_from_black_effect(LegacyGameRuntime& runtime) {
+        runtime.begin_scene_effect(LegacyGameRuntime::SceneEffectKind::fade_from_black, 1U);
     }
 
     static void set_exit_confirm_selection(
@@ -472,16 +583,51 @@ void test_runtime_system_back_flows_and_guards(const std::filesystem::path& data
         OL_CHECK(ss->pending().kind == openlegend::scene::SceneStepKind::stay);
     }
 
-    // 4. Forbidden states return false and do NOT defer.
+    // 4. Non-exit-confirm states: can_open_exit_confirm() / handle_system_back()
+    // still return false (never open exit_confirm directly), while unified
+    // dispatch_system_back() performs the exact B-equivalent cancel action.
+    const auto now = std::chrono::steady_clock::time_point{std::chrono::seconds{10}};
+    auto sync_pad = [&](LegacyGameRuntime& rt, GamepadYesNoController& pad, const std::chrono::steady_clock::time_point t) {
+        const auto mode = rt.awaiting_delete_confirmation()
+            ? YesNoPromptMode::delete_confirmation
+            : rt.awaiting_yes_no()
+                ? YesNoPromptMode::standard
+                : YesNoPromptMode::none;
+        pad.set_save_list_active(rt.save_list_active());
+        pad.set_attributes_roll_active(rt.awaiting_new_game_attributes());
+        pad.set_paging_active(rt.gamepad_paging_active());
+        pad.set_minimap_open(rt.world_minimap_open());
+        pad.set_cheat_menu_open(rt.view() == LegacyGameView::cheat_menu);
+        pad.set_settings_menu_open(rt.view() == LegacyGameView::settings);
+        pad.set_exit_confirm_open(
+            rt.view() == LegacyGameView::exit_confirm || rt.world_minimap_teleport_confirm_open());
+        pad.set_start_allowed(rt.can_open_settings_menu());
+        pad.set_game_menu_close_allowed(rt.can_close_game_menu_from_start());
+        pad.set_walking_cancel_suppressed(rt.gamepad_cancel_suppressed_in_walking());
+        pad.sync_prompt_mode(mode, t);
+    };
+    GamepadYesNoController pad;
+    LegacyKeyboard kb;
+    bool pending_battle_esc = false;
+    using openlegend::platform::sdl3::SystemBackOutcome;
+    using openlegend::platform::sdl3::dispatch_system_back;
+
     Access::begin_fade_effect(runtime);
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
+    sync_pad(runtime, pad, now);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::noop);
     Access::clear_effects(runtime);
 
     runtime.toggle_world_minimap();
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
-    runtime.toggle_world_minimap();
+    sync_pad(runtime, pad, now);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(!runtime.world_minimap_open());
 
     Access::set_scene_scripted_motion(runtime, true);
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
     Access::set_scene_scripted_motion(runtime, false);
 
@@ -489,32 +635,70 @@ void test_runtime_system_back_flows_and_guards(const std::filesystem::path& data
     if (dlg != nullptr) {
         Access::set_scene_session(runtime, std::move(dlg));
         Access::set_view(runtime, LegacyGameView::scene);
+        OL_CHECK(!runtime.can_open_exit_confirm());
         OL_CHECK(!runtime.handle_system_back());
+        sync_pad(runtime, pad, now);
+        OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::equivalent_to_b);
+        OL_CHECK(runtime.view() == LegacyGameView::scene);
     }
     auto q = Access::make_script_session(runtime, 0, 931, true);
     if (q != nullptr) {
         Access::set_scene_session(runtime, std::move(q));
         Access::set_scene_question_presented(runtime, true);
+        OL_CHECK(!runtime.can_open_exit_confirm());
         OL_CHECK(!runtime.handle_system_back());
+        sync_pad(runtime, pad, now);
+        OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now + std::chrono::milliseconds{100}, 1U) == SystemBackOutcome::noop);
+        OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now + std::chrono::milliseconds{350}, 1U) == SystemBackOutcome::equivalent_to_b);
+        OL_CHECK(runtime.view() == LegacyGameView::scene);
         Access::set_scene_question_presented(runtime, false);
     }
     Access::set_death_menu_active(runtime, true);
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
     Access::set_death_menu_active(runtime, false);
 
     Access::set_view(runtime, LegacyGameView::settings);
+    Access::set_settings_return_view(runtime, LegacyGameView::world);
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
+    sync_pad(runtime, pad, now);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(runtime.view() == LegacyGameView::world);
+
     Access::set_view(runtime, LegacyGameView::cheat_menu);
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
+    sync_pad(runtime, pad, now);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(runtime.view() == LegacyGameView::world);
+
     Access::set_view(runtime, LegacyGameView::game_menu);
+    Access::set_menu_return_view(runtime, LegacyGameView::world);
     Access::game_menu(runtime).show_main();
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
+    sync_pad(runtime, pad, now);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(runtime.view() == LegacyGameView::world);
+
     Access::set_view(runtime, LegacyGameView::name_entry);
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
+    sync_pad(runtime, pad, now);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(runtime.view() == LegacyGameView::name_entry);
+
     Access::set_view(runtime, LegacyGameView::attributes);
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
+
     Access::set_view(runtime, LegacyGameView::error);
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
+    sync_pad(runtime, pad, now);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(runtime.view() != LegacyGameView::error);
 
     Access::set_view(runtime, LegacyGameView::title);
     auto& tm = Access::title_menu(runtime);
@@ -522,10 +706,16 @@ void test_runtime_system_back_flows_and_guards(const std::filesystem::path& data
     static_cast<void>(tm.handle_key(legacy_key::down));
     static_cast<void>(tm.handle_key(legacy_key::enter));
     OL_CHECK(tm.screen() == openlegend::ui::TitleScreen::load_slots);
+    OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
+    sync_pad(runtime, pad, now);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(runtime.view() == LegacyGameView::title);
+    OL_CHECK(tm.screen() == openlegend::ui::TitleScreen::main);
     tm.reset_to_main();
 
     if (Access::start_battle(runtime, 0)) {
+        OL_CHECK(!runtime.can_open_exit_confirm());
         OL_CHECK(!runtime.handle_system_back());
     }
 
@@ -741,6 +931,976 @@ void test_sdl_poll_event_sentinel_does_not_loop() {
     }
 }
 
+struct CoordinatorHarness {
+    LegacyGameRuntime& game;
+    GamepadYesNoController pad;
+    LegacyKeyboard kb;
+    bool pending_system_back_battle_escape{};
+
+    explicit CoordinatorHarness(LegacyGameRuntime& rt, const bool swap_ab)
+        : game(rt) {
+        pad.set_swap_ab(swap_ab);
+    }
+
+    void sync_state(const std::chrono::steady_clock::time_point now) {
+        const auto mode = game.awaiting_delete_confirmation()
+            ? YesNoPromptMode::delete_confirmation
+            : game.awaiting_yes_no()
+                ? YesNoPromptMode::standard
+                : YesNoPromptMode::none;
+        pad.set_save_list_active(game.save_list_active());
+        pad.set_attributes_roll_active(game.awaiting_new_game_attributes());
+        pad.set_paging_active(game.gamepad_paging_active());
+        pad.set_paging_repeat_enabled(!game.item_category_paging_active());
+        pad.set_minimap_open(game.world_minimap_open());
+        pad.set_cheat_menu_open(game.view() == LegacyGameView::cheat_menu);
+        pad.set_settings_menu_open(game.view() == LegacyGameView::settings);
+        pad.set_exit_confirm_open(
+            game.view() == LegacyGameView::exit_confirm ||
+            game.world_minimap_teleport_confirm_open());
+        pad.set_start_allowed(game.can_open_settings_menu());
+        pad.set_game_menu_close_allowed(game.can_close_game_menu_from_start());
+        pad.set_walking_cancel_suppressed(game.gamepad_cancel_suppressed_in_walking());
+        pad.sync_prompt_mode(mode, now);
+    }
+
+    void sync_battle_states() {
+        if (game.take_clear_battle_confirmation_states_request()) {
+            kb.clear_confirmation_states();
+        }
+        const auto dir = game.take_clear_battle_menu_direction_request();
+        if (dir != 0U) {
+            kb.clear_state(dir);
+        }
+        const auto cursor_key = game.take_clear_battle_cursor_key_request();
+        if (cursor_key == legacy_key::down) {
+            kb.consume_world_direction(LegacyWorldDirectionInput::down);
+        } else if (cursor_key == legacy_key::right) {
+            kb.consume_world_direction(LegacyWorldDirectionInput::right);
+        } else if (cursor_key == legacy_key::left) {
+            kb.consume_world_direction(LegacyWorldDirectionInput::left);
+        } else if (cursor_key == legacy_key::up) {
+            kb.consume_world_direction(LegacyWorldDirectionInput::up);
+        } else if (cursor_key == legacy_key::escape) {
+            if (pending_system_back_battle_escape) {
+                pending_system_back_battle_escape = false;
+            } else {
+                kb.clear_state(cursor_key);
+            }
+        } else if (cursor_key != 0U) {
+            kb.clear_state(cursor_key);
+        }
+        if (!game.battle_escape_uses_cursor_state()) {
+            pending_system_back_battle_escape = false;
+        }
+        const auto any_down = [this](const auto& keys) {
+            return kb.down(keys[0]) || kb.down(keys[1]);
+        };
+        game.set_battle_confirmation_state(
+            kb.down(legacy_key::enter) || kb.down(legacy_key::space) ||
+            kb.down(legacy_key::keypad_insert));
+        game.set_battle_menu_direction_states(
+            kb.down(legacy_key::down),
+            kb.down(legacy_key::up),
+            kb.down(legacy_key::left),
+            kb.down(legacy_key::right));
+        game.set_battle_cursor_input_states(
+            any_down(legacy_key::world_down),
+            any_down(legacy_key::world_right),
+            any_down(legacy_key::world_left),
+            any_down(legacy_key::world_up),
+            kb.down(legacy_key::escape) || pending_system_back_battle_escape);
+    }
+
+    void dispatch_key(const HostKey key, const bool repeat_flag, const std::uint32_t tick) {
+        kb.handle_host_key(key, true);
+        sync_battle_states();
+        const auto translated = kb.last_key();
+        if (translated == 0U) {
+            return;
+        }
+        const bool minimap_open = game.world_minimap_open();
+        const bool defer_world_menu = !minimap_open &&
+            translated == legacy_key::escape &&
+            game.view() == LegacyGameView::world;
+        const bool defer_scene_input = !minimap_open &&
+            game.scene_loop_uses_key_states() &&
+            translated == legacy_key::escape;
+        if (!defer_world_menu && !defer_scene_input &&
+            !game.battle_menu_uses_key_states()) {
+            const auto reset = game.handle_key(
+                translated,
+                kb.down(legacy_key::left_control),
+                kb.down(legacy_key::left_shift) || kb.down(legacy_key::right_shift),
+                tick,
+                repeat_flag);
+            if (reset == openlegend::app::LegacyKeyStateReset::edge) {
+                kb.consume_edge(translated);
+            } else if (reset == openlegend::app::LegacyKeyStateReset::translated) {
+                kb.clear_state(translated);
+            } else if (reset == openlegend::app::LegacyKeyStateReset::confirmation_group) {
+                kb.clear_confirmation_states();
+            } else if (translated == legacy_key::escape) {
+                kb.consume_edge(legacy_key::escape);
+            }
+        }
+        kb.clear_last_key();
+    }
+
+    void press_physical_b(const std::chrono::steady_clock::time_point now, const bool release = true, const std::uint32_t tick = 1U) {
+        sync_state(now);
+        const auto btn = pad.cancel_button();
+        const auto down_actions = pad.handle_button(btn, true, false, now);
+        for (const auto& a : down_actions) {
+            if (a.pressed) {
+                dispatch_key(a.key, false, tick);
+            } else {
+                kb.handle_host_key(a.key, false);
+            }
+        }
+        sync_battle_states();
+        if (release) {
+            const auto up_actions = pad.handle_button(btn, false, false, now + std::chrono::milliseconds{10});
+            for (const auto& a : up_actions) {
+                if (!a.pressed) {
+                    kb.handle_host_key(a.key, false);
+                }
+            }
+            sync_battle_states();
+        }
+    }
+
+    openlegend::platform::sdl3::SystemBackOutcome press_system_back(
+        const std::chrono::steady_clock::time_point now,
+        const std::uint32_t tick = 1U) {
+        sync_state(now);
+        const auto outcome = openlegend::platform::sdl3::dispatch_system_back(
+            game, pad, kb, pending_system_back_battle_escape, now, tick);
+        sync_battle_states();
+        return outcome;
+    }
+};
+
+struct ScreenParitySnapshot {
+    LegacyGameView view{};
+    bool minimap_open{};
+    bool teleport_confirm_open{};
+    openlegend::ui::TitleScreen title_screen{};
+    openlegend::ui::GameMenuScreen game_menu_screen{};
+    openlegend::ui::DeathMenuScreen death_menu_screen{};
+    openlegend::ui::CheatMenuModal cheat_modal{};
+    int cheat_focus{};
+    openlegend::scene::SceneStepKind scene_kind{};
+    std::optional<openlegend::battle::BattleSessionPhase> battle_phase{};
+    bool battle_auto{};
+    bool name_has_composition{};
+    bool attributes_accepted{};
+    bool exit_confirm_open{};
+
+    bool operator==(const ScreenParitySnapshot&) const = default;
+};
+
+ScreenParitySnapshot capture_snapshot(LegacyGameRuntime& rt) {
+    ScreenParitySnapshot s{};
+    s.view = rt.view();
+    s.minimap_open = rt.world_minimap_open();
+    s.teleport_confirm_open = rt.world_minimap_teleport_confirm_open();
+    s.title_screen = Access::title_menu(rt).screen();
+    s.game_menu_screen = Access::game_menu(rt).screen();
+    s.death_menu_screen = Access::death_menu(rt).screen();
+    s.cheat_modal = Access::cheat_menu(rt).modal();
+    s.cheat_focus = static_cast<int>(Access::cheat_menu(rt).focus());
+    if (auto* ss = Access::scene_session(rt); ss != nullptr) {
+        s.scene_kind = ss->pending().kind;
+    }
+    if (auto* bs = Access::battle_session(rt); bs != nullptr) {
+        s.battle_phase = bs->phase();
+        s.battle_auto = bs->setup().automatic_enabled();
+    }
+    if (auto* ne = Access::name_editor(rt); ne != nullptr) {
+        s.name_has_composition =
+            ne->initial() != 0 || ne->medial() != 0 || ne->final() != 0 || ne->tone() != 0;
+    }
+    s.exit_confirm_open = rt.view() == LegacyGameView::exit_confirm;
+    return s;
+}
+
+void advance_battle_to_player_action(LegacyGameRuntime& rt) {
+    auto* bs = Access::battle_session(rt);
+    OL_CHECK(bs != nullptr);
+    if (bs == nullptr) {
+        return;
+    }
+    if (bs->phase() == openlegend::battle::BattleSessionPhase::initial_fade_to_black) {
+        OL_CHECK(bs->finish_initial_fade_to_black());
+    }
+    for (int i = 0; i < 200 &&
+         bs->phase() != openlegend::battle::BattleSessionPhase::player_action;
+         ++i) {
+        static_cast<void>(rt.render());
+        rt.finish_presented_tick(static_cast<std::uint32_t>(100 + i * 2));
+        rt.advance();
+    }
+}
+
+void move_battle_action(
+    openlegend::battle::BattleSession& bs,
+    const openlegend::battle::BattlePlayerAction target) {
+    using openlegend::battle::kBattleActionMenuColumns;
+    const auto target_idx = static_cast<std::size_t>(target);
+    const auto& menu = bs.player_action_menu();
+    if (target_idx >= menu.available.size() || menu.available[target_idx] != 1) {
+        return;
+    }
+    const auto target_ord = static_cast<std::size_t>(std::count(
+        menu.available.begin(),
+        menu.available.begin() + static_cast<std::ptrdiff_t>(target_idx),
+        std::int16_t{1}));
+    for (int step = 0; step < 24 && bs.player_action_menu().cursor != target_ord; ++step) {
+        static_cast<void>(bs.handle_key(legacy_key::right));
+        if (bs.player_action_menu().cursor == target_ord) {
+            break;
+        }
+        static_cast<void>(bs.handle_key(legacy_key::down));
+    }
+}
+
+void finish_battle_cursor_present(LegacyGameRuntime& rt) {
+    auto* bs = Access::battle_session(rt);
+    if (bs == nullptr) {
+        return;
+    }
+    for (int i = 0; i < 8; ++i) {
+        static_cast<void>(rt.render());
+        rt.finish_presented_tick(static_cast<std::uint32_t>(500 + i * 2));
+        if (bs->cursor_presentations_before_input() == 0U &&
+            bs->phase() != openlegend::battle::BattleSessionPhase::player_action_return_present) {
+            break;
+        }
+    }
+}
+
+void test_system_back_matches_b_on_all_screens(const std::filesystem::path& data_root) {
+    using openlegend::platform::sdl3::SystemBackOutcome;
+    const auto t0 = std::chrono::steady_clock::time_point{std::chrono::seconds{20}};
+    const auto after_guard = t0 + std::chrono::milliseconds{350};
+
+    const auto verify_parity = [&](
+        const std::string& label,
+        const auto& setup_fn,
+        const bool use_guard_delay,
+        const bool allow_exit_confirm = false) {
+        for (const bool swap_ab : {false, true}) {
+            const auto save_root_b =
+                std::filesystem::temp_directory_path() / "openlegend_sysback_parity_b";
+            const auto save_root_k =
+                std::filesystem::temp_directory_path() / "openlegend_sysback_parity_k";
+            std::filesystem::remove_all(save_root_b);
+            std::filesystem::remove_all(save_root_k);
+            std::filesystem::create_directories(save_root_b);
+            std::filesystem::create_directories(save_root_k);
+
+            LegacyGameRuntime rt_b{
+                data_root, save_root_b, 12345U, openlegend::app::GameResolution{426, 320}};
+            LegacyGameRuntime rt_k{
+                data_root, save_root_k, 12345U, openlegend::app::GameResolution{426, 320}};
+            OL_CHECK(rt_b.valid() && rt_k.valid());
+
+            CoordinatorHarness hb{rt_b, swap_ab};
+            CoordinatorHarness hk{rt_k, swap_ab};
+
+            const bool ready_b = setup_fn(rt_b, hb);
+            const bool ready_k = setup_fn(rt_k, hk);
+            OL_CHECK(ready_b == ready_k);
+            if (!ready_b || !ready_k) {
+                std::filesystem::remove_all(save_root_b);
+                std::filesystem::remove_all(save_root_k);
+                continue;
+            }
+
+            hb.sync_state(t0);
+            hk.sync_state(t0);
+            const auto act_time = use_guard_delay ? after_guard : t0;
+
+            hb.press_physical_b(act_time, true, 1U);
+            const auto outcome = hk.press_system_back(act_time, 1U);
+            if (!allow_exit_confirm) {
+                OL_CHECK(outcome != SystemBackOutcome::open_exit_confirm);
+            }
+
+            // Pump one frame so deferred battle cursor-escape states take effect identically.
+            if (rt_b.view() == LegacyGameView::battle || rt_k.view() == LegacyGameView::battle) {
+                for (int i = 0; i < 3; ++i) {
+                    static_cast<void>(rt_b.render());
+                    rt_b.finish_presented_tick(static_cast<std::uint32_t>(700 + i * 2));
+                    hb.sync_battle_states();
+                    static_cast<void>(rt_k.render());
+                    rt_k.finish_presented_tick(static_cast<std::uint32_t>(700 + i * 2));
+                    hk.sync_battle_states();
+                }
+            }
+
+            const auto snap_b = capture_snapshot(rt_b);
+            const auto snap_k = capture_snapshot(rt_k);
+            if (!(snap_b == snap_k)) {
+                std::cerr << "Parity mismatch [" << label << "] swap_ab=" << swap_ab
+                          << " view=" << static_cast<int>(snap_b.view) << " vs " << static_cast<int>(snap_k.view)
+                          << " gm=" << static_cast<int>(snap_b.game_menu_screen) << " vs " << static_cast<int>(snap_k.game_menu_screen)
+                          << " dm=" << static_cast<int>(snap_b.death_menu_screen) << " vs " << static_cast<int>(snap_k.death_menu_screen)
+                          << " title=" << static_cast<int>(snap_b.title_screen) << " vs " << static_cast<int>(snap_k.title_screen)
+                          << " minimap=" << snap_b.minimap_open << " vs " << snap_k.minimap_open
+                          << " tele=" << snap_b.teleport_confirm_open << " vs " << snap_k.teleport_confirm_open
+                          << " cheat_modal=" << static_cast<int>(snap_b.cheat_modal) << " vs " << static_cast<int>(snap_k.cheat_modal)
+                          << " cheat_focus=" << snap_b.cheat_focus << " vs " << snap_k.cheat_focus
+                          << " scene=" << static_cast<int>(snap_b.scene_kind) << " vs " << static_cast<int>(snap_k.scene_kind)
+                          << " bauto=" << snap_b.battle_auto << " vs " << snap_k.battle_auto
+                          << "\n";
+            }
+            OL_CHECK(snap_b == snap_k);
+
+            std::filesystem::remove_all(save_root_b);
+            std::filesystem::remove_all(save_root_k);
+        }
+    };
+
+    const auto enter_world = [](LegacyGameRuntime& rt) {
+        Access::load_new_game_snapshot(rt);
+        OL_CHECK(Access::start_world(rt));
+        Access::clear_effects(rt);
+    };
+
+    // game_menu screens
+    verify_parity("game_menu::main", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).show_main();
+        return true;
+    }, false);
+    verify_parity("game_menu::items_normal", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).open_items(false);
+        Access::set_game_menu_items_presented(rt, true);
+        return true;
+    }, false);
+    verify_parity("game_menu::items_quick", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).open_items(true);
+        Access::set_game_menu_items_presented(rt, true);
+        return true;
+    }, false);
+    verify_parity("game_menu::party_select", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).show_main();
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        return true;
+    }, false);
+    verify_parity("game_menu::item_confirmation_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).show_item_confirmation(
+            openlegend::ui::GameMenuItemConfirmation::practice_reassign);
+        Access::set_game_menu_item_stage_presented(rt, true);
+        return true;
+    }, false);
+    verify_parity("game_menu::item_confirmation_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).show_item_confirmation(
+            openlegend::ui::GameMenuItemConfirmation::practice_reassign);
+        Access::set_game_menu_item_stage_presented(rt, true);
+        return true;
+    }, true);
+    verify_parity("game_menu::item_effect", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).show_item_effect();
+        Access::set_game_menu_item_stage_presented(rt, true);
+        return true;
+    }, false);
+    verify_parity("game_menu::status_normal", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).open_status_panel(false);
+        return true;
+    }, false);
+    verify_parity("game_menu::status_quick", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).open_status_panel(true);
+        return true;
+    }, false);
+    verify_parity("game_menu::system", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).set_context(openlegend::ui::GameMenuContext::world);
+        Access::game_menu(rt).show_main();
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        return Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::system;
+    }, false);
+    verify_parity("game_menu::load_slots", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).set_context(openlegend::ui::GameMenuContext::world);
+        Access::game_menu(rt).show_main();
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        return Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::load_slots;
+    }, false);
+    verify_parity("game_menu::save_slots", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).set_context(openlegend::ui::GameMenuContext::world);
+        Access::game_menu(rt).show_main();
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::down));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        return Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::save_slots;
+    }, false);
+    verify_parity("game_menu::quit_confirmation_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).set_context(openlegend::ui::GameMenuContext::world);
+        Access::game_menu(rt).show_main();
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        return Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::quit_confirmation;
+    }, false);
+    verify_parity("game_menu::quit_confirmation_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).set_context(openlegend::ui::GameMenuContext::world);
+        Access::game_menu(rt).show_main();
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        return Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::quit_confirmation;
+    }, true);
+    verify_parity("game_menu::delete_confirmation_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).set_context(openlegend::ui::GameMenuContext::world);
+        Access::game_menu(rt).show_main();
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::delete_save));
+        return Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::delete_confirmation;
+    }, false);
+    verify_parity("game_menu::delete_confirmation_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).set_context(openlegend::ui::GameMenuContext::world);
+        Access::game_menu(rt).show_main();
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::delete_save));
+        return Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::delete_confirmation;
+    }, true);
+    verify_parity("game_menu::notice", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        Access::set_view(rt, LegacyGameView::game_menu);
+        Access::set_menu_return_view(rt, LegacyGameView::world);
+        Access::game_menu(rt).show_notice(openlegend::ui::GameMenuNotice::leave_protagonist);
+        return true;
+    }, false);
+
+    // settings (from title, world, scene)
+    verify_parity("settings_from_title", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        Access::finish_title_startup(rt);
+        return rt.open_settings_menu();
+    }, false);
+    verify_parity("settings_from_world", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        return rt.open_settings_menu();
+    }, false);
+    verify_parity("settings_from_scene", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        OL_CHECK(Access::enter_scene_at_walkable(rt, 70, openlegend::scene::SceneDirection::down).has_value());
+        return rt.open_settings_menu();
+    }, false);
+
+    // cheat_menu (main tab, sub-focus, modal)
+    verify_parity("cheat_menu::tabs", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        return rt.open_cheat_menu();
+    }, false);
+    verify_parity("cheat_menu::sub_focus", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!rt.open_cheat_menu()) {
+            return false;
+        }
+        static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
+        return Access::cheat_menu(rt).focus() != openlegend::ui::CheatMenuFocus::tab;
+    }, false);
+    verify_parity("cheat_menu::modal", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!rt.open_cheat_menu()) {
+            return false;
+        }
+        // Select Money / Attributes edit modal via Enter on sub-focus.
+        static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
+        static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
+        return Access::cheat_menu(rt).modal() != openlegend::ui::CheatMenuModal::none;
+    }, false);
+
+    // title load_slots & delete_confirmation
+    verify_parity("title::load_slots", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        Access::finish_title_startup(rt);
+        auto& tm = Access::title_menu(rt);
+        tm.reset_to_main();
+        static_cast<void>(tm.handle_key(legacy_key::down));
+        static_cast<void>(tm.handle_key(legacy_key::enter));
+        return tm.screen() == openlegend::ui::TitleScreen::load_slots;
+    }, false);
+    verify_parity("title::delete_confirmation_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        Access::finish_title_startup(rt);
+        auto& tm = Access::title_menu(rt);
+        tm.reset_to_main();
+        static_cast<void>(tm.handle_key(legacy_key::down));
+        static_cast<void>(tm.handle_key(legacy_key::enter));
+        static_cast<void>(tm.handle_key(legacy_key::delete_save));
+        return tm.screen() == openlegend::ui::TitleScreen::delete_confirmation;
+    }, false);
+    verify_parity("title::delete_confirmation_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        Access::finish_title_startup(rt);
+        auto& tm = Access::title_menu(rt);
+        tm.reset_to_main();
+        static_cast<void>(tm.handle_key(legacy_key::down));
+        static_cast<void>(tm.handle_key(legacy_key::enter));
+        static_cast<void>(tm.handle_key(legacy_key::delete_save));
+        return tm.screen() == openlegend::ui::TitleScreen::delete_confirmation;
+    }, true);
+
+    // world_minimap (world & scene) + teleport confirm
+    verify_parity("world_minimap_world", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        rt.toggle_world_minimap();
+        return rt.world_minimap_open();
+    }, false);
+    verify_parity("world_minimap_scene", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        OL_CHECK(Access::enter_scene_at_walkable(rt, 70, openlegend::scene::SceneDirection::down).has_value());
+        rt.toggle_world_minimap();
+        return rt.world_minimap_open();
+    }, false);
+    verify_parity("world_minimap_teleport_confirm", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        OL_CHECK(Access::enter_scene_at_walkable(rt, 70, openlegend::scene::SceneDirection::down).has_value());
+        rt.toggle_world_minimap();
+        static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
+        return rt.world_minimap_teleport_confirm_open();
+    }, false);
+
+    // scene shop
+    verify_parity("scene::shop", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::enter_scene_at_walkable(rt, 1, openlegend::scene::SceneDirection::down).has_value()) {
+            return false;
+        }
+        auto* ss = Access::scene_session(rt);
+        if (ss == nullptr) {
+            return false;
+        }
+        auto step = ss->begin_event(938, 16);
+        for (int i = 0; i < 16 && step.kind != openlegend::scene::SceneStepKind::shop; ++i) {
+            step = ss->resume(openlegend::scene::SceneResponse::acknowledge);
+        }
+        Access::clear_effects(rt);
+        Access::set_scene_shop_presented(rt, true);
+        return ss->pending().kind == openlegend::scene::SceneStepKind::shop;
+    }, false);
+
+    // Yes/No prompts (scene question & world menu event question)
+    verify_parity("scene::question_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        auto q = Access::make_script_session(rt, 0, 931, true);
+        if (q == nullptr || q->pending().kind != openlegend::scene::SceneStepKind::question) {
+            return false;
+        }
+        Access::set_scene_session(rt, std::move(q));
+        Access::set_view(rt, LegacyGameView::scene);
+        Access::clear_effects(rt);
+        Access::set_scene_question_presented(rt, true);
+        return true;
+    }, false);
+    verify_parity("scene::question_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        auto q = Access::make_script_session(rt, 0, 931, true);
+        if (q == nullptr || q->pending().kind != openlegend::scene::SceneStepKind::question) {
+            return false;
+        }
+        Access::set_scene_session(rt, std::move(q));
+        Access::set_view(rt, LegacyGameView::scene);
+        Access::clear_effects(rt);
+        Access::set_scene_question_presented(rt, true);
+        return true;
+    }, true);
+    verify_parity("world_menu_event::question_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        auto q = Access::make_script_session(rt, 0, 931, true);
+        if (q == nullptr || q->pending().kind != openlegend::scene::SceneStepKind::question) {
+            return false;
+        }
+        Access::set_world_menu_event(rt, std::move(q), true);
+        Access::set_scene_question_presented(rt, true);
+        return true;
+    }, true);
+
+    // death_menu (main, load_slots, quit_confirmation, delete_confirmation)
+    const auto setup_death_menu = [&](LegacyGameRuntime& rt) {
+        enter_world(rt);
+        auto session = Access::make_death_menu_session(rt, 0);
+        if (session == nullptr) {
+            return false;
+        }
+        Access::set_scene_session(rt, std::move(session));
+        Access::clear_effects(rt);
+        Access::set_view(rt, LegacyGameView::scene);
+        Access::set_death_menu_active(rt, true);
+        Access::set_death_menu_presented(rt, true);
+        Access::death_menu(rt).reset();
+        return rt.death_menu_accepts_input();
+    };
+    verify_parity("death_menu::main", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        return setup_death_menu(rt);
+    }, false);
+    verify_parity("death_menu::load_slots", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        if (!setup_death_menu(rt)) {
+            return false;
+        }
+        static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::enter));
+        return Access::death_menu(rt).screen() == openlegend::ui::DeathMenuScreen::load_slots;
+    }, false);
+    verify_parity("death_menu::quit_confirmation_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        if (!setup_death_menu(rt)) {
+            return false;
+        }
+        static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::down));
+        static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::enter));
+        return Access::death_menu(rt).screen() == openlegend::ui::DeathMenuScreen::quit_confirmation;
+    }, true);
+    verify_parity("death_menu::delete_confirmation_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        if (!setup_death_menu(rt)) {
+            return false;
+        }
+        static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::delete_save));
+        return Access::death_menu(rt).screen() == openlegend::ui::DeathMenuScreen::delete_confirmation;
+    }, true);
+
+    // name_entry (legacy with composition & modern)
+    verify_parity("name_entry::legacy_composition", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        Access::load_new_game_snapshot(rt);
+        rt.set_name_input_method(NameInputMethod::legacy);
+        static_cast<void>(rt.handle_key(static_cast<std::uint8_t>('1'), false, false));
+        auto* ne = Access::name_editor(rt);
+        return ne != nullptr &&
+            (ne->initial() != 0 || ne->medial() != 0 || ne->final() != 0 || ne->tone() != 0);
+    }, false);
+    verify_parity("name_entry::modern", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        Access::load_new_game_snapshot(rt);
+        rt.set_name_input_method(NameInputMethod::modern);
+        return rt.view() == LegacyGameView::name_entry;
+    }, false);
+
+    // attributes (guard & after guard)
+    const auto setup_attributes = [](LegacyGameRuntime& rt) {
+        Access::load_new_game_snapshot(rt);
+        rt.set_name_input_method(NameInputMethod::modern);
+        rt.handle_text_input(u8"A");
+        static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
+        for (int i = 0; i < 64 && rt.view() != LegacyGameView::attributes; ++i) {
+            static_cast<void>(rt.render());
+            rt.finish_presented_tick();
+            rt.advance();
+        }
+        return rt.view() == LegacyGameView::attributes;
+    };
+    verify_parity("attributes_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        return setup_attributes(rt);
+    }, false);
+    verify_parity("attributes_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        return setup_attributes(rt);
+    }, true);
+
+    // battle phases
+    verify_parity("battle::party_selection", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        return Access::start_battle(rt, 0);
+    }, false);
+    verify_parity("battle::player_action", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::start_battle(rt, 0)) {
+            return false;
+        }
+        advance_battle_to_player_action(rt);
+        return Access::battle_session(rt)->phase() == openlegend::battle::BattleSessionPhase::player_action;
+    }, false);
+    verify_parity("battle::player_movement_select", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::start_battle(rt, 0)) {
+            return false;
+        }
+        advance_battle_to_player_action(rt);
+        auto* bs = Access::battle_session(rt);
+        move_battle_action(*bs, openlegend::battle::BattlePlayerAction::movement);
+        static_cast<void>(bs->handle_key(legacy_key::enter));
+        finish_battle_cursor_present(rt);
+        return bs->phase() == openlegend::battle::BattleSessionPhase::player_movement_select;
+    }, false);
+    verify_parity("battle::player_status_selection", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::start_battle(rt, 0)) {
+            return false;
+        }
+        advance_battle_to_player_action(rt);
+        auto* bs = Access::battle_session(rt);
+        move_battle_action(*bs, openlegend::battle::BattlePlayerAction::status);
+        static_cast<void>(bs->handle_key(legacy_key::enter));
+        return bs->phase() == openlegend::battle::BattleSessionPhase::player_status_selection;
+    }, false);
+    verify_parity("battle::player_status_page_wait", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::start_battle(rt, 0)) {
+            return false;
+        }
+        advance_battle_to_player_action(rt);
+        auto* bs = Access::battle_session(rt);
+        move_battle_action(*bs, openlegend::battle::BattlePlayerAction::status);
+        static_cast<void>(bs->handle_key(legacy_key::enter));
+        static_cast<void>(bs->handle_key(legacy_key::enter));
+        for (int i = 0; i < 8 && bs->phase() != openlegend::battle::BattleSessionPhase::player_status_page_wait; ++i) {
+            static_cast<void>(rt.render());
+            rt.finish_presented_tick(static_cast<std::uint32_t>(300 + i * 2));
+        }
+        return bs->phase() == openlegend::battle::BattleSessionPhase::player_status_page_wait;
+    }, false);
+    verify_parity("battle::player_item_selection", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::start_battle(rt, 0)) {
+            return false;
+        }
+        advance_battle_to_player_action(rt);
+        auto* bs = Access::battle_session(rt);
+        move_battle_action(*bs, openlegend::battle::BattlePlayerAction::item);
+        if (bs->handle_key(legacy_key::enter) != openlegend::battle::BattleSessionInputResult::action_selected) {
+            return false;
+        }
+        for (int i = 0; i < 4 && bs->phase() == openlegend::battle::BattleSessionPhase::player_item_selection; ++i) {
+            static_cast<void>(rt.render());
+            rt.finish_presented_tick(static_cast<std::uint32_t>(300 + i * 2));
+        }
+        return bs->phase() == openlegend::battle::BattleSessionPhase::player_item_selection;
+    }, false);
+    verify_parity("battle::player_magic_selection", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::start_battle(rt, 0)) {
+            return false;
+        }
+        advance_battle_to_player_action(rt);
+        auto* bs = Access::battle_session(rt);
+        move_battle_action(*bs, openlegend::battle::BattlePlayerAction::attack);
+        static_cast<void>(bs->handle_key(legacy_key::enter));
+        finish_battle_cursor_present(rt);
+        return bs->phase() == openlegend::battle::BattleSessionPhase::player_magic_selection;
+    }, false);
+    verify_parity("battle::player_targeting_select", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::start_battle(rt, 0)) {
+            return false;
+        }
+        advance_battle_to_player_action(rt);
+        auto* bs = Access::battle_session(rt);
+        move_battle_action(*bs, openlegend::battle::BattlePlayerAction::attack);
+        static_cast<void>(bs->handle_key(legacy_key::enter));
+        finish_battle_cursor_present(rt);
+        if (bs->phase() != openlegend::battle::BattleSessionPhase::player_magic_selection) {
+            return false;
+        }
+        static_cast<void>(bs->handle_key(legacy_key::enter));
+        finish_battle_cursor_present(rt);
+        return bs->phase() == openlegend::battle::BattleSessionPhase::player_targeting_select ||
+            bs->phase() == openlegend::battle::BattleSessionPhase::player_attack_direction;
+    }, false);
+    verify_parity("battle::automatic_cancel", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::start_battle(rt, 0)) {
+            return false;
+        }
+        advance_battle_to_player_action(rt);
+        auto* bs = Access::battle_session(rt);
+        bs->setup().enable_automatic_mode();
+        return bs->setup().automatic_enabled();
+    }, false);
+    verify_parity("battle::non_input_initial_fade", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        enter_world(rt);
+        if (!Access::start_battle(rt, 0)) {
+            return false;
+        }
+        auto* bs = Access::battle_session(rt);
+        if (bs->phase() == openlegend::battle::BattleSessionPhase::initial_fade_to_black) {
+            static_cast<void>(bs->finish_initial_fade_to_black());
+        }
+        return bs->phase() == openlegend::battle::BattleSessionPhase::initial_present ||
+            bs->phase() == openlegend::battle::BattleSessionPhase::initial_fade;
+    }, false);
+}
+
+void test_system_back_special_cases_and_held_b(const std::filesystem::path& data_root) {
+    using openlegend::platform::sdl3::SystemBackOutcome;
+    const auto save_root =
+        std::filesystem::temp_directory_path() / "openlegend_sysback_special";
+    std::filesystem::remove_all(save_root);
+    std::filesystem::create_directories(save_root);
+    const auto t0 = std::chrono::steady_clock::time_point{std::chrono::seconds{50}};
+
+    LegacyGameRuntime rt{
+        data_root, save_root, 12345U, openlegend::app::GameResolution{426, 320}};
+    OL_CHECK(rt.valid());
+    CoordinatorHarness h{rt, false};
+    Access::finish_title_startup(rt);
+
+    // 1. Title main -> opens exit_confirm -> back closes it.
+    OL_CHECK(h.press_system_back(t0) == SystemBackOutcome::open_exit_confirm);
+    OL_CHECK(rt.view() == LegacyGameView::exit_confirm);
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{50}) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(rt.view() == LegacyGameView::title);
+
+    // 2. Physical B on free world/scene STILL does nothing (never opens main menu or exit_confirm).
+    Access::load_new_game_snapshot(rt);
+    OL_CHECK(Access::start_world(rt));
+    Access::clear_effects(rt);
+    h.press_physical_b(t0 + std::chrono::milliseconds{100}, true, 1U);
+    OL_CHECK(rt.view() == LegacyGameView::world);
+
+    // 3. Rapid consecutive Back presses: closing last menu layer returns to world;
+    // ONLY the next distinct Back press opens exit_confirm; next closes it.
+    Access::set_view(rt, LegacyGameView::game_menu);
+    Access::set_menu_return_view(rt, LegacyGameView::world);
+    Access::game_menu(rt).show_main();
+    static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+    static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+    OL_CHECK(Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::system);
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{200}) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(rt.view() == LegacyGameView::game_menu);
+    OL_CHECK(Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::main);
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{250}) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(rt.view() == LegacyGameView::world);
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{300}) == SystemBackOutcome::open_exit_confirm);
+    OL_CHECK(rt.view() == LegacyGameView::exit_confirm);
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{350}) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(rt.view() == LegacyGameView::world);
+
+    // 4. Fade-to-black & fade-from-black & camera_pan MUST be noop (never open exit_confirm).
+    Access::begin_fade_effect(rt);
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{400}) == SystemBackOutcome::noop);
+    OL_CHECK(rt.view() == LegacyGameView::world);
+    Access::begin_fade_from_black_effect(rt);
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{420}) == SystemBackOutcome::noop);
+    OL_CHECK(rt.view() == LegacyGameView::world);
+    Access::clear_effects(rt);
+
+    OL_CHECK(Access::enter_scene_at_walkable(rt, 70, openlegend::scene::SceneDirection::down).has_value());
+    h.press_physical_b(t0 + std::chrono::milliseconds{450}, true, 1U);
+    OL_CHECK(rt.view() == LegacyGameView::scene);
+    Access::set_scene_camera_pan(rt, true);
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{460}) == SystemBackOutcome::noop);
+    OL_CHECK(rt.view() == LegacyGameView::scene);
+    Access::set_scene_camera_pan(rt, false);
+
+    // 5. Holding physical B while pressing system_back MUST NOT clear physical B's state!
+    // 5a. In game_menu
+    Access::set_view(rt, LegacyGameView::game_menu);
+    Access::set_menu_return_view(rt, LegacyGameView::world);
+    Access::game_menu(rt).show_main();
+    h.sync_state(t0 + std::chrono::milliseconds{500});
+    h.kb.handle_host_key(HostKey::escape, true);
+    static_cast<void>(h.pad.handle_button(GamepadButton::east, true, false, t0 + std::chrono::milliseconds{500}));
+    OL_CHECK(h.pad.any_button_held());
+    OL_CHECK(h.kb.down(legacy_key::escape));
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{520}) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(rt.view() == LegacyGameView::world);
+    OL_CHECK(h.pad.any_button_held());
+    OL_CHECK(h.kb.down(legacy_key::escape));
+    const auto rel = h.pad.handle_button(GamepadButton::east, false, false, t0 + std::chrono::milliseconds{540});
+    OL_CHECK(rel.size() == 1U && rel[0].key == HostKey::escape && !rel[0].pressed);
+    h.kb.handle_host_key(HostKey::escape, false);
+    OL_CHECK(!h.pad.any_button_held());
+    OL_CHECK(!h.kb.down(legacy_key::escape));
+
+    // 5b. In awaiting_yes_no (game_menu quit_confirmation)
+    Access::set_view(rt, LegacyGameView::game_menu);
+    Access::set_menu_return_view(rt, LegacyGameView::world);
+    Access::game_menu(rt).set_context(openlegend::ui::GameMenuContext::world);
+    Access::game_menu(rt).show_main();
+    static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+    static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+    static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::up));
+    static_cast<void>(Access::game_menu(rt).handle_key(legacy_key::enter));
+    h.sync_state(t0 + std::chrono::milliseconds{600});
+    static_cast<void>(h.pad.handle_button(GamepadButton::east, true, false, t0 + std::chrono::milliseconds{650}));
+    OL_CHECK(h.pad.any_button_held());
+    OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{950}) == SystemBackOutcome::equivalent_to_b);
+    OL_CHECK(Access::game_menu(rt).screen() == openlegend::ui::GameMenuScreen::system);
+    OL_CHECK(h.pad.any_button_held());
+    static_cast<void>(h.pad.handle_button(GamepadButton::east, false, false, t0 + std::chrono::milliseconds{980}));
+    OL_CHECK(!h.pad.any_button_held());
+
+    // 5c. In battle cursor escape phase (player_magic_selection)
+    Access::set_view(rt, LegacyGameView::world);
+    if (Access::start_battle(rt, 0)) {
+        advance_battle_to_player_action(rt);
+        auto* bs = Access::battle_session(rt);
+        move_battle_action(*bs, openlegend::battle::BattlePlayerAction::attack);
+        static_cast<void>(bs->handle_key(legacy_key::enter));
+        finish_battle_cursor_present(rt);
+        if (bs->phase() == openlegend::battle::BattleSessionPhase::player_magic_selection) {
+            h.kb.handle_host_key(HostKey::escape, true);
+            static_cast<void>(h.pad.handle_button(GamepadButton::east, true, false, t0 + std::chrono::milliseconds{1100}));
+            OL_CHECK(h.kb.down(legacy_key::escape));
+            OL_CHECK(h.pad.any_button_held());
+            OL_CHECK(h.press_system_back(t0 + std::chrono::milliseconds{1120}) == SystemBackOutcome::equivalent_to_b);
+            OL_CHECK(h.pending_system_back_battle_escape);
+            static_cast<void>(rt.render());
+            rt.finish_presented_tick(900U);
+            h.sync_battle_states();
+            OL_CHECK(!h.pending_system_back_battle_escape);
+            OL_CHECK(h.kb.down(legacy_key::escape));
+            OL_CHECK(h.pad.any_button_held());
+            static_cast<void>(h.pad.handle_button(GamepadButton::east, false, false, t0 + std::chrono::milliseconds{1140}));
+            h.kb.handle_host_key(HostKey::escape, false);
+        }
+    }
+
+    std::filesystem::remove_all(save_root);
+}
+
 }  // namespace
 
 int main() {
@@ -748,6 +1908,8 @@ int main() {
     test_gamepad_exit_confirm_mode();
     const auto data_root = openlegend::test::game_data_root();
     test_runtime_system_back_flows_and_guards(data_root);
+    test_system_back_matches_b_on_all_screens(data_root);
+    test_system_back_special_cases_and_held_b(data_root);
     test_exit_confirm_rendering_and_screenshots(data_root);
     return openlegend::test::failures == 0 ? 0 : 1;
 }

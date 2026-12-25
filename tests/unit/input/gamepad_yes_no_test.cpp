@@ -1324,6 +1324,60 @@ void test_start_close_game_menu_controller_rules() {
     }
 }
 
+void test_resolve_system_back_cancel_key() {
+    const auto t0 = Clock::time_point{};
+
+    // 1. Always means Cancel regardless of swap_ab; respects walking_cancel_suppressed.
+    for (const bool swapped : {false, true}) {
+        GamepadYesNoController pad;
+        pad.set_swap_ab(swapped);
+        pad.sync_prompt_mode(YesNoPromptMode::none, t0);
+        pad.set_walking_cancel_suppressed(false);
+        OL_CHECK(pad.resolve_system_back_cancel_key(t0) == openlegend::compat::HostKey::escape);
+
+        pad.set_walking_cancel_suppressed(true);
+        OL_CHECK(!pad.resolve_system_back_cancel_key(t0).has_value());
+
+        // Exit confirm open always allows Cancel (escape) even if swap_ab is true.
+        pad.set_exit_confirm_open(true);
+        OL_CHECK(pad.resolve_system_back_cancel_key(t0) == openlegend::compat::HostKey::escape);
+        pad.set_exit_confirm_open(false);
+        pad.set_walking_cancel_suppressed(false);
+
+        // Standard Y/N respects 300ms guard and returns 'n' after guard.
+        pad.sync_prompt_mode(YesNoPromptMode::standard, t0);
+        OL_CHECK(!pad.resolve_system_back_cancel_key(t0 + std::chrono::milliseconds{100}).has_value());
+        OL_CHECK(!pad.resolve_system_back_cancel_key(t0 + std::chrono::milliseconds{299}).has_value());
+        OL_CHECK(pad.resolve_system_back_cancel_key(t0 + std::chrono::milliseconds{300}) == openlegend::compat::HostKey::n);
+
+        // Delete confirmation respects 300ms guard, cancels active delete hold,
+        // and does NOT touch held button mask.
+        const auto confirm_btn = pad.confirm_button();
+        pad.sync_prompt_mode(YesNoPromptMode::delete_confirmation, t0 + std::chrono::milliseconds{500});
+        OL_CHECK(pad.handle_button(confirm_btn, true, false, t0 + std::chrono::milliseconds{900}).empty());
+        OL_CHECK(pad.any_button_held());
+        OL_CHECK(!pad.resolve_system_back_cancel_key(t0 + std::chrono::milliseconds{799}).has_value());
+        OL_CHECK(pad.resolve_system_back_cancel_key(t0 + std::chrono::milliseconds{950}) == openlegend::compat::HostKey::n);
+        OL_CHECK(pad.any_button_held());
+        // Holding confirm past 1s after system_back cancelled delete must NOT emit 'y'.
+        OL_CHECK(pad.poll_hold(t0 + std::chrono::milliseconds{2500}).empty());
+        OL_CHECK(pad.handle_button(confirm_btn, false, false, t0 + std::chrono::milliseconds{2600}).empty());
+        OL_CHECK(!pad.any_button_held());
+
+        // Holding physical B while resolving system_back preserves B's held state and release event.
+        pad.sync_prompt_mode(YesNoPromptMode::none, t0 + std::chrono::milliseconds{3000});
+        const auto cancel_btn = pad.cancel_button();
+        const auto b_down = pad.handle_button(cancel_btn, true, false, t0 + std::chrono::milliseconds{3100});
+        OL_CHECK(b_down.size() == 1U && b_down[0].key == openlegend::compat::HostKey::escape && b_down[0].pressed);
+        OL_CHECK(pad.any_button_held());
+        OL_CHECK(pad.resolve_system_back_cancel_key(t0 + std::chrono::milliseconds{3150}) == openlegend::compat::HostKey::escape);
+        OL_CHECK(pad.any_button_held());
+        const auto b_up = pad.handle_button(cancel_btn, false, false, t0 + std::chrono::milliseconds{3200});
+        OL_CHECK(b_up.size() == 1U && b_up[0].key == openlegend::compat::HostKey::escape && !b_up[0].pressed);
+        OL_CHECK(!pad.any_button_held());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1338,5 +1392,6 @@ int main() {
     test_cheat_menu_select_open_close_and_swap_ab();
     test_start_short_long_arbitration_and_walking_cancel();
     test_start_close_game_menu_controller_rules();
+    test_resolve_system_back_cancel_key();
     return openlegend::test::failures == 0 ? 0 : 1;
 }
