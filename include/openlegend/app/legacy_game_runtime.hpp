@@ -315,6 +315,14 @@ public:
 
     NODISCARD bool battle_menu_uses_key_states() const noexcept;
 
+    NODISCARD bool battle_escape_uses_cursor_state() const noexcept;
+
+    NODISCARD bool battle_direct_escape_active() const noexcept;
+
+    bool cancel_battle_automatic_mode_by_system_back() noexcept;
+
+    NODISCARD bool translated_key_input_blocked() const noexcept;
+
     // 战斗行动面板与武功列表数字快捷键：1～9对应第1～9项，0对应第10项；已处理时返回true。
     bool handle_battle_action_shortcut(std::uint8_t translated_key) noexcept;
 
@@ -666,8 +674,6 @@ private:
         settings_menu,
         exit_confirm,
     };
-
-    NODISCARD bool translated_key_input_blocked() const noexcept;
 
     NODISCARD bool start_world_motion(world::WorldDirection direction);
 

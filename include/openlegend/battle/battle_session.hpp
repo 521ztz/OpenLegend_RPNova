@@ -344,6 +344,12 @@ public:
             phase_ == BattleSessionPhase::player_targeting_select;
     }
 
+    NODISCARD bool escape_uses_cursor_state() const noexcept;
+
+    NODISCARD bool direct_escape_accepts_input() const noexcept;
+
+    bool cancel_automatic_mode_by_system_back() noexcept;
+
     std::uint8_t take_clear_player_menu_direction_request() noexcept {
         const auto key = clear_player_menu_direction_requested_;
         clear_player_menu_direction_requested_ = 0U;

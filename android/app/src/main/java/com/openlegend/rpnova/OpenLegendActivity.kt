@@ -1,5 +1,7 @@
 package com.openlegend.rpnova
 
+import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.system.Os
@@ -9,14 +11,53 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import org.libsdl.app.SDLActivity
 
 class OpenLegendActivity : SDLActivity() {
     private external fun nativeOnSystemBackPressed()
+    private var backForwardingToIme = false
 
-    private fun isTextInputActive(): Boolean {
+    private fun readSoftKeyboardSnapshot(): SoftKeyboardSnapshot {
+        val decorView = window?.decorView
+        val imeInsetsVisible: Boolean? =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                decorView?.rootWindowInsets?.isVisible(WindowInsets.Type.ime())
+            } else {
+                null
+            }
         val textEdit = SDLActivity.mTextEdit
-        return textEdit != null && textEdit.visibility == View.VISIBLE
+        val textEditVisible = textEdit != null && textEdit.visibility == View.VISIBLE
+        // Read layoutParams first because SDL COMMAND_TEXTEDIT_HIDE shrinks it to 0x0
+        // before the next layout pass updates View.getWidth()/getHeight().
+        val textEditWidth = textEdit?.layoutParams?.width ?: textEdit?.width ?: 0
+        val textEditHeight = textEdit?.layoutParams?.height ?: textEdit?.height ?: 0
+        val textEditHasFocus = textEdit?.hasFocus() == true
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val immAcceptingText = imm?.isAcceptingText == true
+        val visibleFrame = Rect()
+        val rootHeightPx = decorView?.height ?: 0
+        val visibleFrameBottomPx =
+            if (decorView != null && rootHeightPx > 0) {
+                decorView.getWindowVisibleDisplayFrame(visibleFrame)
+                visibleFrame.bottom
+            } else {
+                0
+            }
+        return SoftKeyboardSnapshot(
+            imeInsetsVisible = imeInsetsVisible,
+            textEditVisible = textEditVisible,
+            textEditWidth = textEditWidth,
+            textEditHeight = textEditHeight,
+            textEditHasFocus = textEditHasFocus,
+            immAcceptingText = immAcceptingText,
+            rootHeightPx = rootHeightPx,
+            visibleFrameBottomPx = visibleFrameBottomPx,
+        )
+    }
+
+    private fun isSoftKeyboardVisible(): Boolean {
+        return SystemBackImePolicy.isSoftKeyboardVisible(readSoftKeyboardSnapshot())
     }
 
     private fun dispatchSystemBack(): Boolean {
@@ -30,13 +71,22 @@ class OpenLegendActivity : SDLActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (isTextInputActive()) {
-                return super.dispatchKeyEvent(event)
+            val decision = SystemBackImePolicy.decideBackKey(
+                actionDown = event.action == KeyEvent.ACTION_DOWN,
+                actionUp = event.action == KeyEvent.ACTION_UP,
+                repeatCount = event.repeatCount,
+                softKeyboardVisible = isSoftKeyboardVisible(),
+                forwardingToIme = backForwardingToIme,
+            )
+            backForwardingToIme = decision.nextForwardingToIme
+            return when (decision.action) {
+                BackKeyAction.FORWARD_TO_IME -> super.dispatchKeyEvent(event)
+                BackKeyAction.DISPATCH_TO_GAME -> {
+                    dispatchSystemBack()
+                    true
+                }
+                BackKeyAction.CONSUME_NOOP -> true
             }
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                dispatchSystemBack()
-            }
-            return true
         }
         return super.dispatchKeyEvent(event)
     }
@@ -44,11 +94,16 @@ class OpenLegendActivity : SDLActivity() {
     @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (isTextInputActive()) {
+        if (isSoftKeyboardVisible()) {
             super.onBackPressed()
             return
         }
         dispatchSystemBack()
+    }
+
+    override fun onPause() {
+        backForwardingToIme = false
+        super.onPause()
     }
 
     override fun getLibraries(): Array<String> {

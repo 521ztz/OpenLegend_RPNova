@@ -129,6 +129,9 @@ public:
     void sync_prompt_mode(
         YesNoPromptMode mode, std::chrono::steady_clock::time_point now) noexcept;
 
+    NODISCARD std::optional<compat::HostKey> resolve_system_back_cancel_key(
+        std::chrono::steady_clock::time_point now) noexcept;
+
     NODISCARD std::vector<GamepadKeyAction> handle_button(
         compat::GamepadButton button,
         bool pressed,

@@ -13,6 +13,7 @@
 #include "openlegend/input/name_input_method.hpp"
 #include "openlegend/scene/scene.hpp"
 #include "sdl_runtime_platform.hpp"
+#include "system_back_dispatcher.hpp"
 
 namespace openlegend::platform::sdl3 {
 namespace {
@@ -392,10 +393,18 @@ void LegacyInputCoordinator::process_host_events(
             diagnostics::log_info("host quit event");
             running = false;
         } else if (event.type == compat::HostEventType::system_back) {
+            const auto view_before = game_.view();
+            const auto outcome = dispatch_system_back(
+                game_,
+                gamepad_yes_no_,
+                keyboard_,
+                pending_system_back_battle_escape_,
+                input_now,
+                frame_tick);
             diagnostics::log_info(
                 "host system_back view=" +
-                std::to_string(static_cast<int>(game_.view())) +
-                " handled=" + (game_.handle_system_back() ? "true" : "false"));
+                std::to_string(static_cast<int>(view_before)) +
+                " outcome=" + std::string{system_back_outcome_name(outcome)});
         } else if (event.type == compat::HostEventType::gamepad_disconnected) {
             speed_boost_.clear();
             if (!platform.has_gamepad()) {
@@ -759,8 +768,17 @@ void LegacyInputCoordinator::sync_battle_confirmation() {
     } else if (cursor_key == input::legacy_key::up) {
         keyboard_.consume_world_direction(
             input::LegacyWorldDirectionInput::up);
+    } else if (cursor_key == input::legacy_key::escape) {
+        if (pending_system_back_battle_escape_) {
+            pending_system_back_battle_escape_ = false;
+        } else {
+            keyboard_.clear_state(cursor_key);
+        }
     } else if (cursor_key != 0U) {
         keyboard_.clear_state(cursor_key);
+    }
+    if (!game_.battle_escape_uses_cursor_state()) {
+        pending_system_back_battle_escape_ = false;
     }
     const auto any_down = [this](const auto& keys) {
         return keyboard_.down(keys[0]) || keyboard_.down(keys[1]);
@@ -779,7 +797,7 @@ void LegacyInputCoordinator::sync_battle_confirmation() {
         any_down(input::legacy_key::world_right),
         any_down(input::legacy_key::world_left),
         any_down(input::legacy_key::world_up),
-        keyboard_.down(input::legacy_key::escape));
+        keyboard_.down(input::legacy_key::escape) || pending_system_back_battle_escape_);
 }
 
 void LegacyInputCoordinator::sync_scene_input_reset() {

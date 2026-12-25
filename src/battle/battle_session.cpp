@@ -4046,6 +4046,41 @@ void BattleSession::consume_actor_confirmation_state() noexcept {
 
 // 自动战斗中按下空格、回车或Esc立即取消自动，并吞掉这次按键，
 // 下一位我方角色轮到行动时即显示行动菜单；战斗结束后不再拦截。
+bool BattleSession::escape_uses_cursor_state() const noexcept {
+    return (phase_ == BattleSessionPhase::player_magic_selection &&
+            player_magic_selection_.has_value()) ||
+        ((phase_ == BattleSessionPhase::player_movement_select ||
+          phase_ == BattleSessionPhase::player_targeting_select) &&
+         player_cursor_selection_.has_value());
+}
+
+bool BattleSession::direct_escape_accepts_input() const noexcept {
+    switch (phase_) {
+    case BattleSessionPhase::player_item_selection:
+        return player_item_ != nullptr && player_item_presentations_before_input_ == 0U;
+    case BattleSessionPhase::player_status_selection:
+    case BattleSessionPhase::player_status_page_wait:
+    case BattleSessionPhase::player_item_effect_wait:
+    case BattleSessionPhase::battle_outcome_wait:
+    case BattleSessionPhase::post_battle_message_wait:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool BattleSession::cancel_automatic_mode_by_system_back() noexcept {
+    if (!setup_.automatic_enabled() || outcome_ != BattleOutcome::ongoing ||
+        phase_ == BattleSessionPhase::battle_outcome) {
+        return false;
+    }
+    setup_.disable_automatic_mode();
+    diagnostics::log_info(
+        "battle automatic mode cancelled by system_back id=" +
+        std::to_string(battle_id()));
+    return true;
+}
+
 void BattleSession::cancel_automatic_mode_by_key() noexcept {
     if (!setup_.automatic_enabled() || outcome_ != BattleOutcome::ongoing ||
         phase_ == BattleSessionPhase::battle_outcome) {

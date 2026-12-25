@@ -1420,6 +1420,21 @@ bool LegacyGameRuntime::battle_menu_uses_key_states() const noexcept {
          battle_session_->cursor_selection_uses_key_states());
 }
 
+bool LegacyGameRuntime::battle_escape_uses_cursor_state() const noexcept {
+    return view_ == LegacyGameView::battle && battle_session_ != nullptr &&
+        battle_session_->escape_uses_cursor_state();
+}
+
+bool LegacyGameRuntime::battle_direct_escape_active() const noexcept {
+    return view_ == LegacyGameView::battle && battle_session_ != nullptr &&
+        battle_session_->direct_escape_accepts_input();
+}
+
+bool LegacyGameRuntime::cancel_battle_automatic_mode_by_system_back() noexcept {
+    return view_ == LegacyGameView::battle && battle_session_ != nullptr &&
+        battle_session_->cancel_automatic_mode_by_system_back();
+}
+
 bool LegacyGameRuntime::handle_battle_action_shortcut(const std::uint8_t translated_key) noexcept {
     if (view_ != LegacyGameView::battle || battle_session_ == nullptr ||
         translated_key < static_cast<std::uint8_t>('0') ||

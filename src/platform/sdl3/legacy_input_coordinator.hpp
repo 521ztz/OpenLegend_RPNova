@@ -167,6 +167,7 @@ private:
     bool exit_confirm_was_open_{};
     bool exit_confirm_stick_require_neutral_{};
     bool require_movement_release_{};
+    bool pending_system_back_battle_escape_{};
     std::optional<std::uint32_t> last_movement_repeat_tick_;
     bool text_input_failure_reported_{};
 };

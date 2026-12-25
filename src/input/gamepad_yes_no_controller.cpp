@@ -179,6 +179,28 @@ std::vector<GamepadKeyAction> GamepadYesNoController::release_active_dpad_keys()
     return actions;
 }
 
+std::optional<compat::HostKey> GamepadYesNoController::resolve_system_back_cancel_key(
+    const std::chrono::steady_clock::time_point now) noexcept {
+    // Hardware back always means Cancel regardless of swap_ab, and never
+    // mutates held button bits, require_release_mask_, or long-press timers.
+    if (exit_confirm_open_) {
+        return compat::HostKey::escape;
+    }
+    if (mode_ == YesNoPromptMode::none) {
+        if (walking_cancel_suppressed_) {
+            return std::nullopt;
+        }
+        return compat::HostKey::escape;
+    }
+    if (now - prompt_started_at_ < kPromptGuardDuration) {
+        return std::nullopt;
+    }
+    if (mode_ == YesNoPromptMode::delete_confirmation) {
+        delete_hold_active_ = false;
+    }
+    return compat::HostKey::n;
+}
+
 std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
     const compat::GamepadButton button,
     const bool pressed,
