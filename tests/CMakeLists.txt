@@ -357,6 +357,14 @@ target_link_libraries(
 )
 add_test(NAME openlegend.battle.controls COMMAND openlegend_battle_controls_tests)
 
+add_executable(openlegend_speed_boost_tests unit/app/speed_boost_test.cpp)
+target_include_directories(openlegend_speed_boost_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(
+    openlegend_speed_boost_tests
+    PRIVATE openlegend_app openlegend_battle openlegend_compat openlegend_input openlegend_model openlegend_motion openlegend_persistence openlegend_random openlegend_render openlegend_scene openlegend_time openlegend_world openlegend_ui
+)
+add_test(NAME openlegend.app.speed_boost COMMAND openlegend_speed_boost_tests)
+
 add_executable(openlegend_ngplus_session_tests unit/battle/ngplus_session_test.cpp)
 target_compile_definitions(
     openlegend_ngplus_session_tests
@@ -429,6 +437,7 @@ set_tests_properties(
     openlegend.battle.enemy_roles
     openlegend.battle.assist
     openlegend.battle.controls
+    openlegend.app.speed_boost
     openlegend.battle.ngplus_session
     PROPERTIES ENVIRONMENT "OPENLEGEND_GAME_DATA_ROOT=${OPENLEGEND_GAME_DATA_ROOT}"
 )

@@ -15,6 +15,7 @@
 #include "openlegend/input/isometric_move_controller.hpp"
 #include "openlegend/input/legacy_key.hpp"
 #include "openlegend/input/legacy_keyboard.hpp"
+#include "openlegend/compat/legacy_video.hpp"
 #include "openlegend/render/rgba_framebuffer.hpp"
 #include "openlegend/scene/scene.hpp"
 #include "openlegend/text/big5.hpp"
@@ -979,7 +980,25 @@ void test_switches_persistence_locks_swap_release_and_error(
     OL_CHECK(pipe.gamepad.cancel_button() == GamepadButton::south);
     OL_CHECK(runtime.yes_no_prompt_style() == openlegend::text::YesNoPromptStyle::gamepad_ba);
 
-    // Verify openlegend.default.toml retained all 3 switches + last_slot + window,
+    // Move to row 4 (L2 speed multiplier): default 3 -> right 4 -> right 2 -> left 4 -> enter 2 -> right 3.
+    OL_CHECK(runtime.gamepad_settings().speed_multiplier == 3U);
+    static_cast<void>(runtime.handle_key(legacy_key::down, false, false));
+    OL_CHECK(Access::settings_menu(runtime).selection() == 4U);
+    static_cast<void>(runtime.handle_key(legacy_key::right, false, false));
+    OL_CHECK(runtime.gamepad_settings().speed_multiplier == 4U);
+    static_cast<void>(runtime.handle_key(legacy_key::right, false, false));
+    OL_CHECK(runtime.gamepad_settings().speed_multiplier == 2U);
+    static_cast<void>(runtime.handle_key(legacy_key::left, false, false));
+    OL_CHECK(runtime.gamepad_settings().speed_multiplier == 4U);
+    static_cast<void>(runtime.handle_key(legacy_key::enter, false, false));
+    OL_CHECK(runtime.gamepad_settings().speed_multiplier == 2U);
+    // Wrap down -> row 0 and up -> row 4.
+    static_cast<void>(runtime.handle_key(legacy_key::down, false, false));
+    OL_CHECK(Access::settings_menu(runtime).selection() == 0U);
+    static_cast<void>(runtime.handle_key(legacy_key::up, false, false));
+    OL_CHECK(Access::settings_menu(runtime).selection() == 4U);
+
+    // Verify openlegend.default.toml retained all 4 switches + last_slot + window,
     // and openlegend.toml was untouched.
     OL_CHECK(read_file_text(user_toml) == user_content);
     const auto reloaded = load_runtime_configuration(
@@ -999,24 +1018,34 @@ void test_switches_persistence_locks_swap_release_and_error(
     OL_CHECK(!reloaded.gamepad.values.wall_slide_enabled);
     OL_CHECK(reloaded.gamepad.values.dpad_mode == DpadMode::isometric_8way);
     OL_CHECK(reloaded.gamepad.values.swap_ab);
+    OL_CHECK(reloaded.gamepad.values.speed_multiplier == 2U);
     OL_CHECK(reloaded.window.size.height == 960);
 
     const auto loaded_default = load_gamepad_configuration(default_toml);
     OL_CHECK(!loaded_default.values.wall_slide_enabled);
     OL_CHECK(loaded_default.values.dpad_mode == DpadMode::isometric_8way);
     OL_CHECK(loaded_default.values.swap_ab);
+    OL_CHECK(loaded_default.values.speed_multiplier == 2U);
     OL_CHECK(read_file_text(default_toml).find("last_slot = 7") != std::string::npos);
 
     // Locked item cannot be changed.
     GamepadSettingsLocks locks{};
     locks.wall_slide = true;
+    locks.speed_multiplier = true;
     runtime.configure_gamepad_settings(
-        GamepadSettings{true, DpadMode::legacy_4way, false}, locks, default_toml);
+        GamepadSettings{true, DpadMode::legacy_4way, false, 3U}, locks, default_toml);
     Access::settings_menu(runtime).open();
     static_cast<void>(Access::settings_menu(runtime).handle_key(legacy_key::down));
     OL_CHECK(Access::settings_menu(runtime).handle_key(legacy_key::enter) ==
         openlegend::ui::SettingsMenuCommand::locked_attempt);
     OL_CHECK(runtime.gamepad_settings().wall_slide_enabled);
+    static_cast<void>(Access::settings_menu(runtime).handle_key(legacy_key::down));
+    static_cast<void>(Access::settings_menu(runtime).handle_key(legacy_key::down));
+    static_cast<void>(Access::settings_menu(runtime).handle_key(legacy_key::down));
+    OL_CHECK(Access::settings_menu(runtime).selection() == 4U);
+    OL_CHECK(Access::settings_menu(runtime).handle_key(legacy_key::right) ==
+        openlegend::ui::SettingsMenuCommand::locked_attempt);
+    OL_CHECK(runtime.gamepad_settings().speed_multiplier == 3U);
 
     // Locked display resolution cannot be changed.
     runtime.configure_display_settings(GameResolution{426, 320}, true, default_toml);
@@ -1047,10 +1076,14 @@ void test_big5_encoding_and_rendering(const std::filesystem::path& data_root) {
              ss::wall_slide_label,
              ss::dpad_mode_label,
              ss::swap_ab_label,
+             ss::speed_multiplier_label,
              ss::value_on,
              ss::value_off,
              ss::dpad_legacy,
              ss::dpad_8way,
+             ss::speed_2x,
+             ss::speed_3x,
+             ss::speed_4x,
              ss::locked_suffix,
              ss::locked_display_suffix,
              ss::save_error_notice,
@@ -1079,7 +1112,7 @@ void test_big5_encoding_and_rendering(const std::filesystem::path& data_root) {
         GamepadSettingsLocks locks{};
         locks.swap_ab = true;
         runtime.configure_gamepad_settings(
-            GamepadSettings{true, DpadMode::isometric_8way, false}, locks, {});
+            GamepadSettings{true, DpadMode::isometric_8way, false, 3U}, locks, {});
         Access::finish_title_startup(runtime);
         OL_CHECK(runtime.toggle_settings_menu());
         Access::settings_menu(runtime).set_save_error(true);
@@ -1087,6 +1120,91 @@ void test_big5_encoding_and_rendering(const std::filesystem::path& data_root) {
         openlegend::render::RgbaFramebuffer rgba_fb;
         OL_CHECK(rgba_fb.set_dimensions(res.width, res.height, 1));
         OL_CHECK(runtime.render_modern_ui(rgba_fb));
+    }
+
+    if (const char* out_env = std::getenv("OPENLEGEND_SETTINGS_L2_SCREENSHOT_DIR");
+        out_env != nullptr && out_env[0] != '\0') {
+        const std::filesystem::path out_dir{out_env};
+        std::filesystem::create_directories(out_dir);
+        const auto write_ppm = [&](const std::filesystem::path& path,
+                                   LegacyGameRuntime& runtime,
+                                   const openlegend::app::GameResolution res) {
+            OL_CHECK(runtime.render());
+            const auto nova_vp = openlegend::compat::proportional_viewport(
+                1280, 960, res.width, res.height);
+            const int scale = nova_vp.presentation_scale;
+            openlegend::render::RgbaFramebuffer ui;
+            OL_CHECK(ui.set_dimensions(res.width, res.height, scale));
+            ui.clear({0U, 0U, 0U, 0U});
+            OL_CHECK(runtime.render_modern_ui(ui));
+            const auto& indexed = runtime.framebuffer();
+            const auto& pal = indexed.palette();
+            const int out_w = res.width * scale;
+            const int out_h = res.height * scale;
+            std::ofstream out{path, std::ios::binary};
+            OL_CHECK(out.good());
+            out << "P6\n" << out_w << ' ' << out_h << "\n255\n";
+            for (int y = 0; y < out_h; ++y) {
+                const int src_y = std::min(res.height - 1, y / scale);
+                const auto* ui_row = ui.row(y);
+                for (int x = 0; x < out_w; ++x) {
+                    const int src_x = std::min(res.width - 1, x / scale);
+                    const auto idx = indexed.pixels()[
+                        static_cast<std::size_t>(src_y) * static_cast<std::size_t>(res.width) +
+                        static_cast<std::size_t>(src_x)];
+                    const auto base = pal[idx];
+                    const std::size_t ui_i = static_cast<std::size_t>(x) * 4U;
+                    const int ur = ui_row[ui_i + 0U];
+                    const int ug = ui_row[ui_i + 1U];
+                    const int ub = ui_row[ui_i + 2U];
+                    const int ua = ui_row[ui_i + 3U];
+                    // Premultiplied alpha over opaque base frame.
+                    const int inv = 255 - ua;
+                    const auto r = static_cast<unsigned char>(
+                        std::min(255, ur + (static_cast<int>(base.red) * inv) / 255));
+                    const auto g = static_cast<unsigned char>(
+                        std::min(255, ug + (static_cast<int>(base.green) * inv) / 255));
+                    const auto b = static_cast<unsigned char>(
+                        std::min(255, ub + (static_cast<int>(base.blue) * inv) / 255));
+                    out.put(static_cast<char>(r));
+                    out.put(static_cast<char>(g));
+                    out.put(static_cast<char>(b));
+                }
+            }
+        };
+        for (const auto res : {
+                 openlegend::app::GameResolution{426, 320},
+                 openlegend::app::GameResolution{640, 480},
+                 openlegend::app::GameResolution{640, 360},
+             }) {
+            const std::string tag =
+                std::to_string(res.width) + "x" + std::to_string(res.height);
+            {
+                LegacyGameRuntime runtime{data_root, save_root, 12345U, res};
+                OL_CHECK(runtime.valid());
+                runtime.set_gamepad_prompt_mode(true, false);
+                runtime.set_build_version_label("");
+                Access::finish_title_startup(runtime);
+                OL_CHECK(runtime.toggle_settings_menu());
+                static_cast<void>(Access::settings_menu(runtime).handle_key(legacy_key::up));
+                write_ppm(out_dir / ("settings_" + tag + "_normal.ppm"), runtime, res);
+            }
+            {
+                LegacyGameRuntime runtime{data_root, save_root, 12345U, res};
+                OL_CHECK(runtime.valid());
+                runtime.set_gamepad_prompt_mode(true, false);
+                runtime.set_build_version_label("l2-preview 2026-12-25");
+                GamepadSettingsLocks locks{};
+                locks.speed_multiplier = true;
+                runtime.configure_gamepad_settings(
+                    GamepadSettings{true, DpadMode::isometric_8way, false, 4U}, locks, {});
+                Access::finish_title_startup(runtime);
+                OL_CHECK(runtime.toggle_settings_menu());
+                Access::settings_menu(runtime).set_save_error(true);
+                static_cast<void>(Access::settings_menu(runtime).handle_key(legacy_key::up));
+                write_ppm(out_dir / ("settings_" + tag + "_locked_error.ppm"), runtime, res);
+            }
+        }
     }
 
     std::filesystem::remove_all(save_root);

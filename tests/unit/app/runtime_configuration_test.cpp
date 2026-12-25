@@ -810,12 +810,12 @@ void test_gamepad_configuration_and_locks() {
     auto config = load_configuration(tree);
     OL_CHECK(config.gamepad.status == GamepadConfigurationStatus::ready);
     OL_CHECK(!config.gamepad.loaded_from_file);
-    OL_CHECK((config.gamepad.values == GamepadSettings{true, DpadMode::legacy_4way, false}));
-    OL_CHECK((config.gamepad.locks == GamepadSettingsLocks{false, false, false}));
+    OL_CHECK((config.gamepad.values == GamepadSettings{true, DpadMode::legacy_4way, false, 3U}));
+    OL_CHECK((config.gamepad.locks == GamepadSettingsLocks{false, false, false, false}));
 
     // 2. Save to openlegend.default.toml preserves window & save slot memory and leaves openlegend.toml untouched.
     std::string detail;
-    const GamepadSettings updated{false, DpadMode::isometric_8way, true};
+    const GamepadSettings updated{false, DpadMode::isometric_8way, true, 4U};
     OL_CHECK(save_gamepad_configuration(
         tree.program_configuration_path(), updated, {}, detail));
     OL_CHECK(detail.empty());
@@ -831,19 +831,21 @@ void test_gamepad_configuration_and_locks() {
     // 3. Keys present in openlegend.toml lock those fields and override openlegend.default.toml.
     const std::string locked_user =
         "[paths]\nmod = 'mods/original.toml'\n"
-        "[gamepad]\nwall_slide = true\n";
+        "[gamepad]\nwall_slide = true\nspeed_multiplier = 2\n";
     tree.write_configuration(locked_user);
     config = load_configuration(tree);
     OL_CHECK(config.gamepad.status == GamepadConfigurationStatus::ready);
     OL_CHECK(config.gamepad.values.wall_slide_enabled);
     OL_CHECK(config.gamepad.values.dpad_mode == DpadMode::isometric_8way);
     OL_CHECK(config.gamepad.values.swap_ab);
+    OL_CHECK(config.gamepad.values.speed_multiplier == 2U);
     OL_CHECK(config.gamepad.locks.wall_slide);
     OL_CHECK(!config.gamepad.locks.dpad_mode);
     OL_CHECK(!config.gamepad.locks.swap_ab);
+    OL_CHECK(config.gamepad.locks.speed_multiplier);
 
-    // Saving skips locked wall_slide while updating unlocked keys.
-    const GamepadSettings attempt_locked{false, DpadMode::legacy_4way, false};
+    // Saving skips locked wall_slide and speed_multiplier while updating unlocked keys.
+    const GamepadSettings attempt_locked{false, DpadMode::legacy_4way, false, 3U};
     OL_CHECK(save_gamepad_configuration(
         tree.program_configuration_path(), attempt_locked, config.gamepad.locks, detail));
     OL_CHECK(file_text(tree.configuration_path()) == locked_user);
@@ -851,10 +853,12 @@ void test_gamepad_configuration_and_locks() {
     OL_CHECK(!default_only.values.wall_slide_enabled);  // untouched from step 2
     OL_CHECK(default_only.values.dpad_mode == DpadMode::legacy_4way);
     OL_CHECK(!default_only.values.swap_ab);
+    OL_CHECK(default_only.values.speed_multiplier == 4U);  // untouched from step 2
     config = load_configuration(tree);
     OL_CHECK(config.gamepad.values.wall_slide_enabled);  // still overridden by openlegend.toml
     OL_CHECK(config.gamepad.values.dpad_mode == DpadMode::legacy_4way);
     OL_CHECK(!config.gamepad.values.swap_ab);
+    OL_CHECK(config.gamepad.values.speed_multiplier == 2U);
 
     // 4. Invalid types/values & write failure handling.
     tree.write_program_configuration("gamepad = 7\n");
@@ -869,6 +873,12 @@ void test_gamepad_configuration_and_locks() {
     tree.write_program_configuration("[gamepad]\nswap_ab = 1\n");
     OL_CHECK(load_gamepad_configuration(tree.program_configuration_path()).status ==
         GamepadConfigurationStatus::invalid_swap_ab);
+    for (const std::string_view bad_value : {"0", "1", "5", "-2", "2.5", "'3'", "true"}) {
+        tree.write_program_configuration(
+            std::string{"[gamepad]\nspeed_multiplier = "} + std::string{bad_value} + "\n");
+        OL_CHECK(load_gamepad_configuration(tree.program_configuration_path()).status ==
+            GamepadConfigurationStatus::invalid_speed_multiplier);
+    }
 
     tree.write_program_configuration("[gamepad\n");
     OL_CHECK(!save_gamepad_configuration(
