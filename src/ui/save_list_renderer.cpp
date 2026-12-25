@@ -442,24 +442,6 @@ bool SaveListRenderer::render_delete_confirmation(
     render::RgbaFramebuffer& framebuffer,
     const text::YesNoPromptStyle prompt_style,
     const bool is_autosave) const {
-    const int kReferenceBoxWidth = is_autosave
-        ? (prompt_style == text::YesNoPromptStyle::keyboard ? 196 : 236)
-        : (prompt_style == text::YesNoPromptStyle::keyboard ? 196 : 228);
-    constexpr int kReferenceBoxHeight = 31;
-    const auto box_width = render::scale_legacy_reference_length(
-        kReferenceBoxWidth,
-        framebuffer.logical_width(),
-        framebuffer.logical_height());
-    const auto box_height = render::scale_legacy_reference_length(
-        kReferenceBoxHeight,
-        framebuffer.logical_width(),
-        framebuffer.logical_height());
-    const int x = (framebuffer.logical_width() - box_width) / 2;
-    const int y = (framebuffer.logical_height() - box_height) / 2;
-    const auto text_inset_x = render::scale_legacy_reference_length(
-        10, framebuffer.logical_width(), framebuffer.logical_height());
-    const auto text_inset_y = render::scale_legacy_reference_length(
-        7, framebuffer.logical_width(), framebuffer.logical_height());
     std::u8string prompt;
     if (is_autosave) {
         prompt.assign(kDeleteAutosavePrompt);
@@ -470,7 +452,38 @@ bool SaveListRenderer::render_delete_confirmation(
             static_cast<std::uint32_t>(selection) + 1U, 3);
         prompt.append(slot);
     }
-    prompt.append(text::yes_no_prompt_suffix(prompt_style));
+    prompt.append(text::delete_yes_no_prompt_suffix(prompt_style));
+
+    const bool gamepad_prompt = prompt_style != text::YesNoPromptStyle::keyboard;
+    const int base_box_width = gamepad_prompt ? 264 : 196;
+    constexpr int kReferenceBoxHeight = 31;
+    const auto text_inset_x = render::scale_legacy_reference_length(
+        10, framebuffer.logical_width(), framebuffer.logical_height());
+    const auto text_inset_y = render::scale_legacy_reference_length(
+        7, framebuffer.logical_width(), framebuffer.logical_height());
+    int box_width = render::scale_legacy_reference_length(
+        base_box_width,
+        framebuffer.logical_width(),
+        framebuffer.logical_height());
+    const auto ink_bounds = gamepad_prompt
+        ? ui_renderer.text_ink_bounds_utf8(framebuffer, prompt)
+        : std::nullopt;
+    if (ink_bounds.has_value()) {
+        const int ink_width = ink_bounds->right - ink_bounds->left;
+        box_width = std::max(box_width, ink_width + 2 * text_inset_x);
+    }
+    box_width = std::min(box_width, std::max(1, framebuffer.logical_width() - 4));
+    const auto box_height = render::scale_legacy_reference_length(
+        kReferenceBoxHeight,
+        framebuffer.logical_width(),
+        framebuffer.logical_height());
+    const int x = (framebuffer.logical_width() - box_width) / 2;
+    const int y = (framebuffer.logical_height() - box_height) / 2;
+    int text_x = x + text_inset_x;
+    if (ink_bounds.has_value()) {
+        const int ink_width = ink_bounds->right - ink_bounds->left;
+        text_x = x + (box_width - ink_width) / 2 - ink_bounds->left;
+    }
     return ui_renderer.draw_box(
                framebuffer,
                x,
@@ -480,7 +493,7 @@ bool SaveListRenderer::render_delete_confirmation(
                palette) &&
         ui_renderer.draw_text_utf8(
             framebuffer,
-            x + text_inset_x,
+            text_x,
             y + text_inset_y,
             prompt,
             text_colors::notice,

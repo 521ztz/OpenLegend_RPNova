@@ -937,17 +937,23 @@ void test_visual_renders(const fs::path& data_root) {
                 runtime.framebuffer(), overlay, 1);
         }
 
-        // Delete autosave confirmation
-        {
-            openlegend::render::RgbaFramebuffer overlay;
-            OL_CHECK(overlay.set_dimensions(w, h, 1));
-            OL_CHECK(Access::render_save_list_for_test(
-                runtime, openlegend::ui::SaveListMode::load, 0U, entries,
-                &auto_entry, true, overlay, openlegend::text::YesNoPromptStyle::gamepad_ab));
-            OL_CHECK(Access::render_delete_confirm_for_test(
-                runtime, overlay, openlegend::text::YesNoPromptStyle::gamepad_ab, true));
-            write_ppm_composited(out_dir / (prefix + "delete_autosave_confirm.ppm"),
-                runtime.framebuffer(), overlay, 1);
+        // Delete autosave & formal save confirmations (AB and BA)
+        for (const bool is_autosave : {true, false}) {
+            for (const auto& [style, style_tag] : {
+                     std::pair{openlegend::text::YesNoPromptStyle::gamepad_ab, "ab"},
+                     std::pair{openlegend::text::YesNoPromptStyle::gamepad_ba, "ba"},
+                 }) {
+                openlegend::render::RgbaFramebuffer overlay;
+                OL_CHECK(overlay.set_dimensions(w, h, 1));
+                OL_CHECK(Access::render_save_list_for_test(
+                    runtime, openlegend::ui::SaveListMode::load, 0U, entries,
+                    &auto_entry, is_autosave, overlay, style));
+                OL_CHECK(Access::render_delete_confirm_for_test(
+                    runtime, overlay, style, is_autosave));
+                const std::string kind = is_autosave ? "delete_autosave_confirm_" : "delete_formal_save_confirm_";
+                write_ppm_composited(out_dir / (prefix + kind + style_tag + ".ppm"),
+                    runtime.framebuffer(), overlay, 1);
+            }
         }
 
         // World exit confirm (autosave notice)

@@ -17,6 +17,8 @@ enum class YesNoPromptStyle : std::uint8_t {
 
 inline constexpr std::u8string_view yes_no_prompt_gamepad_ab = u8"（Ａ是／Ｂ否）";
 inline constexpr std::u8string_view yes_no_prompt_gamepad_ba = u8"（Ｂ是／Ａ否）";
+inline constexpr std::u8string_view delete_yes_no_prompt_gamepad_ab = u8"（長按Ａ是／Ｂ否）";
+inline constexpr std::u8string_view delete_yes_no_prompt_gamepad_ba = u8"（長按Ｂ是／Ａ否）";
 
 }  // namespace openlegend::text
 
@@ -568,6 +570,16 @@ NODISCARD inline constexpr std::u8string_view yes_no_prompt_suffix(
     switch (style) {
     case YesNoPromptStyle::gamepad_ab: return yes_no_prompt_gamepad_ab;
     case YesNoPromptStyle::gamepad_ba: return yes_no_prompt_gamepad_ba;
+    case YesNoPromptStyle::keyboard: return game_strings::yes_no_prompt;
+    }
+    return game_strings::yes_no_prompt;
+}
+
+NODISCARD inline constexpr std::u8string_view delete_yes_no_prompt_suffix(
+    const YesNoPromptStyle style) noexcept {
+    switch (style) {
+    case YesNoPromptStyle::gamepad_ab: return delete_yes_no_prompt_gamepad_ab;
+    case YesNoPromptStyle::gamepad_ba: return delete_yes_no_prompt_gamepad_ba;
     case YesNoPromptStyle::keyboard: return game_strings::yes_no_prompt;
     }
     return game_strings::yes_no_prompt;

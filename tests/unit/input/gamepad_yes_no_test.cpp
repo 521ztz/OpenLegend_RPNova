@@ -572,6 +572,14 @@ void test_all_nine_yes_no_locations(const std::filesystem::path& data_root) {
         // Keyboard 'N' still cancels.
         (void)tm.handle_key(openlegend::input::legacy_key::no);
         OL_CHECK(tm.screen() == openlegend::ui::TitleScreen::load_slots);
+        // Re-enter title delete confirmation: hold A 1s deletes; A/B swap flips confirm/cancel.
+        (void)tm.handle_key(openlegend::input::legacy_key::delete_save);
+        pad.sync_prompt_mode(YesNoPromptMode::delete_confirmation, t0 + std::chrono::milliseconds{1000});
+        OL_CHECK(pad.handle_button(GamepadButton::south, true, false, t0 + std::chrono::milliseconds{1350}).empty());
+        OL_CHECK(pad.poll_hold(t0 + std::chrono::milliseconds{2349}).empty());
+        const auto del_yes = pad.poll_hold(t0 + std::chrono::milliseconds{2350});
+        OL_CHECK(has_pulse(del_yes, HostKey::y));
+        OL_CHECK(tm.handle_key(openlegend::input::legacy_key::yes).command == openlegend::ui::TitleCommand::delete_slot);
     }
 
     // 6. game_menu delete_confirmation
@@ -587,6 +595,25 @@ void test_all_nine_yes_no_locations(const std::filesystem::path& data_root) {
         OL_CHECK(gm.screen() == openlegend::ui::GameMenuScreen::delete_confirmation);
         OL_CHECK(game->awaiting_delete_confirmation());
         OL_CHECK(game->awaiting_yes_no());
+        // With A/B swap: short press B does not delete, hold B 1s deletes, A cancels.
+        GamepadYesNoController pad;
+        pad.set_swap_ab(true);
+        const auto t0 = Clock::time_point{};
+        pad.sync_prompt_mode(YesNoPromptMode::delete_confirmation, t0);
+        OL_CHECK(pad.handle_button(GamepadButton::east, true, false, t0 + std::chrono::milliseconds{350}).empty());
+        OL_CHECK(pad.handle_button(GamepadButton::east, false, false, t0 + std::chrono::milliseconds{900}).empty());
+        OL_CHECK(gm.screen() == openlegend::ui::GameMenuScreen::delete_confirmation);
+        const auto cancel_actions = pad.handle_button(GamepadButton::south, true, false, t0 + std::chrono::milliseconds{950});
+        OL_CHECK(has_pulse(cancel_actions, HostKey::n));
+        (void)gm.handle_key(openlegend::input::legacy_key::no);
+        OL_CHECK(gm.screen() == openlegend::ui::GameMenuScreen::load_slots);
+        (void)gm.handle_key(openlegend::input::legacy_key::delete_save);
+        pad.sync_prompt_mode(YesNoPromptMode::delete_confirmation, t0 + std::chrono::milliseconds{1000});
+        OL_CHECK(pad.handle_button(GamepadButton::east, true, false, t0 + std::chrono::milliseconds{1350}).empty());
+        OL_CHECK(pad.poll_hold(t0 + std::chrono::milliseconds{2349}).empty());
+        const auto del_yes = pad.poll_hold(t0 + std::chrono::milliseconds{2350});
+        OL_CHECK(has_pulse(del_yes, HostKey::y));
+        OL_CHECK(gm.handle_key(openlegend::input::legacy_key::yes).command == openlegend::ui::GameMenuCommand::delete_slot);
     }
 
     // 7. game_menu quit_confirmation
@@ -633,6 +660,23 @@ void test_all_nine_yes_no_locations(const std::filesystem::path& data_root) {
             OL_CHECK(dm.screen() == openlegend::ui::DeathMenuScreen::delete_confirmation);
             OL_CHECK(game->awaiting_delete_confirmation());
             OL_CHECK(game->awaiting_yes_no());
+            GamepadYesNoController pad;
+            const auto t0 = Clock::time_point{};
+            pad.sync_prompt_mode(YesNoPromptMode::delete_confirmation, t0);
+            OL_CHECK(pad.handle_button(GamepadButton::south, true, false, t0 + std::chrono::milliseconds{350}).empty());
+            OL_CHECK(pad.handle_button(GamepadButton::south, false, false, t0 + std::chrono::milliseconds{800}).empty());
+            OL_CHECK(dm.screen() == openlegend::ui::DeathMenuScreen::delete_confirmation);
+            const auto cancel_actions = pad.handle_button(GamepadButton::east, true, false, t0 + std::chrono::milliseconds{850});
+            OL_CHECK(has_pulse(cancel_actions, HostKey::n));
+            (void)dm.handle_key(openlegend::input::legacy_key::no);
+            OL_CHECK(dm.screen() == openlegend::ui::DeathMenuScreen::load_slots);
+            (void)dm.handle_key(openlegend::input::legacy_key::delete_save);
+            pad.sync_prompt_mode(YesNoPromptMode::delete_confirmation, t0 + std::chrono::milliseconds{1000});
+            OL_CHECK(pad.handle_button(GamepadButton::south, true, false, t0 + std::chrono::milliseconds{1350}).empty());
+            OL_CHECK(pad.poll_hold(t0 + std::chrono::milliseconds{2349}).empty());
+            const auto del_yes = pad.poll_hold(t0 + std::chrono::milliseconds{2350});
+            OL_CHECK(has_pulse(del_yes, HostKey::y));
+            OL_CHECK(dm.handle_key(openlegend::input::legacy_key::yes).command == openlegend::ui::DeathMenuCommand::delete_slot);
         }
     }
 
@@ -650,6 +694,11 @@ void test_prompt_text_and_rendering(const std::filesystem::path& data_root) {
     OL_CHECK(format_yes_no_prompt(gs::kReturnToTitlePrompt, YesNoPromptStyle::gamepad_ab) == u8"返回主選單？（Ａ是／Ｂ否）");
     OL_CHECK(format_yes_no_prompt(gs::kReturnToTitlePrompt, YesNoPromptStyle::gamepad_ba) == u8"返回主選單？（Ｂ是／Ａ否）");
     OL_CHECK(format_yes_no_prompt(gs::kBattleQuestion, YesNoPromptStyle::gamepad_ba) == u8"是否與之過招（Ｂ是／Ａ否）");
+    OL_CHECK(openlegend::text::yes_no_prompt_suffix(YesNoPromptStyle::gamepad_ab) == u8"（Ａ是／Ｂ否）");
+    OL_CHECK(openlegend::text::yes_no_prompt_suffix(YesNoPromptStyle::gamepad_ba) == u8"（Ｂ是／Ａ否）");
+    OL_CHECK(openlegend::text::delete_yes_no_prompt_suffix(YesNoPromptStyle::keyboard) == u8"（Ｙ／Ｎ）");
+    OL_CHECK(openlegend::text::delete_yes_no_prompt_suffix(YesNoPromptStyle::gamepad_ab) == u8"（長按Ａ是／Ｂ否）");
+    OL_CHECK(openlegend::text::delete_yes_no_prompt_suffix(YesNoPromptStyle::gamepad_ba) == u8"（長按Ｂ是／Ａ否）");
 
     // Verify rendering succeeds at 320x200 for all three prompt styles, including 3-char Big5 name.
     const auto save_root = std::filesystem::temp_directory_path() / "openlegend_yn_render_saves";
@@ -691,7 +740,14 @@ void test_prompt_text_and_rendering(const std::filesystem::path& data_root) {
         (void)dm.handle_key(openlegend::input::legacy_key::down);
         (void)dm.handle_key(openlegend::input::legacy_key::enter);
         OL_CHECK(basic_ui.render_death_menu(dm, fb));
-        OL_CHECK(save_ui.render_delete_confirmation(0U, palette, modern_ui, rgba_fb, style));
+        OL_CHECK(save_ui.render_delete_confirmation(0U, palette, modern_ui, rgba_fb, style, false));
+        OL_CHECK(save_ui.render_delete_confirmation(0U, palette, modern_ui, rgba_fb, style, true));
+        for (const auto& [w, h] : {std::pair{426, 320}, std::pair{640, 480}, std::pair{640, 360}}) {
+            openlegend::render::RgbaFramebuffer hi_fb;
+            OL_CHECK(hi_fb.set_dimensions(w, h, 1));
+            OL_CHECK(save_ui.render_delete_confirmation(0U, palette, modern_ui, hi_fb, style, false));
+            OL_CHECK(save_ui.render_delete_confirmation(0U, palette, modern_ui, hi_fb, style, true));
+        }
         std::array<openlegend::ui::SaveListEntry, openlegend::ui::kSaveListPageSize> entries{};
         entries[0].state = openlegend::ui::SaveListEntryState::ready;
         OL_CHECK(save_ui.render(openlegend::ui::SaveListMode::load, 0U, entries, palette, modern_ui, rgba_fb, style));
