@@ -184,6 +184,49 @@ NODISCARD std::string baseline_import_failure_stage(
     return "unknown";
 }
 
+NODISCARD bool scene_has_world_entrance(
+    const model::RuntimeRangerState& ranger,
+    const std::int16_t scene_id) noexcept {
+    if (scene_id < 0 || static_cast<std::size_t>(scene_id) >= ranger.scenes.size()) {
+        return false;
+    }
+    const auto& scene = ranger.scenes[static_cast<std::size_t>(scene_id)];
+    const auto in_bounds = [](const int x, const int y) noexcept {
+        return x > 0 && x < world::kWorldExtent && y > 0 && y < world::kWorldExtent;
+    };
+    return in_bounds(
+               scene.word(model::scene_metadata_word::main_entrance_x_1),
+               scene.word(model::scene_metadata_word::main_entrance_y_1)) ||
+        in_bounds(
+            scene.word(model::scene_metadata_word::main_entrance_x_2),
+            scene.word(model::scene_metadata_word::main_entrance_y_2));
+}
+
+NODISCARD int measure_utf8_for_metrics(
+    const std::u8string_view text,
+    const render::rgba::FontMetrics metrics) noexcept {
+    int width = 0;
+    for (std::size_t index = 0U; index < text.size();) {
+        const auto byte = static_cast<std::uint8_t>(text[index]);
+        if (byte < 0x80U) {
+            width += static_cast<int>(metrics.ascii_width);
+            ++index;
+        } else if ((byte & 0xE0U) == 0xC0U && index + 1U < text.size()) {
+            width += static_cast<int>(metrics.big5_width);
+            index += 2U;
+        } else if ((byte & 0xF0U) == 0xE0U && index + 2U < text.size()) {
+            width += static_cast<int>(metrics.big5_width);
+            index += 3U;
+        } else if ((byte & 0xF8U) == 0xF0U && index + 3U < text.size()) {
+            width += static_cast<int>(metrics.big5_width);
+            index += 4U;
+        } else {
+            ++index;
+        }
+    }
+    return width;
+}
+
 template<class Ranger>
 NODISCARD text::GameText save_location(const Ranger& ranger) {
     const auto world_x = ranger.header.word(model::header_word::main_map_x);
@@ -1952,6 +1995,11 @@ void LegacyGameRuntime::close_exit_confirm() {
 }
 
 bool LegacyGameRuntime::handle_system_back() {
+    if (world_minimap_open_ && world_minimap_teleport_confirm_.has_value()) {
+        world_minimap_teleport_confirm_.reset();
+        world_minimap_refresh_frames_ = 2;
+        return true;
+    }
     if (view_ == LegacyGameView::exit_confirm) {
         close_exit_confirm();
         return true;
@@ -2580,6 +2628,7 @@ void LegacyGameRuntime::set_gamepad_prompt_mode(
 bool LegacyGameRuntime::translated_key_input_blocked() const noexcept {
     return !valid() || view_ == LegacyGameView::exited || pending_world_exit_ ||
         world_scene_transition_pending_ || world_scene_return_pending_ ||
+        pending_scene_teleport_.has_value() ||
         load_transition_phase_ != LoadTransitionPhase::none ||
         battle_transition_phase_ != BattleTransitionPhase::none ||
         title_startup_phase_ != TitleStartupPhase::none ||
@@ -3003,6 +3052,10 @@ void LegacyGameRuntime::set_world_minimap_pan_keys(
     const bool left, const bool up, const bool down, const bool right) noexcept {
     world_minimap_pan_x_ = (right ? 1 : 0) - (left ? 1 : 0);
     world_minimap_pan_y_ = (down ? 1 : 0) - (up ? 1 : 0);
+    if ((world_minimap_pan_x_ != 0 || world_minimap_pan_y_ != 0) &&
+        !world_minimap_notice_.empty()) {
+        clear_world_minimap_notice();
+    }
 }
 
 void LegacyGameRuntime::update_world_minimap_zoom(
@@ -3016,6 +3069,9 @@ void LegacyGameRuntime::update_world_minimap_zoom(
         world_minimap_zoom_held_seconds_ = 0.0;
         world_minimap_zoom_time_ = now;
         return;
+    }
+    if (!world_minimap_notice_.empty()) {
+        clear_world_minimap_notice();
     }
     if (direction != world_minimap_zoom_direction_) {
         world_minimap_zoom_direction_ = direction;
@@ -3057,7 +3113,7 @@ bool LegacyGameRuntime::handle_world_input(
     if (world_minimap_open_) {
         // 平移方向由set_world_minimap_pan_keys设定，渲染按实际时间推进；只消耗Esc。
         if (menu_requested) {
-            toggle_world_minimap();
+            static_cast<void>(handle_world_minimap_key(input::legacy_key::escape, false));
         }
         return menu_requested;
     }
@@ -3237,8 +3293,7 @@ LegacyKeyStateReset LegacyGameRuntime::handle_key(
         return LegacyKeyStateReset::none;
     }
     if (world_minimap_open_) {
-        handle_world_minimap_key(translated_key);
-        return LegacyKeyStateReset::none;
+        return handle_world_minimap_key(translated_key, is_repeat);
     }
 
     auto key_state_reset = LegacyKeyStateReset::none;
@@ -3949,61 +4004,231 @@ bool LegacyGameRuntime::render() {
     return false;
 }
 
+void LegacyGameRuntime::show_world_minimap_notice(const std::u8string_view message) {
+    world_minimap_notice_.assign(message);
+    world_minimap_notice_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds{2000};
+    world_minimap_refresh_frames_ = 2;
+}
+
+void LegacyGameRuntime::clear_world_minimap_notice() noexcept {
+    if (world_minimap_notice_.empty() && world_minimap_notice_until_ == std::chrono::steady_clock::time_point{}) {
+        return;
+    }
+    world_minimap_notice_.clear();
+    world_minimap_notice_until_ = {};
+    world_minimap_refresh_frames_ = 2;
+}
+
+bool LegacyGameRuntime::can_scene_teleport_now() const noexcept {
+    if (view_ != LegacyGameView::scene || scene_session_ == nullptr || world_map_ == nullptr ||
+        game_state_.ranger() == nullptr) {
+        return false;
+    }
+    if (translated_key_input_blocked() || pending_io_ != PendingIo::none ||
+        awaiting_yes_no() || scene_death_menu_active_ || world_menu_item_event_active_ ||
+        scene_motion_scripted_ || scene_motion_camera_pan_ || scene_motion_endpoint_waiting_ ||
+        authoritative_motion_.active() || motion_tick_completed_ ||
+        queued_motion_direction_.has_value() || scene_direction_input_.has_value() ||
+        deferred_motion_command_ != DeferredMotionCommand::none ||
+        scene_effect_kind_ != SceneEffectKind::none ||
+        world_menu_event_phase_ != WorldMenuEventPhase::none ||
+        scene_leave_event_phase_ != SceneLeaveEventPhase::none ||
+        pending_scene_teleport_.has_value() || !world_or_scene_input_active()) {
+        return false;
+    }
+    return scene_session_->can_begin_teleport_exit();
+}
+
+void LegacyGameRuntime::confirm_scene_teleport() {
+    if (!world_minimap_teleport_confirm_.has_value()) {
+        return;
+    }
+    const auto confirm = *world_minimap_teleport_confirm_;
+    const auto* ranger = game_state_.ranger();
+    if (!can_scene_teleport_now() || ranger == nullptr) {
+        world_minimap_teleport_confirm_.reset();
+        world_minimap_refresh_frames_ = 2;
+        return;
+    }
+    if (!world::WorldSession::find_teleport_target_near(
+            *world_map_, *ranger, confirm.entrance_x, confirm.entrance_y).has_value()) {
+        world_minimap_teleport_confirm_.reset();
+        show_world_minimap_notice(text::game_strings::kWorldMinimapTeleportNoLanding);
+        return;
+    }
+    pending_scene_teleport_ = PendingSceneTeleport{confirm.entrance_x, confirm.entrance_y};
+    world_minimap_teleport_confirm_.reset();
+    clear_world_minimap_notice();
+    world_minimap_open_ = false;
+    world_minimap_pan_x_ = 0;
+    world_minimap_pan_y_ = 0;
+    world_minimap_velocity_x_ = 0.0;
+    world_minimap_velocity_y_ = 0.0;
+    world_minimap_zoom_direction_ = 0;
+    world_minimap_zoom_held_seconds_ = 0.0;
+    world_minimap_refresh_frames_ = 2;
+    queued_motion_direction_.reset();
+    deferred_motion_command_ = DeferredMotionCommand::none;
+    scene_direction_input_.reset();
+    scene_interact_requested_ = false;
+    scene_ui_requested_ = false;
+    scene_idle_skip_requested_ = false;
+    scene_input_reset_request_ = scene::SceneInputReset::confirmation_group;
+    clear_scene_exit_key_states_requested_ = true;
+    clear_cheat_close_movement_states_requested_ = true;
+    diagnostics::log_info(
+        "world minimap scene teleport confirmed target_scene=" +
+        std::to_string(confirm.target_scene_index) +
+        " entrance=" + std::to_string(confirm.entrance_x) + "," +
+        std::to_string(confirm.entrance_y) +
+        " warn_no_return=" + (confirm.warn_may_not_return ? "true" : "false"));
+    handle_scene_result(scene_session_->request_teleport_exit());
+}
+
 bool LegacyGameRuntime::world_minimap_accepts_key() const noexcept {
     if (world_minimap_open_) {
         return true;
     }
-    return world_map_ != nullptr && world_or_scene_input_active() &&
-        (view_ == LegacyGameView::world ||
-         (!scene_death_menu_active_ &&
-          scene_session_->pending().kind == scene::SceneStepKind::stay));
+    if (world_map_ == nullptr || !world_or_scene_input_active() ||
+        pending_scene_teleport_.has_value()) {
+        return false;
+    }
+    if (view_ == LegacyGameView::world) {
+        return true;
+    }
+    return view_ == LegacyGameView::scene &&
+        !scene_death_menu_active_ &&
+        !scene_motion_scripted_ &&
+        !scene_motion_camera_pan_ &&
+        !scene_motion_endpoint_waiting_ &&
+        !scene_session_->exit_transition_pending() &&
+        scene_effect_kind_ == SceneEffectKind::none &&
+        scene_session_->pending().kind == scene::SceneStepKind::stay;
 }
 
-void LegacyGameRuntime::handle_world_minimap_key(const std::uint8_t translated_key) {
+LegacyKeyStateReset LegacyGameRuntime::handle_world_minimap_key(
+    const std::uint8_t translated_key,
+    const bool is_repeat) {
     using namespace input::legacy_key;
+    if (world_minimap_teleport_confirm_.has_value()) {
+        if (is_repeat) {
+            return LegacyKeyStateReset::none;
+        }
+        auto& confirm = *world_minimap_teleport_confirm_;
+        if (translated_key == left) {
+            confirm.selection = 0U;
+            world_minimap_refresh_frames_ = 2;
+        } else if (translated_key == right) {
+            confirm.selection = 1U;
+            world_minimap_refresh_frames_ = 2;
+        } else if (translated_key == up || translated_key == down) {
+            confirm.selection = confirm.selection == 0U ? 1U : 0U;
+            world_minimap_refresh_frames_ = 2;
+        } else if (translated_key == escape) {
+            world_minimap_teleport_confirm_.reset();
+            world_minimap_refresh_frames_ = 2;
+            return LegacyKeyStateReset::edge;
+        } else if (translated_key == enter || translated_key == space ||
+                   translated_key == keypad_insert) {
+            if (confirm.selection == 0U) {
+                confirm_scene_teleport();
+            } else {
+                world_minimap_teleport_confirm_.reset();
+                world_minimap_refresh_frames_ = 2;
+            }
+            return LegacyKeyStateReset::confirmation_group;
+        }
+        return LegacyKeyStateReset::none;
+    }
     if (translated_key == escape) {
         toggle_world_minimap();
-        return;
+        return LegacyKeyStateReset::edge;
     }
     if (world_minimap_ == nullptr) {
-        return;
+        return LegacyKeyStateReset::none;
     }
     if (translated_key == enter || translated_key == space || translated_key == keypad_insert) {
-        // 传送只在大地图上进行：飞到视野中心最近的场景入口旁，然后关闭地图。
         const auto* ranger = game_state_.ranger();
-        if (view_ != LegacyGameView::world || world_session_ == nullptr || ranger == nullptr ||
-            authoritative_motion_.active()) {
-            return;
+        if (ranger == nullptr) {
+            return LegacyKeyStateReset::none;
         }
         const auto scene = world_minimap_->selected_scene(*ranger);
         if (!scene.has_value()) {
-            return;
+            return LegacyKeyStateReset::none;
         }
         const auto& record = ranger->scenes[*scene];
-        if (!world_session_->teleport_near(
-                record.word(model::scene_metadata_word::main_entrance_x_1),
-                record.word(model::scene_metadata_word::main_entrance_y_1))) {
-            diagnostics::log_info("world minimap teleport found no walkable cell scene=" +
-                std::to_string(*scene));
-            return;
+        const auto entrance_x = record.word(model::scene_metadata_word::main_entrance_x_1);
+        const auto entrance_y = record.word(model::scene_metadata_word::main_entrance_y_1);
+        if (view_ == LegacyGameView::world) {
+            // 大地图上维持原有即时传送，不显示确认视窗。
+            if (world_session_ == nullptr || authoritative_motion_.active()) {
+                return LegacyKeyStateReset::none;
+            }
+            if (!world_session_->teleport_near(entrance_x, entrance_y)) {
+                diagnostics::log_info("world minimap teleport found no walkable cell scene=" +
+                    std::to_string(*scene));
+                return LegacyKeyStateReset::none;
+            }
+            queued_motion_direction_.reset();
+            scene_input_reset_request_ = scene::SceneInputReset::confirmation_group;
+            clear_cheat_close_movement_states_requested_ = true;
+            toggle_world_minimap();
+            return LegacyKeyStateReset::confirmation_group;
         }
-        queued_motion_direction_.reset();
-        toggle_world_minimap();
-        return;
+        if (view_ == LegacyGameView::scene) {
+            if (!can_scene_teleport_now()) {
+                return LegacyKeyStateReset::none;
+            }
+            if (!world::WorldSession::find_teleport_target_near(
+                    *world_map_, *ranger, entrance_x, entrance_y).has_value()) {
+                diagnostics::log_info("world minimap scene teleport found no walkable cell scene=" +
+                    std::to_string(*scene));
+                show_world_minimap_notice(text::game_strings::kWorldMinimapTeleportNoLanding);
+                return LegacyKeyStateReset::confirmation_group;
+            }
+            clear_world_minimap_notice();
+            world_minimap_pan_x_ = 0;
+            world_minimap_pan_y_ = 0;
+            world_minimap_velocity_x_ = 0.0;
+            world_minimap_velocity_y_ = 0.0;
+            world_minimap_zoom_direction_ = 0;
+            world_minimap_zoom_held_seconds_ = 0.0;
+            const auto name_field = std::span<const std::uint8_t>{record.bytes}.subspan(
+                model::scene_metadata_word::name_byte, model::scene_metadata_word::name_bytes);
+            const auto name_end = std::find(name_field.begin(), name_field.end(), std::uint8_t{0U});
+            const auto decoded_name = text::decode_big5(text::Big5TextView{
+                name_field.first(static_cast<std::size_t>(name_end - name_field.begin()))});
+            world_minimap_teleport_confirm_ = WorldMinimapTeleportConfirm{
+                *scene,
+                entrance_x,
+                entrance_y,
+                decoded_name.value_or(std::u8string{text::game_strings::kUnknown}),
+                !scene_has_world_entrance(*ranger, scene_session_->scene_id()),
+                1U,
+            };
+            world_minimap_refresh_frames_ = 2;
+            return LegacyKeyStateReset::confirmation_group;
+        }
+        return LegacyKeyStateReset::none;
     }
     if (translated_key == equals || translated_key == keypad_plus) {
+        clear_world_minimap_notice();
         world_minimap_->zoom_in();
     } else if (translated_key == minus) {
+        clear_world_minimap_notice();
         world_minimap_->zoom_out();
     } else {
-        return;
+        return LegacyKeyStateReset::none;
     }
     world_minimap_refresh_frames_ = 2;
+    return LegacyKeyStateReset::none;
 }
 
 void LegacyGameRuntime::toggle_world_minimap() {
     if (world_minimap_open_) {
         world_minimap_open_ = false;
+        world_minimap_teleport_confirm_.reset();
+        clear_world_minimap_notice();
         world_minimap_zoom_direction_ = 0;
         world_minimap_zoom_held_seconds_ = 0.0;
         world_minimap_refresh_frames_ = 2;
@@ -4056,10 +4281,17 @@ bool LegacyGameRuntime::render_modern_ui(render::RgbaFramebuffer& framebuffer) {
         constexpr double kPanDecelerateSeconds = 0.05;
         constexpr double kPanStopVelocity = 0.01;
         const auto now = std::chrono::steady_clock::now();
+        if (!world_minimap_notice_.empty() && now >= world_minimap_notice_until_) {
+            clear_world_minimap_notice();
+        }
         const auto elapsed = std::min(
             std::chrono::duration<double>(now - world_minimap_pan_time_).count(), 0.1);
-        auto target_x = static_cast<double>(world_minimap_pan_x_);
-        auto target_y = static_cast<double>(world_minimap_pan_y_);
+        auto target_x = world_minimap_teleport_confirm_.has_value()
+            ? 0.0
+            : static_cast<double>(world_minimap_pan_x_);
+        auto target_y = world_minimap_teleport_confirm_.has_value()
+            ? 0.0
+            : static_cast<double>(world_minimap_pan_y_);
         if (target_x != 0.0 && target_y != 0.0) {
             target_x *= std::numbers::sqrt2 / 2.0;
             target_y *= std::numbers::sqrt2 / 2.0;
@@ -4070,8 +4302,13 @@ bool LegacyGameRuntime::render_modern_ui(render::RgbaFramebuffer& framebuffer) {
             const auto response = accelerating ? kPanAccelerateSeconds : kPanDecelerateSeconds;
             velocity += (target - velocity) * (1.0 - std::exp(-elapsed / response));
         };
-        approach(world_minimap_velocity_x_, target_x);
-        approach(world_minimap_velocity_y_, target_y);
+        if (world_minimap_teleport_confirm_.has_value()) {
+            world_minimap_velocity_x_ = 0.0;
+            world_minimap_velocity_y_ = 0.0;
+        } else {
+            approach(world_minimap_velocity_x_, target_x);
+            approach(world_minimap_velocity_y_, target_y);
+        }
         if (target_x == 0.0 && target_y == 0.0 &&
             std::hypot(world_minimap_velocity_x_, world_minimap_velocity_y_) < kPanStopVelocity) {
             world_minimap_velocity_x_ = 0.0;
@@ -4093,8 +4330,17 @@ bool LegacyGameRuntime::render_modern_ui(render::RgbaFramebuffer& framebuffer) {
                 : std::pair<int, int>{
                       ranger->header.word(model::header_word::ship_x),
                       ranger->header.word(model::header_word::ship_y)};
+            const bool teleport_available = view_ == LegacyGameView::world
+                ? (world_session_ != nullptr && !authoritative_motion_.active())
+                : can_scene_teleport_now();
             if (world_minimap_->render(modern_ui_renderer_, *ranger,
-                    person, ship, view_ == LegacyGameView::world, framebuffer)) {
+                    person, ship, teleport_available, framebuffer, yes_no_prompt_style_)) {
+                if (world_minimap_teleport_confirm_.has_value()) {
+                    return render_world_minimap_teleport_confirm(framebuffer);
+                }
+                if (!world_minimap_notice_.empty()) {
+                    return render_world_minimap_notice(framebuffer);
+                }
                 return true;
             }
             diagnostics::log_error("world minimap render failed");
@@ -4401,6 +4647,10 @@ void LegacyGameRuntime::clear_gameplay_session_state() noexcept {
     status_floats_.clear();
     world_minimap_.reset();
     world_minimap_open_ = false;
+    world_minimap_teleport_confirm_.reset();
+    pending_scene_teleport_.reset();
+    world_minimap_notice_.clear();
+    world_minimap_notice_until_ = {};
     world_minimap_pan_x_ = 0;
     world_minimap_pan_y_ = 0;
     world_minimap_velocity_x_ = 0.0;
@@ -4529,6 +4779,227 @@ void LegacyGameRuntime::complete_confirmed_exit(const ConfirmedExitAction action
         set_view(LegacyGameView::exited, "confirmed exit program");
         break;
     }
+}
+
+bool LegacyGameRuntime::render_world_minimap_teleport_confirm(
+    render::RgbaFramebuffer& framebuffer) {
+    if (!modern_ui_renderer_.valid() || !world_minimap_teleport_confirm_.has_value()) {
+        return false;
+    }
+    const auto& confirm = *world_minimap_teleport_confirm_;
+    const auto& palette = framebuffer_.palette();
+    const int fb_width = framebuffer.logical_width();
+    const int fb_height = framebuffer.logical_height();
+    const auto scale = [fb_width, fb_height](const int value) {
+        return render::scale_legacy_reference_length(value, fb_width, fb_height);
+    };
+
+    namespace gs = text::game_strings;
+    std::u8string title{gs::kWorldMinimapTeleportConfirmPrefix};
+    title += confirm.target_name;
+    title += gs::kWorldMinimapTeleportConfirmSuffix;
+    const auto hint = yes_no_prompt_style_ == text::YesNoPromptStyle::gamepad_ba
+        ? gs::kExitProgramHintBa
+        : yes_no_prompt_style_ == text::YesNoPromptStyle::gamepad_ab
+            ? gs::kExitProgramHintAb
+            : gs::kExitProgramHintKeyboard;
+
+    render::rgba::FontSize title_font{13U};
+    constexpr render::rgba::FontSize kWarningFont{11U};
+    constexpr render::rgba::FontSize kButtonFont{11U};
+    constexpr render::rgba::FontSize kHintFont{9U};
+
+    const int max_box_width = std::max(1, fb_width - scale(8));
+    const int side_pad = scale(18);
+    const auto warning_metrics = modern_ui_renderer_.font_metrics(framebuffer, kWarningFont);
+    const auto hint_metrics = modern_ui_renderer_.font_metrics(framebuffer, kHintFont);
+    int required_content_w = std::max(
+        measure_utf8_for_metrics(gs::kWorldMinimapTeleportLeaveScene, warning_metrics),
+        measure_utf8_for_metrics(hint, hint_metrics));
+    if (confirm.warn_may_not_return) {
+        required_content_w = std::max(
+            required_content_w,
+            measure_utf8_for_metrics(gs::kWorldMinimapTeleportMayNotReturn, warning_metrics));
+    }
+    auto title_metrics = modern_ui_renderer_.font_metrics(framebuffer, title_font);
+    int title_w = measure_utf8_for_metrics(title, title_metrics);
+    while (title_font.pixel_height > 8U && title_w + side_pad * 2 > max_box_width) {
+        title_font.pixel_height = static_cast<std::uint16_t>(title_font.pixel_height - 1U);
+        title_metrics = modern_ui_renderer_.font_metrics(framebuffer, title_font);
+        title_w = measure_utf8_for_metrics(title, title_metrics);
+    }
+    required_content_w = std::max(required_content_w, title_w);
+    const int box_width = std::clamp(
+        std::max(scale(224), required_content_w + side_pad * 2),
+        1,
+        max_box_width);
+    const int box_height = std::min(
+        fb_height - 4,
+        scale(confirm.warn_may_not_return ? 114 : 96));
+    const int box_x = (fb_width - box_width) / 2;
+    const int box_y = (fb_height - box_height) / 2;
+
+    if (!framebuffer.blend_rectangle(
+            0, 0,
+            static_cast<std::uint16_t>(fb_width),
+            static_cast<std::uint16_t>(fb_height),
+            compat::Rgba8{0U, 0U, 0U, 180U})) {
+        return false;
+    }
+    if (!framebuffer.blend_rectangle(
+            box_x + scale(2),
+            box_y + scale(2),
+            static_cast<std::uint16_t>(std::max(1, box_width - scale(4))),
+            static_cast<std::uint16_t>(std::max(1, box_height - scale(4))),
+            compat::Rgba8{12U, 16U, 26U, 245U})) {
+        return false;
+    }
+    if (!modern_ui_renderer_.draw_box(
+            framebuffer, box_x, box_y,
+            static_cast<std::uint16_t>(box_width),
+            static_cast<std::uint16_t>(box_height),
+            palette)) {
+        return false;
+    }
+
+    const auto draw_centered = [&](const int y,
+                                   const std::u8string_view text,
+                                   const render::rgba::FontSize font,
+                                   const render::rgba::TextColors colors) {
+        const auto metrics = modern_ui_renderer_.font_metrics(framebuffer, font);
+        const int text_width = measure_utf8_for_metrics(text, metrics);
+        const int x = box_x + (box_width - text_width) / 2;
+        return modern_ui_renderer_.draw_text_utf8_rgba(
+            framebuffer, x, y, text, colors, font);
+    };
+
+    constexpr render::rgba::TextColors kTitleColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xFCU, 0xFCU, 0x6CU, 0xFFU}};
+    constexpr render::rgba::TextColors kNoticeColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xE8U, 0xECU, 0xF4U, 0xFFU}};
+    constexpr render::rgba::TextColors kWarnColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xFFU, 0xB8U, 0x5CU, 0xFFU}};
+    constexpr render::rgba::TextColors kSelectedBtnColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xFFU, 0xF4U, 0x9CU, 0xFFU}};
+    constexpr render::rgba::TextColors kNormalBtnColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xD8U, 0xDCU, 0xE6U, 0xFFU}};
+    constexpr render::rgba::TextColors kHintColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xB8U, 0xC2U, 0xD4U, 0xFFU}};
+
+    int cursor_y = box_y + scale(11);
+    if (!draw_centered(cursor_y, title, title_font, kTitleColors)) {
+        return false;
+    }
+    cursor_y += scale(21);
+    if (!draw_centered(cursor_y, gs::kWorldMinimapTeleportLeaveScene, kWarningFont, kNoticeColors)) {
+        return false;
+    }
+    if (confirm.warn_may_not_return) {
+        cursor_y += scale(16);
+        if (!draw_centered(cursor_y, gs::kWorldMinimapTeleportMayNotReturn, kWarningFont, kWarnColors)) {
+            return false;
+        }
+    }
+    cursor_y += scale(20);
+
+    const int button_width = scale(68);
+    const int button_height = scale(22);
+    const int button_gap = scale(20);
+    const int buttons_x = box_x + (box_width - (button_width * 2 + button_gap)) / 2;
+    const auto button_metrics = modern_ui_renderer_.font_metrics(framebuffer, kButtonFont);
+    const auto draw_button = [&](const int index,
+                                 const int bx,
+                                 const std::u8string_view label) {
+        const bool selected = confirm.selection == static_cast<std::uint8_t>(index);
+        const auto fill = selected
+            ? compat::Rgba8{156U, 114U, 28U, 235U}
+            : compat::Rgba8{28U, 34U, 48U, 225U};
+        const auto border = selected
+            ? compat::Rgba8{255U, 224U, 128U, 255U}
+            : compat::Rgba8{120U, 130U, 150U, 200U};
+        if (!framebuffer.blend_rectangle(
+                bx, cursor_y,
+                static_cast<std::uint16_t>(button_width),
+                static_cast<std::uint16_t>(button_height),
+                fill)) {
+            return false;
+        }
+        const int border_t = std::max(1, scale(1));
+        if (!framebuffer.blend_rectangle(
+                bx, cursor_y, static_cast<std::uint16_t>(button_width), static_cast<std::uint16_t>(border_t), border) ||
+            !framebuffer.blend_rectangle(
+                bx, cursor_y + button_height - border_t, static_cast<std::uint16_t>(button_width), static_cast<std::uint16_t>(border_t), border) ||
+            !framebuffer.blend_rectangle(
+                bx, cursor_y, static_cast<std::uint16_t>(border_t), static_cast<std::uint16_t>(button_height), border) ||
+            !framebuffer.blend_rectangle(
+                bx + button_width - border_t, cursor_y, static_cast<std::uint16_t>(border_t), static_cast<std::uint16_t>(button_height), border)) {
+            return false;
+        }
+        const int label_w = measure_utf8_for_metrics(label, button_metrics);
+        const int lx = bx + (button_width - label_w) / 2;
+        const int ly = cursor_y + (button_height - static_cast<int>(button_metrics.line_height)) / 2;
+        return modern_ui_renderer_.draw_text_utf8_rgba(
+            framebuffer, lx, ly, label,
+            selected ? kSelectedBtnColors : kNormalBtnColors,
+            kButtonFont);
+    };
+
+    if (!draw_button(0, buttons_x, gs::kWorldMinimapTeleportConfirmLabel) ||
+        !draw_button(1, buttons_x + button_width + button_gap, gs::kExitProgramCancelLabel)) {
+        return false;
+    }
+
+    const int hint_y = box_y + box_height - scale(8) - static_cast<int>(hint_metrics.line_height);
+    return draw_centered(hint_y, hint, kHintFont, kHintColors);
+}
+
+bool LegacyGameRuntime::render_world_minimap_notice(
+    render::RgbaFramebuffer& framebuffer) {
+    if (!modern_ui_renderer_.valid() || world_minimap_notice_.empty()) {
+        return true;
+    }
+    const auto& palette = framebuffer_.palette();
+    const int fb_width = framebuffer.logical_width();
+    const int fb_height = framebuffer.logical_height();
+    const auto scale = [fb_width, fb_height](const int value) {
+        return render::scale_legacy_reference_length(value, fb_width, fb_height);
+    };
+    constexpr render::rgba::FontSize kNoticeFont{11U};
+    const auto metrics = modern_ui_renderer_.font_metrics(framebuffer, kNoticeFont);
+    const int text_w = measure_utf8_for_metrics(world_minimap_notice_, metrics);
+    const int pad_x = scale(14);
+    const int pad_y = scale(7);
+    const int box_w = std::min(fb_width - scale(8), text_w + pad_x * 2);
+    const int box_h = static_cast<int>(metrics.line_height) + pad_y * 2;
+    const int box_x = (fb_width - box_w) / 2;
+    const int box_y = std::max(0, fb_height - box_h - scale(14));
+    if (!framebuffer.blend_rectangle(
+            box_x + scale(1), box_y + scale(1),
+            static_cast<std::uint16_t>(std::max(1, box_w - scale(2))),
+            static_cast<std::uint16_t>(std::max(1, box_h - scale(2))),
+            compat::Rgba8{12U, 16U, 26U, 235U})) {
+        return false;
+    }
+    if (!modern_ui_renderer_.draw_box(
+            framebuffer, box_x, box_y,
+            static_cast<std::uint16_t>(box_w),
+            static_cast<std::uint16_t>(box_h),
+            palette)) {
+        return false;
+    }
+    constexpr render::rgba::TextColors kNoticeColors{
+        {0x00U, 0x00U, 0x00U, 0xFFU},
+        {0xFFU, 0xD2U, 0x78U, 0xFFU}};
+    const int tx = box_x + (box_w - text_w) / 2;
+    const int ty = box_y + (box_h - static_cast<int>(metrics.line_height)) / 2;
+    return modern_ui_renderer_.draw_text_utf8_rgba(
+        framebuffer, tx, ty, world_minimap_notice_, kNoticeColors, kNoticeFont);
 }
 
 bool LegacyGameRuntime::render_exit_confirm_view(
@@ -5255,11 +5726,16 @@ void LegacyGameRuntime::handle_scene_result(const scene::SceneStepResult& result
         if (result.save_slot >= 0 && result.save_slot <= 2) {
             pending_scene_load_slot_ = static_cast<std::uint8_t>(result.save_slot);
         }
-        const auto restored_direction = scene_entry_world_direction_.has_value()
+        const auto teleport_target = std::exchange(pending_scene_teleport_, std::nullopt);
+        const auto restored_direction = (!teleport_target.has_value() &&
+                                         scene_entry_world_direction_.has_value())
             ? std::optional<world::WorldDirection>{
                   opposite_world_direction(*scene_entry_world_direction_)}
             : std::nullopt;
         scene_entry_world_direction_.reset();
+        if (teleport_target.has_value()) {
+            world_move_continuation_.reset();
+        }
         if (scene_session_ != nullptr) {
             retained_scene_id_ = scene_session_->scene_id();
         }
@@ -5290,6 +5766,21 @@ void LegacyGameRuntime::handle_scene_result(const scene::SceneStepResult& result
                 world_scene_return_pending_ = true;
                 world_scene_return_presented_ = false;
             }
+        }
+        if (teleport_target.has_value() && world_session_ != nullptr) {
+            const bool teleported = world_session_->teleport_near(
+                teleport_target->entrance_x, teleport_target->entrance_y);
+            if (!teleported) {
+                diagnostics::log_warning(
+                    "scene teleport target became unreachable on return entrance=" +
+                    std::to_string(teleport_target->entrance_x) + "," +
+                    std::to_string(teleport_target->entrance_y));
+            }
+            queued_motion_direction_.reset();
+            deferred_motion_command_ = DeferredMotionCommand::none;
+            scene_input_reset_request_ = scene::SceneInputReset::confirmation_group;
+            clear_scene_exit_key_states_requested_ = true;
+            clear_cheat_close_movement_states_requested_ = true;
         }
         break;
     }
@@ -6056,6 +6547,8 @@ void LegacyGameRuntime::set_view(
             world_minimap_open_ = false;
             world_minimap_refresh_frames_ = 2;
         }
+        world_minimap_teleport_confirm_.reset();
+        clear_world_minimap_notice();
         authoritative_motion_.clear();
         motion_domain_ = NativeMotionDomain::none;
         world_motion_plan_.reset();

@@ -117,6 +117,14 @@ struct WorldMovePlan {
     friend bool operator==(const WorldMovePlan&, const WorldMovePlan&) = default;
 };
 
+struct WorldTeleportTarget {
+    int world_x{};
+    int world_y{};
+    WorldDirection direction{WorldDirection::down};
+
+    friend bool operator==(const WorldTeleportTarget&, const WorldTeleportTarget&) = default;
+};
+
 struct WorldStepResult {
     WorldStepKind kind{WorldStepKind::stay};
     std::int16_t scene_id{-1};
@@ -165,6 +173,13 @@ public:
         const WorldMoveContinuation& continuation);
 
     void sync_persistent_state(bool include_direction) noexcept;
+
+    // 无副作用探测定点传送落点（入口旁最近的可步行格并面向入口）。
+    NODISCARD static std::optional<WorldTeleportTarget> find_teleport_target_near(
+        const WorldMapData& map,
+        const model::RuntimeRangerState& ranger,
+        int entrance_x,
+        int entrance_y) noexcept;
 
     // 传送到(entrance_x, entrance_y)入口旁最近的可步行格并面向入口；下船，船留原处。
     // 找不到可步行格时返回false，状态不变。

@@ -93,6 +93,45 @@ NODISCARD constexpr std::pair<int, int> direction_delta(
     return {0, 0};
 }
 
+NODISCARD std::optional<std::int16_t> entrance_at_in_ranger(
+    const model::RuntimeRangerState& ranger,
+    const int world_x,
+    const int world_y) noexcept {
+    const auto count = std::min<std::size_t>(84U, ranger.scenes.size());
+    auto party_count = std::size_t{1U};
+    while (party_count < model::kTeamMemberCount &&
+           ranger.header.team_member(party_count).value > 0) {
+        ++party_count;
+    }
+    for (std::size_t index = 0U; index < count; ++index) {
+        const auto& scene = ranger.scenes[index];
+        const auto at_first = scene.word(model::scene_metadata_word::main_entrance_x_1) == world_x &&
+                              scene.word(model::scene_metadata_word::main_entrance_y_1) == world_y;
+        const auto at_second = scene.word(model::scene_metadata_word::main_entrance_x_2) == world_x &&
+                               scene.word(model::scene_metadata_word::main_entrance_y_2) == world_y;
+        if (!at_first && !at_second) {
+            continue;
+        }
+        const auto condition = scene.word(model::scene_metadata_word::entrance_condition);
+        if (condition == 0) {
+            return static_cast<std::int16_t>(index);
+        }
+        if (condition == 2) {
+            for (std::size_t party = 0U; party < party_count; ++party) {
+                const auto role_id = ranger.header.team_member(party).value;
+                if (role_id < 0 || static_cast<std::size_t>(role_id) >= ranger.roles.size()) {
+                    continue;
+                }
+                if (ranger.roles[static_cast<std::size_t>(role_id)].word(model::role_word::speed) >=
+                    70) {
+                    return static_cast<std::int16_t>(index);
+                }
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 }  // namespace
 
 WorldMapData::WorldMapData(const resource::DataRoot& data_root) {
@@ -416,18 +455,23 @@ void WorldSession::sync_persistent_state(const bool include_direction) noexcept 
         model::header_word::encode, static_cast<std::int16_t>(ship_direction_));
 }
 
-bool WorldSession::teleport_near(const int entrance_x, const int entrance_y) {
-    if (!valid()) {
-        return false;
+std::optional<WorldTeleportTarget> WorldSession::find_teleport_target_near(
+    const WorldMapData& map,
+    const model::RuntimeRangerState& ranger,
+    const int entrance_x,
+    const int entrance_y) noexcept {
+    if (!map.valid()) {
+        return std::nullopt;
     }
     // 与步行判定一致：坐标在11～458内，无建筑占用，地面不属阻挡类，且不是任何场景入口。
-    const auto walkable = [this](const int x, const int y) {
+    const auto walkable = [&map, &ranger](const int x, const int y) {
         if (x <= 10 || x >= 459 || y <= 10 || y >= 459 ||
-            map_.at(WorldLayer::building, x, y) != 0 || map_.at(WorldLayer::build_x, x, y) != 0 ||
-            map_.at(WorldLayer::build_y, x, y) != 0 || entrance_at(x, y).has_value()) {
+            map.at(WorldLayer::building, x, y) != 0 || map.at(WorldLayer::build_x, x, y) != 0 ||
+            map.at(WorldLayer::build_y, x, y) != 0 ||
+            entrance_at_in_ranger(ranger, x, y).has_value()) {
             return false;
         }
-        const auto earth = map_.at(WorldLayer::earth, x, y);
+        const auto earth = map.at(WorldLayer::earth, x, y);
         return !in_ranges(earth, kBlockedWalkingRanges) &&
             !in_ranges(earth, kBlockedWalkingRangesTail);
     };
@@ -443,30 +487,42 @@ bool WorldSession::teleport_near(const int entrance_x, const int entrance_y) {
                 if (!walkable(x, y)) {
                     continue;
                 }
-                world_x_ = x;
-                world_y_ = y;
-                in_ship_ = 0;
                 // 面向入口：取位移较大的轴，与移动方向定义一致。
                 const auto to_x = entrance_x - x;
                 const auto to_y = entrance_y - y;
-                direction_ = std::abs(to_x) >= std::abs(to_y)
+                const auto direction = std::abs(to_x) >= std::abs(to_y)
                     ? (to_x > 0 ? WorldDirection::right : WorldDirection::left)
                     : (to_y > 0 ? WorldDirection::down : WorldDirection::up);
-                walk_frame_offset_ = 0;
-                idle_counter_ = 0;
-                idle_animation_ = false;
-                player_frame_override_.reset();
-                static_cast<void>(cache_.reload(
-                    map_, clamped_origin(world_x_), clamped_origin(world_y_)));
-                sync_persistent_state(true);
-                diagnostics::log_info("world teleport entrance=" + std::to_string(entrance_x) +
-                    "," + std::to_string(entrance_y) + " to=" + std::to_string(x) + "," +
-                    std::to_string(y));
-                return true;
+                return WorldTeleportTarget{x, y, direction};
             }
         }
     }
-    return false;
+    return std::nullopt;
+}
+
+bool WorldSession::teleport_near(const int entrance_x, const int entrance_y) {
+    if (!valid()) {
+        return false;
+    }
+    const auto target = find_teleport_target_near(map_, ranger_, entrance_x, entrance_y);
+    if (!target.has_value()) {
+        return false;
+    }
+    world_x_ = target->world_x;
+    world_y_ = target->world_y;
+    in_ship_ = 0;
+    direction_ = target->direction;
+    walk_frame_offset_ = 0;
+    idle_counter_ = 0;
+    idle_animation_ = false;
+    player_frame_override_.reset();
+    static_cast<void>(cache_.reload(
+        map_, clamped_origin(world_x_), clamped_origin(world_y_)));
+    sync_persistent_state(true);
+    diagnostics::log_info("world teleport entrance=" + std::to_string(entrance_x) +
+        "," + std::to_string(entrance_y) + " to=" + std::to_string(world_x_) + "," +
+        std::to_string(world_y_));
+    return true;
 }
 
 WorldMovePlan WorldSession::probe_move(
@@ -1334,39 +1390,7 @@ bool WorldSession::target_is_ship_water(
 
 std::optional<std::int16_t> WorldSession::entrance_at(
     const int world_x, const int world_y) const noexcept {
-    const auto count = std::min<std::size_t>(84U, ranger_.scenes.size());
-    auto party_count = std::size_t{1U};
-    while (party_count < model::kTeamMemberCount &&
-           ranger_.header.team_member(party_count).value > 0) {
-        ++party_count;
-    }
-    for (std::size_t index = 0U; index < count; ++index) {
-        const auto& scene = ranger_.scenes[index];
-        const auto at_first = scene.word(model::scene_metadata_word::main_entrance_x_1) == world_x &&
-                              scene.word(model::scene_metadata_word::main_entrance_y_1) == world_y;
-        const auto at_second = scene.word(model::scene_metadata_word::main_entrance_x_2) == world_x &&
-                               scene.word(model::scene_metadata_word::main_entrance_y_2) == world_y;
-        if (!at_first && !at_second) {
-            continue;
-        }
-        const auto condition = scene.word(model::scene_metadata_word::entrance_condition);
-        if (condition == 0) {
-            return static_cast<std::int16_t>(index);
-        }
-        if (condition == 2) {
-            for (std::size_t party = 0U; party < party_count; ++party) {
-                const auto role_id = ranger_.header.team_member(party).value;
-                if (role_id < 0 || static_cast<std::size_t>(role_id) >= ranger_.roles.size()) {
-                    continue;
-                }
-                if (ranger_.roles[static_cast<std::size_t>(role_id)].word(model::role_word::speed) >=
-                    70) {
-                    return static_cast<std::int16_t>(index);
-                }
-            }
-        }
-    }
-    return std::nullopt;
+    return entrance_at_in_ranger(ranger_, world_x, world_y);
 }
 
 void WorldSession::reload_cache_if_needed(const bool vertical_move) {

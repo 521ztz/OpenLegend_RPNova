@@ -392,6 +392,10 @@ public:
 
     NODISCARD bool exit_transition_pending() const noexcept;
 
+    NODISCARD bool can_begin_teleport_exit() const noexcept;
+
+    NODISCARD SceneStepResult request_teleport_exit();
+
     NODISCARD bool loop_present_pending() const noexcept;
 
     NODISCARD const text::GameText& pending_game_text() const noexcept {
@@ -574,6 +578,8 @@ private:
     NODISCARD SceneStepResult resolve_scene_transition(SceneStepKind fallback);
 
     NODISCARD SceneStepResult complete_scene_jump();
+
+    NODISCARD SceneStepResult begin_scene_exit_transition();
 
     void queue_scene_music(
         std::size_t metadata_word,

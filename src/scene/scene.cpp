@@ -510,6 +510,61 @@ bool SceneSession::exit_transition_pending() const noexcept {
            continuation_ == PendingContinuation::scene_exit;
 }
 
+bool SceneSession::can_begin_teleport_exit() const noexcept {
+    return valid() &&
+        context_ == SceneSessionContext::scene &&
+        pending_.kind == SceneStepKind::stay &&
+        !event_active_ &&
+        continuation_ == PendingContinuation::none &&
+        tick_continuation_ == TickContinuation::none &&
+        !pending_menu_item_.has_value() &&
+        !initial_script_.has_value() &&
+        !menu_item_event_active_ &&
+        !pending_jump_.has_value() &&
+        !join_role_state_.has_value() &&
+        !pan_state_.has_value() &&
+        !pending_camera_pan_plan_.has_value() &&
+        !picture_animation_state_.has_value() &&
+        !scripted_walk_state_.has_value() &&
+        !pending_scripted_move_plan_.has_value() &&
+        !dual_picture_animation_state_.has_value() &&
+        !three_statue_animation_state_.has_value() &&
+        !load_menu_state_.has_value() &&
+        !pending_load_slot_.has_value() &&
+        !death_menu_state_.has_value() &&
+        !shop_state_.has_value() &&
+        !ending_state_.has_value() &&
+        !tournament_trial_state_.has_value() &&
+        queued_outputs_.empty();
+}
+
+SceneStepResult SceneSession::begin_scene_exit_transition() {
+    if (exit_music_override_ >= 0) {
+        audio_commands_.push_back(SceneAudioCommand{
+            SceneAudioCommand::Kind::prepare_music,
+            exit_music_override_,
+            true});
+    } else {
+        queue_scene_music(
+            model::scene_metadata_word::exit_music,
+            SceneAudioCommand::Kind::prepare_music);
+    }
+    continuation_ = PendingContinuation::scene_exit;
+    pending_ = current_result(SceneStepKind::fade_to_black);
+    return pending_;
+}
+
+SceneStepResult SceneSession::request_teleport_exit() {
+    if (!can_begin_teleport_exit()) {
+        return pending_;
+    }
+    diagnostics::log_info(
+        "scene teleport exit scene=" + std::to_string(scene_id_) +
+        " x=" + std::to_string(scene_x_) +
+        " y=" + std::to_string(scene_y_));
+    return begin_scene_exit_transition();
+}
+
 SceneStepResult SceneSession::current_result(const SceneStepKind kind) const noexcept {
     SceneStepResult result;
     result.kind = kind;
@@ -2034,19 +2089,7 @@ SceneStepResult SceneSession::resolve_scene_transition(const SceneStepKind fallb
                 "scene exit scene=" + std::to_string(scene_id_) +
                 " x=" + std::to_string(scene_x_) +
                 " y=" + std::to_string(scene_y_));
-            if (exit_music_override_ >= 0) {
-                audio_commands_.push_back(SceneAudioCommand{
-                    SceneAudioCommand::Kind::prepare_music,
-                    exit_music_override_,
-                    true});
-            } else {
-                queue_scene_music(
-                    model::scene_metadata_word::exit_music,
-                    SceneAudioCommand::Kind::prepare_music);
-            }
-            continuation_ = PendingContinuation::scene_exit;
-            pending_ = current_result(SceneStepKind::fade_to_black);
-            return pending_;
+            return begin_scene_exit_transition();
         }
     }
     const auto jump_scene = metadata.word(model::scene_metadata_word::jump_scene);

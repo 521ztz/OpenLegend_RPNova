@@ -14,6 +14,7 @@
 #include "openlegend/model/runtime_snapshot.hpp"
 #include "openlegend/render/rgba_framebuffer.hpp"
 #include "openlegend/resource/binary_file.hpp"
+#include "openlegend/text/game_strings.hpp"
 #include "openlegend/ui/modern_ui_renderer.hpp"
 #include "openlegend/world/world_map.hpp"
 
@@ -54,14 +55,15 @@ public:
     NODISCARD std::optional<std::size_t> selected_scene(
         const model::RuntimeRangerState& ranger) const;
 
-    // teleport_available为真时显示传送提示（仅大地图可传送）。
+    // teleport_available为真时显示传送提示；prompt_style切换键盘／手掣按键提示。
     NODISCARD bool render(
         ui::ModernUiRenderer& ui_renderer,
         const model::RuntimeRangerState& ranger,
         std::pair<int, int> person,
         std::optional<std::pair<int, int>> ship,
         bool teleport_available,
-        render::RgbaFramebuffer& framebuffer) const;
+        render::RgbaFramebuffer& framebuffer,
+        text::YesNoPromptStyle prompt_style = text::YesNoPromptStyle::keyboard) const;
 
 private:
     void build(const resource::DataRoot& data_root, const world::WorldMapData& map);

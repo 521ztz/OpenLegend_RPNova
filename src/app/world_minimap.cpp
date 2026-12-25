@@ -518,7 +518,8 @@ bool WorldMinimap::render(
     const std::pair<int, int> person,
     const std::optional<std::pair<int, int>> ship,
     const bool teleport_available,
-    render::RgbaFramebuffer& framebuffer) const {
+    render::RgbaFramebuffer& framebuffer,
+    const text::YesNoPromptStyle prompt_style) const {
     if (!valid() || image_width_ <= 0 || image_height_ <= 0) {
         return false;
     }
@@ -716,27 +717,48 @@ bool WorldMinimap::render(
             kHintText, kTitleFont));
         cursor += big5_width * 2;
     }
-    static_cast<void>(ui_renderer.draw_text_utf8_rgba(framebuffer, cursor + big5_width, margin,
-        strings::kWorldMinimapCloseHint, kHintText, kTitleFont));
-    // 传送提示靠右：大地图上显示“Enter傳送：地名”，场景中说明仅限大地图。
+    const auto measure_utf8 = [&title_metrics](const std::u8string_view value) noexcept {
+        int width = 0;
+        for (const auto unit : value) {
+            if (unit < 0x80U) {
+                width += title_metrics.ascii_width;
+            } else if ((unit & 0xC0U) != 0x80U) {
+                width += title_metrics.big5_width;
+            }
+        }
+        return width;
+    };
+    const auto close_hint = prompt_style == text::YesNoPromptStyle::gamepad_ba
+        ? strings::kWorldMinimapCloseHintGamepadBa
+        : prompt_style == text::YesNoPromptStyle::gamepad_ab
+            ? strings::kWorldMinimapCloseHintGamepadAb
+            : strings::kWorldMinimapCloseHint;
+    const auto left_hint_x = cursor + big5_width;
+    static_cast<void>(ui_renderer.draw_text_utf8_rgba(framebuffer, left_hint_x, margin,
+        close_hint, kHintText, kTitleFont));
+    const auto left_hint_end = left_hint_x + measure_utf8(close_hint);
+    // 传送提示靠右：可传送时按键盘／手掣样式显示“Enter/A/B傳送：地名”，不可传送时提示仅限大地图。
     if (selected.has_value()) {
         std::u8string hint;
         if (teleport_available) {
+            const auto prefix = prompt_style == text::YesNoPromptStyle::gamepad_ba
+                ? strings::kWorldMinimapTeleportPrefixGamepadBa
+                : prompt_style == text::YesNoPromptStyle::gamepad_ab
+                    ? strings::kWorldMinimapTeleportPrefixGamepadAb
+                    : strings::kWorldMinimapTeleportPrefix;
             const auto name = text::decode_big5(text::Big5TextView{scene_name(ranger.scenes[*selected])});
-            hint = std::u8string{strings::kWorldMinimapTeleportPrefix} + name.value_or(u8"");
+            hint = std::u8string{prefix} + name.value_or(u8"");
         } else {
             hint = std::u8string{strings::kWorldMinimapTeleportWorldOnly};
         }
-        int hint_width = 0;
-        for (const auto unit : hint) {
-            if (unit < 0x80U) {
-                hint_width += title_metrics.ascii_width;
-            } else if ((unit & 0xC0U) != 0x80U) {
-                hint_width += title_metrics.big5_width;
-            }
-        }
+        const auto hint_width = measure_utf8(hint);
+        const auto max_right_x = std::max(0, logical_width - margin - hint_width);
+        const auto hint_x = std::max(left_hint_end + big5_width, max_right_x);
+        const auto clamped_hint_x = hint_x + hint_width <= logical_width - margin
+            ? hint_x
+            : max_right_x;
         static_cast<void>(ui_renderer.draw_text_utf8_rgba(framebuffer,
-            std::max(0, logical_width - margin - hint_width), margin, hint,
+            clamped_hint_x, margin, hint,
             teleport_available ? kSelectedLabelText : kHintText, kTitleFont));
     }
     return true;

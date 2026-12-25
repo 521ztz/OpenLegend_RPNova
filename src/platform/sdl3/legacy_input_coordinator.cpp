@@ -108,18 +108,20 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
     gamepad_yes_no_.set_minimap_open(game_.world_minimap_open());
     gamepad_yes_no_.set_cheat_menu_open(game_.view() == app::LegacyGameView::cheat_menu);
     gamepad_yes_no_.set_settings_menu_open(game_.view() == app::LegacyGameView::settings);
-    const bool exit_confirm_open = game_.view() == app::LegacyGameView::exit_confirm;
-    gamepad_yes_no_.set_exit_confirm_open(exit_confirm_open);
-    if (!exit_confirm_was_open_ && exit_confirm_open) {
+    const bool modal_confirm_open =
+        game_.view() == app::LegacyGameView::exit_confirm ||
+        game_.world_minimap_teleport_confirm_open();
+    gamepad_yes_no_.set_exit_confirm_open(modal_confirm_open);
+    if (!exit_confirm_was_open_ && modal_confirm_open) {
         if (key_repeat != nullptr) {
             release_stick_menu_key(*key_repeat, now);
         }
         exit_confirm_stick_require_neutral_ =
             isometric_move_.update_menu_stick(left_stick_x_, left_stick_y_).has_value();
-    } else if (!exit_confirm_open) {
+    } else if (!modal_confirm_open) {
         exit_confirm_stick_require_neutral_ = false;
     }
-    exit_confirm_was_open_ = exit_confirm_open;
+    exit_confirm_was_open_ = modal_confirm_open;
     gamepad_yes_no_.set_start_allowed(game_.can_open_settings_menu());
     gamepad_yes_no_.set_game_menu_close_allowed(game_.can_close_game_menu_from_start());
     gamepad_yes_no_.set_walking_cancel_suppressed(
@@ -137,7 +139,7 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
             keyboard_.handle_host_key(action.key, false);
         }
     }
-    if ((walking || game_.world_minimap_open() ||
+    if ((walking || (game_.world_minimap_open() && !modal_confirm_open) ||
          prompt_mode != input::YesNoPromptMode::none) &&
         key_repeat != nullptr) {
         release_stick_menu_key(*key_repeat, now);
@@ -190,7 +192,12 @@ void LegacyInputCoordinator::sync_stick_input(
         release_stick_menu_key(key_repeat, now);
         return;
     }
-    if (!waits_for_menu_input() || game_.world_minimap_open() || game_.awaiting_yes_no()) {
+    const bool modal_confirm_open =
+        game_.view() == app::LegacyGameView::exit_confirm ||
+        game_.world_minimap_teleport_confirm_open();
+    if (!waits_for_menu_input() ||
+        (game_.world_minimap_open() && !modal_confirm_open) ||
+        game_.awaiting_yes_no()) {
         release_stick_menu_key(key_repeat, now);
         return;
     }
@@ -199,7 +206,7 @@ void LegacyInputCoordinator::sync_stick_input(
     const auto next_key = next_dir.has_value()
         ? input::host_key_for_grid_direction(*next_dir)
         : compat::HostKey::unknown;
-    if (game_.view() == app::LegacyGameView::exit_confirm) {
+    if (modal_confirm_open) {
         if (exit_confirm_stick_require_neutral_) {
             if (!next_dir.has_value()) {
                 exit_confirm_stick_require_neutral_ = false;
@@ -360,6 +367,7 @@ bool LegacyInputCoordinator::waits_for_menu_input() const noexcept {
         game_.view() == app::LegacyGameView::settings ||
         game_.view() == app::LegacyGameView::cheat_menu ||
         game_.view() == app::LegacyGameView::exit_confirm ||
+        game_.world_minimap_teleport_confirm_open() ||
         game_.battle_menu_uses_key_states() ||
         game_.death_menu_accepts_input()) {
         return true;
@@ -546,21 +554,26 @@ void LegacyInputCoordinator::apply_game_input(
         }
     }
     if (game_.world_minimap_open()) {
-        const auto any_down = [this](const auto& keys) {
-            return keyboard_.down(keys[0]) || keyboard_.down(keys[1]);
-        };
-        const auto stick_pan =
-            isometric_move_.minimap_pan(left_stick_x_, left_stick_y_);
-        game_.set_world_minimap_pan_keys(
-            any_down(input::legacy_key::world_left) || stick_pan.left,
-            any_down(input::legacy_key::world_up) || stick_pan.up,
-            any_down(input::legacy_key::world_down) || stick_pan.down,
-            any_down(input::legacy_key::world_right) || stick_pan.right);
-        const bool l1_held =
-            platform.is_gamepad_button_down(compat::GamepadButton::left_shoulder);
-        const bool r1_held =
-            platform.is_gamepad_button_down(compat::GamepadButton::right_shoulder);
-        game_.update_world_minimap_zoom(l1_held, r1_held, now);
+        if (game_.world_minimap_teleport_confirm_open()) {
+            game_.set_world_minimap_pan_keys(false, false, false, false);
+            game_.update_world_minimap_zoom(false, false, now);
+        } else {
+            const auto any_down = [this](const auto& keys) {
+                return keyboard_.down(keys[0]) || keyboard_.down(keys[1]);
+            };
+            const auto stick_pan =
+                isometric_move_.minimap_pan(left_stick_x_, left_stick_y_);
+            game_.set_world_minimap_pan_keys(
+                any_down(input::legacy_key::world_left) || stick_pan.left,
+                any_down(input::legacy_key::world_up) || stick_pan.up,
+                any_down(input::legacy_key::world_down) || stick_pan.down,
+                any_down(input::legacy_key::world_right) || stick_pan.right);
+            const bool l1_held =
+                platform.is_gamepad_button_down(compat::GamepadButton::left_shoulder);
+            const bool r1_held =
+                platform.is_gamepad_button_down(compat::GamepadButton::right_shoulder);
+            game_.update_world_minimap_zoom(l1_held, r1_held, now);
+        }
     } else {
         game_.update_world_minimap_zoom(false, false, now);
     }
@@ -814,7 +827,8 @@ void LegacyInputCoordinator::dispatch_key_down(
 
     // 世界小地图打开时长按缩放键连续缩放：原版键盘只在由松开变按下时产生按键，
     // 系统重复事件先按松开处理再重新按下。
-    if (repeat && game_.view() == app::LegacyGameView::exit_confirm) {
+    if (repeat && (game_.view() == app::LegacyGameView::exit_confirm ||
+                   game_.world_minimap_teleport_confirm_open())) {
         return;
     }
     if (repeat && game_.view() == app::LegacyGameView::settings &&
@@ -857,7 +871,9 @@ void LegacyInputCoordinator::dispatch_key_down(
     if (translated_key == 0U) {
         return;
     }
-    if (game_.is_world_minimap_key(translated_key) && game_.world_minimap_accepts_key()) {
+    if (game_.is_world_minimap_key(translated_key) &&
+        game_.world_minimap_accepts_key() &&
+        !game_.world_minimap_teleport_confirm_open()) {
         if (!repeat) {
             game_.toggle_world_minimap();
         }
@@ -869,10 +885,12 @@ void LegacyInputCoordinator::dispatch_key_down(
         return;
     }
 
-    const bool defer_world_menu =
+    const bool minimap_open = game_.world_minimap_open();
+    const bool defer_world_menu = !minimap_open &&
         translated_key == input::legacy_key::escape &&
         game_.view() == app::LegacyGameView::world;
-    const bool defer_scene_input = game_.scene_loop_uses_key_states() &&
+    const bool defer_scene_input = !minimap_open &&
+        game_.scene_loop_uses_key_states() &&
         (translated_key == input::legacy_key::escape ||
          translated_key == input::legacy_key::weather_toggle ||
          translated_key == input::legacy_key::enter ||

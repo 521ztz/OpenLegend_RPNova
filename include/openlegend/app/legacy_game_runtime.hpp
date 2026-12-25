@@ -505,13 +505,38 @@ public:
         return !status_floats_.empty() || world_minimap_refresh_frames_ > 0 ||
             (world_minimap_open_ && (world_minimap_pan_x_ != 0 || world_minimap_pan_y_ != 0 ||
                 world_minimap_velocity_x_ != 0.0 || world_minimap_velocity_y_ != 0.0 ||
-                world_minimap_zoom_direction_ != 0));
+                world_minimap_zoom_direction_ != 0 || !world_minimap_notice_.empty()));
     }
 
     // 世界小地图打开中，或此刻可以打开（大地图或场景空闲时）。
     NODISCARD bool world_minimap_accepts_key() const noexcept;
 
     NODISCARD bool world_minimap_open() const noexcept { return world_minimap_open_; }
+
+    NODISCARD bool world_minimap_teleport_confirm_open() const noexcept {
+        return world_minimap_open_ && world_minimap_teleport_confirm_.has_value();
+    }
+
+    NODISCARD std::uint8_t world_minimap_teleport_confirm_selection() const noexcept {
+        return world_minimap_teleport_confirm_.has_value()
+            ? world_minimap_teleport_confirm_->selection
+            : std::uint8_t{1U};
+    }
+
+    NODISCARD bool world_minimap_teleport_confirm_warns_no_return() const noexcept {
+        return world_minimap_teleport_confirm_.has_value() &&
+            world_minimap_teleport_confirm_->warn_may_not_return;
+    }
+
+    NODISCARD bool has_pending_scene_teleport() const noexcept {
+        return pending_scene_teleport_.has_value();
+    }
+
+    NODISCARD bool can_scene_teleport_now() const noexcept;
+
+    NODISCARD std::u8string_view world_minimap_notice() const noexcept {
+        return world_minimap_notice_;
+    }
 
     void toggle_world_minimap();
 
@@ -524,7 +549,8 @@ public:
             world_minimap_keys_.end();
     }
 
-    void handle_world_minimap_key(std::uint8_t translated_key);
+    LegacyKeyStateReset handle_world_minimap_key(
+        std::uint8_t translated_key, bool is_repeat = false);
 
     NODISCARD bool valid() const noexcept { return startup_error_.empty(); }
 
@@ -666,6 +692,16 @@ private:
     void close_exit_confirm();
 
     NODISCARD bool render_exit_confirm_view(render::RgbaFramebuffer& framebuffer);
+
+    void show_world_minimap_notice(std::u8string_view message);
+
+    void clear_world_minimap_notice() noexcept;
+
+    void confirm_scene_teleport();
+
+    NODISCARD bool render_world_minimap_teleport_confirm(render::RgbaFramebuffer& framebuffer);
+
+    NODISCARD bool render_world_minimap_notice(render::RgbaFramebuffer& framebuffer);
 
     void enter_cheat_menu(LegacyGameView return_view);
 
@@ -880,10 +916,26 @@ private:
         scene::SceneStatusChange change;
         std::chrono::steady_clock::time_point start;
     };
+    struct WorldMinimapTeleportConfirm {
+        std::size_t target_scene_index{};
+        int entrance_x{};
+        int entrance_y{};
+        std::u8string target_name;
+        bool warn_may_not_return{};
+        std::uint8_t selection{1U};  // 0 = 傳送, 1 = 取消（預設）
+    };
+    struct PendingSceneTeleport {
+        int entrance_x{};
+        int entrance_y{};
+    };
     std::vector<StatusFloat> status_floats_;
     std::shared_ptr<WorldMinimap> world_minimap_;
     std::shared_ptr<const std::vector<scene::BattleMergeRule>> battle_merge_rules_;
     bool world_minimap_open_{};
+    std::optional<WorldMinimapTeleportConfirm> world_minimap_teleport_confirm_;
+    std::optional<PendingSceneTeleport> pending_scene_teleport_;
+    std::u8string world_minimap_notice_;
+    std::chrono::steady_clock::time_point world_minimap_notice_until_{};
     std::vector<std::uint8_t> world_minimap_keys_{static_cast<std::uint8_t>('M'), 0x09U};
     // 方向键按住时小地图连续平移的方向与上次推进时刻。
     int world_minimap_pan_x_{};
