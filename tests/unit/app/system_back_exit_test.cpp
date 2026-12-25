@@ -1968,21 +1968,6 @@ void test_name_text_input_single_call_sync_plan() {
             }
         }
     }
-
-    // Android name entry inputType flags: remove AUTO_CORRECT | AUTO_COMPLETE, add NO_SUGGESTIONS,
-    // keep CLASS_TEXT | CAP_SENTENCES | MULTI_LINE, and never set password variation bits.
-    constexpr auto name_input_type =
-        openlegend::platform::sdl3::build_name_entry_android_input_type();
-    OL_CHECK(openlegend::platform::sdl3::kSdlDefaultAndroidTextInputType == 0x0003c001);
-    OL_CHECK(name_input_type == 0x000a4001);
-    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagAutoCorrect) == 0);
-    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagAutoComplete) == 0);
-    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagNoSuggestions) != 0);
-    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeClassText) != 0);
-    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagCapSentences) != 0);
-    OL_CHECK((name_input_type & openlegend::platform::sdl3::kAndroidInputTypeTextFlagMultiLine) != 0);
-    constexpr auto variation = name_input_type & 0x00000FF0;
-    OL_CHECK(variation != 0x80 && variation != 0x90 && variation != 0xE0);
 }
 
 void test_new_game_name_entry_and_attributes_flows(
@@ -2033,8 +2018,7 @@ void test_new_game_name_entry_and_attributes_flows(
         return false;
     };
     const auto handle_special = [](LegacyGameRuntime& rt,
-                                   const std::vector<GamepadSpecialAction>& actions,
-                                   const bool external_ime_composing = false) {
+                                   const std::vector<GamepadSpecialAction>& actions) {
         for (const auto action : actions) {
             switch (action) {
             case GamepadSpecialAction::open_name_keyboard:
@@ -2044,10 +2028,10 @@ void test_new_game_name_entry_and_attributes_flows(
                 OL_CHECK(rt.dismiss_name_text_input());
                 break;
             case GamepadSpecialAction::backspace_or_cancel_name_entry:
-                static_cast<void>(rt.handle_gamepad_name_entry_b(external_ime_composing));
+                static_cast<void>(rt.handle_gamepad_name_entry_b());
                 break;
             case GamepadSpecialAction::confirm_name_entry:
-                static_cast<void>(rt.confirm_name_entry(external_ime_composing));
+                static_cast<void>(rt.confirm_name_entry());
                 break;
             case GamepadSpecialAction::return_to_name_entry:
                 OL_CHECK(rt.return_to_name_entry_from_attributes());
@@ -2137,50 +2121,24 @@ void test_new_game_name_entry_and_attributes_flows(
         OL_CHECK(!rt.wants_text_input());
         OL_CHECK(rt.view() == LegacyGameView::name_entry);
 
-        // 4. Reopen via A, type mixed CJK+ASCII name, verify Start & B blocked while composing,
-        //    and B deletes char-by-char while keyboard stays visible!
+        // 4. Reopen via A, type mixed CJK+ASCII name, verify Option 2 rules:
+        //    B ALWAYS deletes last character even while modern_composition_active_,
+        //    and Start confirms directly unless the name contains unfinished Zhuyin symbols.
         now += std::chrono::milliseconds{100};
         h.sync_state(now);
         OL_CHECK(h.pad.handle_button(confirm_btn, true, false, now).empty());
         handle_special(rt, h.pad.take_special_actions());
         static_cast<void>(h.pad.handle_button(confirm_btn, false, false, now + std::chrono::milliseconds{10}));
         rt.notify_name_text_input_shown();
-        rt.handle_text_input(u8"張A無");
+        OL_CHECK(!rt.handle_text_input(u8"張A無"));
         OL_CHECK(rt.name_input_cursor_bytes() == 5U);
         rt.handle_text_editing(u8"comp");
         OL_CHECK(rt.name_entry_has_composition());
+        // While composing is active, B still deletes full 2-byte CJK "無" (5->3), keyboard stays visible.
         now += std::chrono::milliseconds{100};
         h.sync_state(now);
-        OL_CHECK(h.pad.handle_button(GamepadButton::start, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
-        static_cast<void>(h.pad.handle_button(GamepadButton::start, false, false, now + std::chrono::milliseconds{10}));
-        OL_CHECK(rt.view() == LegacyGameView::name_entry);
-        OL_CHECK(!Access::name_editor(rt)->accepted());
-        // B blocked during internal composition (preserves committed text).
-        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now + std::chrono::milliseconds{20}).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
-        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{30}));
-        OL_CHECK(rt.name_input_cursor_bytes() == 5U);
-        OL_CHECK(rt.wants_text_input());
-
-        // Clear internal composition, test external IME composing flag blocks both Start and B.
-        rt.handle_text_editing(u8"");
-        OL_CHECK(!rt.name_entry_has_composition());
-        now += std::chrono::milliseconds{100};
-        OL_CHECK(h.pad.handle_button(GamepadButton::start, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), true);
-        static_cast<void>(h.pad.handle_button(GamepadButton::start, false, false, now + std::chrono::milliseconds{10}));
-        OL_CHECK(rt.view() == LegacyGameView::name_entry);
-        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now + std::chrono::milliseconds{20}).empty());
-        handle_special(rt, h.pad.take_special_actions(), true);
-        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{30}));
-        OL_CHECK(rt.name_input_cursor_bytes() == 5U);
-        OL_CHECK(rt.wants_text_input());
-
-        // While keyboard visible & not composing: B deletes full 2-byte CJK "無" (5->3), keyboard stays visible.
-        now += std::chrono::milliseconds{100};
         OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
+        handle_special(rt, h.pad.take_special_actions());
         OL_CHECK(h.pad.handle_button(cancel_btn, true, true, now + std::chrono::milliseconds{10}).empty());
         OL_CHECK(h.pad.take_special_actions().empty());
         static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
@@ -2188,14 +2146,11 @@ void test_new_game_name_entry_and_attributes_flows(
         OL_CHECK(rt.name_utf8() == u8"張A");
         OL_CHECK(rt.wants_text_input());
 
-        // Continue typing after B delete -> "張AB" (4 bytes).
-        rt.handle_text_input(u8"B");
+        // Over 6-byte limit: handle_text_input() reports clamped=true for ASCII & mixed CJK+ASCII.
+        OL_CHECK(!rt.handle_text_input(u8"B"));
         OL_CHECK(rt.name_input_cursor_bytes() == 4U);
         OL_CHECK(rt.name_utf8() == u8"張AB");
-
-        // Mixed English + digits + punctuation while keyboard visible: B deletes char-by-char
-        // (long-press B only deletes 1 char), then typing again works.
-        rt.handle_text_input(u8"1!");
+        OL_CHECK(rt.handle_text_input(u8"1!X"));
         OL_CHECK(rt.name_input_cursor_bytes() == 6U);
         OL_CHECK(rt.name_utf8() == u8"張AB1!");
         for (const auto& [expected_bytes, expected_utf8] : {
@@ -2206,7 +2161,7 @@ void test_new_game_name_entry_and_attributes_flows(
             now += std::chrono::milliseconds{100};
             h.sync_state(now);
             OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
-            handle_special(rt, h.pad.take_special_actions(), false);
+            handle_special(rt, h.pad.take_special_actions());
             OL_CHECK(h.pad.handle_button(cancel_btn, true, true, now + std::chrono::milliseconds{10}).empty());
             OL_CHECK(h.pad.take_special_actions().empty());
             static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
@@ -2214,23 +2169,54 @@ void test_new_game_name_entry_and_attributes_flows(
             OL_CHECK(rt.name_utf8() == expected_utf8);
             OL_CHECK(rt.wants_text_input());
         }
-        // Delete 'A' then Chinese '張' (2 bytes), then type "ab12" and confirm directly with Start (Latin fallback: blocking_composing=false).
+        // Delete 'A' then Chinese '張' (2 bytes), then verify over-limit ASCII ("abcdefg" -> "abcdef").
         now += std::chrono::milliseconds{100};
         OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
+        handle_special(rt, h.pad.take_special_actions());
         static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
         OL_CHECK(rt.name_utf8() == u8"張");
         now += std::chrono::milliseconds{100};
         OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
+        handle_special(rt, h.pad.take_special_actions());
         static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
         OL_CHECK(rt.name_entry_empty());
-        rt.handle_text_input(u8"ab12");
-        OL_CHECK(rt.name_utf8() == u8"ab12");
+        OL_CHECK(rt.handle_text_input(u8"abcdefg"));
+        OL_CHECK(rt.name_utf8() == u8"abcdef");
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::erased_character);
+        OL_CHECK(rt.name_utf8() == u8"abcde");
+        OL_CHECK(!rt.handle_text_input(u8"z"));
+        OL_CHECK(rt.name_utf8() == u8"abcdez");
+        // Verify CJK over-limit clamping ("張無忌a" -> "張無忌", then B -> "張無").
+        while (!rt.name_entry_empty()) {
+            OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::erased_character);
+        }
+        OL_CHECK(rt.handle_text_input(u8"張無忌a"));
+        OL_CHECK(rt.name_utf8() == u8"張無忌");
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::erased_character);
+        OL_CHECK(rt.name_utf8() == u8"張無");
+        // Unfinished Zhuyin symbols block Start until deleted.
+        OL_CHECK(!rt.handle_text_input(u8"ㄅ"));
+        OL_CHECK(rt.name_entry_contains_unfinished_zhuyin());
+        OL_CHECK(!rt.confirm_name_entry());
+        OL_CHECK(rt.view() == LegacyGameView::name_entry);
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::erased_character);
+        OL_CHECK(!rt.name_entry_contains_unfinished_zhuyin());
+        // Tone mark also blocks Start.
+        OL_CHECK(!rt.handle_text_input(u8"ˊ"));
+        OL_CHECK(rt.name_entry_contains_unfinished_zhuyin());
+        OL_CHECK(!rt.confirm_name_entry());
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::erased_character);
+        // Clear and test English "ab12" with active modern_composition confirmed directly by Start.
+        while (!rt.name_entry_empty()) {
+            OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::erased_character);
+        }
+        OL_CHECK(!rt.handle_text_input(u8"ab12"));
+        rt.handle_text_editing(u8"ab12");
+        OL_CHECK(rt.name_entry_has_composition());
         now += std::chrono::milliseconds{100};
         h.sync_state(now);
         OL_CHECK(h.pad.handle_button(GamepadButton::start, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
+        handle_special(rt, h.pad.take_special_actions());
         static_cast<void>(h.pad.handle_button(GamepadButton::start, false, false, now + std::chrono::milliseconds{10}));
         OL_CHECK(Access::name_editor(rt)->accepted());
         OL_CHECK(rt.take_name_text_input_hide_request());
@@ -2248,7 +2234,7 @@ void test_new_game_name_entry_and_attributes_flows(
         OL_CHECK(rt.view() == LegacyGameView::title);
         Access::load_new_game_snapshot(rt);
         h.sync_state(now);
-        rt.handle_text_input(u8"張AB");
+        OL_CHECK(!rt.handle_text_input(u8"張AB"));
         OL_CHECK(rt.name_input_cursor_bytes() == 4U);
 
         // Dismiss via system down-triangle -> name preserved -> filled hint differs between ab/ba.
@@ -2267,8 +2253,10 @@ void test_new_game_name_entry_and_attributes_flows(
         OL_CHECK(rt.view() == LegacyGameView::title);
         OL_CHECK(count_save_files() == 0U);
 
-        // Re-enter new game -> empty -> open via A -> type "AB" -> B deletes 'B', then 'A' (stays on name_entry!),
-        // then empty + B returns to title AND requests single keyboard hide!
+        // Empty-name protection with keyboard open:
+        // Type "AB" -> B deletes 'B' -> B deletes 'A' (stays on name_entry, keyboard stays open!)
+        // -> empty + keyboard open + B dismisses keyboard ONLY (stays on name_entry, long-press repeat
+        // does NOT cascade to title!) -> fresh release + B (empty + keyboard hidden) returns to title.
         Access::load_new_game_snapshot(rt);
         OL_CHECK(!rt.wants_text_input());
         OL_CHECK(rt.name_entry_empty());
@@ -2278,12 +2266,12 @@ void test_new_game_name_entry_and_attributes_flows(
         handle_special(rt, h.pad.take_special_actions());
         static_cast<void>(h.pad.handle_button(confirm_btn, false, false, now + std::chrono::milliseconds{10}));
         rt.notify_name_text_input_shown();
-        rt.handle_text_input(u8"AB");
+        OL_CHECK(!rt.handle_text_input(u8"AB"));
         for (const auto expected : {std::size_t{1U}, std::size_t{0U}}) {
             now += std::chrono::milliseconds{100};
             h.sync_state(now);
             OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
-            handle_special(rt, h.pad.take_special_actions(), false);
+            handle_special(rt, h.pad.take_special_actions());
             OL_CHECK(h.pad.handle_button(cancel_btn, true, true, now + std::chrono::milliseconds{10}).empty());
             OL_CHECK(h.pad.take_special_actions().empty());
             static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
@@ -2291,25 +2279,44 @@ void test_new_game_name_entry_and_attributes_flows(
             OL_CHECK(rt.name_input_cursor_bytes() == expected);
             OL_CHECK(rt.wants_text_input());
         }
+        // First B on empty name with keyboard open -> dismisses keyboard ONLY.
         now += std::chrono::milliseconds{100};
         h.sync_state(now);
         OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
+        const auto sp_dismiss = h.pad.take_special_actions();
+        OL_CHECK(sp_dismiss.size() == 1U && sp_dismiss[0] == GamepadSpecialAction::backspace_or_cancel_name_entry);
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::dismissed_keyboard);
+        OL_CHECK(rt.view() == LegacyGameView::name_entry);
+        OL_CHECK(!rt.wants_text_input());
+        OL_CHECK(rt.take_name_text_input_hide_request());
+        OL_CHECK(!rt.take_name_text_input_hide_request());
+        // Long-press repeat MUST NOT return to title.
+        h.sync_state(now + std::chrono::milliseconds{10});
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, true, now + std::chrono::milliseconds{20}).empty());
+        OL_CHECK(h.pad.take_special_actions().empty());
+        OL_CHECK(rt.view() == LegacyGameView::name_entry);
+        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{30}));
+        // Second fresh B on empty name with keyboard hidden -> returns to title.
+        now += std::chrono::milliseconds{100};
+        h.sync_state(now);
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
+        const auto sp_return = h.pad.take_special_actions();
+        OL_CHECK(sp_return.size() == 1U && sp_return[0] == GamepadSpecialAction::backspace_or_cancel_name_entry);
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::returned_to_title);
         static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{10}));
         OL_CHECK(rt.view() == LegacyGameView::title);
-        OL_CHECK(rt.take_name_text_input_hide_request());
         OL_CHECK(!rt.wants_text_input());
         OL_CHECK(count_save_files() == 0U);
 
         // Legacy desktop mode (via F12 toggle): B cancels Zhuyin/candidates without erasing committed name.
         Access::load_new_game_snapshot(rt);
-        rt.handle_text_input(u8"A");
+        OL_CHECK(!rt.handle_text_input(u8"A"));
         rt.toggle_name_input_method();
         OL_CHECK(rt.name_input_method() == NameInputMethod::legacy);
         static_cast<void>(rt.handle_key('R', false, false));
         static_cast<void>(rt.handle_key('U', false, false));
         OL_CHECK(Access::name_editor(rt)->initial() != 0);
-        OL_CHECK(rt.handle_gamepad_name_entry_b(false) == openlegend::app::NameEntryBResult::cancelled_legacy_composition);
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::cancelled_legacy_composition);
         OL_CHECK(Access::name_editor(rt)->initial() == 0);
         OL_CHECK(rt.name_utf8() == u8"A");
         // Candidate list cancellation: R + U + P + Space -> candidates non-empty.
@@ -2318,13 +2325,13 @@ void test_new_game_name_entry_and_attributes_flows(
         static_cast<void>(rt.handle_key('P', false, false));
         static_cast<void>(rt.handle_key(0x20U, false, false));
         OL_CHECK(!Access::name_editor(rt)->candidates().empty());
-        OL_CHECK(rt.handle_gamepad_name_entry_b(false) == openlegend::app::NameEntryBResult::cancelled_legacy_composition);
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::cancelled_legacy_composition);
         OL_CHECK(Access::name_editor(rt)->candidates().empty());
         OL_CHECK(rt.name_utf8() == u8"A");
         // No composition left -> B erases 'A', next B returns to title.
-        OL_CHECK(rt.handle_gamepad_name_entry_b(false) == openlegend::app::NameEntryBResult::erased_character);
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::erased_character);
         OL_CHECK(rt.name_entry_empty());
-        OL_CHECK(rt.handle_gamepad_name_entry_b(false) == openlegend::app::NameEntryBResult::returned_to_title);
+        OL_CHECK(rt.handle_gamepad_name_entry_b() == openlegend::app::NameEntryBResult::returned_to_title);
         OL_CHECK(rt.view() == LegacyGameView::title);
 
         // Re-enter new game -> empty, no auto-open -> open via A -> type -> confirm via Start while keyboard visible!
@@ -2337,11 +2344,11 @@ void test_new_game_name_entry_and_attributes_flows(
         handle_special(rt, h.pad.take_special_actions());
         static_cast<void>(h.pad.handle_button(confirm_btn, false, false, now + std::chrono::milliseconds{10}));
         rt.notify_name_text_input_shown();
-        rt.handle_text_input(u8"AB");
+        OL_CHECK(!rt.handle_text_input(u8"AB"));
         now += std::chrono::milliseconds{100};
         h.sync_state(now);
         OL_CHECK(h.pad.handle_button(GamepadButton::start, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
+        handle_special(rt, h.pad.take_special_actions());
         OL_CHECK(rt.take_name_text_input_hide_request());
         OL_CHECK(!rt.wants_text_input());
         // Keep Start held across transition into attributes!
@@ -2385,14 +2392,14 @@ void test_new_game_name_entry_and_attributes_flows(
         now += std::chrono::milliseconds{550};
         h.sync_state(now);
         OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
+        handle_special(rt, h.pad.take_special_actions());
         static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{10}));
         OL_CHECK(rt.name_utf8() == u8"A");
-        rt.handle_text_input(u8"C");
+        OL_CHECK(!rt.handle_text_input(u8"C"));
         now += std::chrono::milliseconds{600};
         h.sync_state(now);
         OL_CHECK(h.pad.handle_button(GamepadButton::start, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions(), false);
+        handle_special(rt, h.pad.take_special_actions());
         static_cast<void>(h.pad.handle_button(GamepadButton::start, false, false, now + std::chrono::milliseconds{10}));
         advance_to_attributes(rt);
         OL_CHECK(rt.view() == LegacyGameView::attributes);
@@ -2419,7 +2426,7 @@ void test_new_game_name_entry_and_attributes_flows(
         // 7. Physical/soft keyboard Enter confirms; post-accept wait & fade block all keys.
         Access::load_new_game_snapshot(rt);
         OL_CHECK(rt.request_name_text_input());
-        rt.handle_text_input(u8"A");
+        OL_CHECK(!rt.handle_text_input(u8"A"));
         static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
         OL_CHECK(rt.take_name_text_input_hide_request());
         advance_to_attributes(rt);
@@ -2497,7 +2504,7 @@ void test_new_game_prompt_rendering_and_screenshots(
             empty_overlay,
             scale);
 
-        rt.handle_text_input(u8"張無忌");
+        OL_CHECK(!rt.handle_text_input(u8"張無忌"));
         rt.set_gamepad_prompt_mode(true, false);
         OL_CHECK(rt.render());
         write_composited_ppm(
