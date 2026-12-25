@@ -46,7 +46,7 @@ fun main() {
             actionUp = false,
             repeatCount = 0,
             softKeyboardVisible = postHideApi30Visible,
-            forwardingToIme = false,
+            dismissingIme = false,
         ),
     )
 
@@ -62,11 +62,12 @@ fun main() {
             actionUp = false,
             repeatCount = 0,
             softKeyboardVisible = postHideFallbackVisible,
-            forwardingToIme = false,
+            dismissingIme = false,
         ),
     )
 
-    // 3. Active IME (API 30+): forward ACTION_DOWN, repeat even after IME hides, and matching ACTION_UP.
+    // 3. Active IME (API 30+): Back MUST directly DISMISS_IME (never forward ACTION_UP to SDLDummyEdit.onKeyPreIme),
+    // consume repeats & matching ACTION_UP as no-ops, and only dispatch the NEXT fresh press to game.
     val activeApi30 = SoftKeyboardSnapshot(
         imeInsetsVisible = true,
         textEditVisible = true,
@@ -83,11 +84,11 @@ fun main() {
         actionUp = false,
         repeatCount = 0,
         softKeyboardVisible = true,
-        forwardingToIme = false,
+        dismissingIme = false,
     )
     assertEquals(
-        "api30_active_ime_down_forwards",
-        BackDispatchResult(BackKeyAction.FORWARD_TO_IME, true),
+        "api30_active_ime_down_dismisses",
+        BackDispatchResult(BackKeyAction.DISMISS_IME, true),
         firstDown,
     )
     val repeatAfterHide = SystemBackImePolicy.decideBackKey(
@@ -95,11 +96,11 @@ fun main() {
         actionUp = false,
         repeatCount = 1,
         softKeyboardVisible = false,
-        forwardingToIme = firstDown.nextForwardingToIme,
+        dismissingIme = firstDown.nextDismissingIme,
     )
     assertEquals(
-        "api30_active_ime_repeat_keeps_forwarding",
-        BackDispatchResult(BackKeyAction.FORWARD_TO_IME, true),
+        "api30_active_ime_repeat_consumed_noop",
+        BackDispatchResult(BackKeyAction.CONSUME_NOOP, true),
         repeatAfterHide,
     )
     val upAfterHide = SystemBackImePolicy.decideBackKey(
@@ -107,11 +108,11 @@ fun main() {
         actionUp = true,
         repeatCount = 0,
         softKeyboardVisible = false,
-        forwardingToIme = repeatAfterHide.nextForwardingToIme,
+        dismissingIme = repeatAfterHide.nextDismissingIme,
     )
     assertEquals(
-        "api30_active_ime_up_forwards_and_clears",
-        BackDispatchResult(BackKeyAction.FORWARD_TO_IME, false),
+        "api30_active_ime_up_consumed_and_clears",
+        BackDispatchResult(BackKeyAction.CONSUME_NOOP, false),
         upAfterHide,
     )
     val nextFreshDown = SystemBackImePolicy.decideBackKey(
@@ -119,7 +120,7 @@ fun main() {
         actionUp = false,
         repeatCount = 0,
         softKeyboardVisible = false,
-        forwardingToIme = upAfterHide.nextForwardingToIme,
+        dismissingIme = upAfterHide.nextDismissingIme,
     )
     assertEquals(
         "api30_fresh_down_after_hide_dispatches_to_game",
@@ -173,7 +174,7 @@ fun main() {
         actionUp = false,
         repeatCount = 0,
         softKeyboardVisible = false,
-        forwardingToIme = false,
+        dismissingIme = false,
     )
     assertEquals("hidden_down", BackDispatchResult(BackKeyAction.DISPATCH_TO_GAME, false), gameDown)
     val gameRepeat = SystemBackImePolicy.decideBackKey(
@@ -181,7 +182,7 @@ fun main() {
         actionUp = false,
         repeatCount = 1,
         softKeyboardVisible = false,
-        forwardingToIme = gameDown.nextForwardingToIme,
+        dismissingIme = gameDown.nextDismissingIme,
     )
     assertEquals("hidden_repeat", BackDispatchResult(BackKeyAction.CONSUME_NOOP, false), gameRepeat)
     val gameUp = SystemBackImePolicy.decideBackKey(
@@ -189,13 +190,50 @@ fun main() {
         actionUp = true,
         repeatCount = 0,
         softKeyboardVisible = false,
-        forwardingToIme = gameRepeat.nextForwardingToIme,
+        dismissingIme = gameRepeat.nextDismissingIme,
     )
     assertEquals("hidden_up", BackDispatchResult(BackKeyAction.CONSUME_NOOP, false), gameUp)
 
     // 6. API 30+ authoritative false overrides even non-zero focus/visible frame heuristics.
     val api30AuthoritativeFalse = activeApi30.copy(imeInsetsVisible = false)
     assertFalse("api30_authoritative_false", SystemBackImePolicy.isSoftKeyboardVisible(api30AuthoritativeFalse))
+
+    // 7. ImeVisibilityTracker: Back dismiss, system down-triangle dismiss, reopen, stale events, and pause reset.
+    val tracker = ImeVisibilityTracker()
+    assertEquals("tracker_initial_shown", ImeVisibilityEvent.SHOWN, tracker.onObservedVisibility(true))
+    assertTrue("tracker_visible_after_shown", tracker.visible)
+    assertEquals("tracker_dup_shown", ImeVisibilityEvent.NONE, tracker.onObservedVisibility(true))
+
+    // 7a. Back dismiss emits HIDDEN once, suppresses intermediate true and trailing false.
+    assertEquals("tracker_back_dismiss", ImeVisibilityEvent.HIDDEN, tracker.onDismissRequestedByBack())
+    assertFalse("tracker_hidden_after_back", tracker.visible)
+    assertEquals("tracker_suppress_mid_true", ImeVisibilityEvent.NONE, tracker.onObservedVisibility(true))
+    assertEquals("tracker_trailing_false_clears_suppress", ImeVisibilityEvent.NONE, tracker.onObservedVisibility(false))
+
+    // 7b. Reopen after Back dismiss emits SHOWN on next true.
+    tracker.onReopenRequestedByNative()
+    assertEquals("tracker_reopen_after_back_shown", ImeVisibilityEvent.SHOWN, tracker.onObservedVisibility(true))
+    assertTrue("tracker_visible_after_reopen", tracker.visible)
+
+    // 7c. System down-triangle dismiss emits HIDDEN, reopen emits SHOWN; repeated cycles work.
+    assertEquals("tracker_triangle_hidden", ImeVisibilityEvent.HIDDEN, tracker.onObservedVisibility(false))
+    assertEquals("tracker_triangle_dup_hidden", ImeVisibilityEvent.NONE, tracker.onObservedVisibility(false))
+    tracker.onReopenRequestedByNative()
+    assertEquals("tracker_reopen_after_triangle_shown", ImeVisibilityEvent.SHOWN, tracker.onObservedVisibility(true))
+    assertEquals("tracker_cycle2_hidden", ImeVisibilityEvent.HIDDEN, tracker.onObservedVisibility(false))
+    tracker.onReopenRequestedByNative()
+    assertEquals("tracker_cycle2_shown", ImeVisibilityEvent.SHOWN, tracker.onObservedVisibility(true))
+
+    // 7d. Reopen requested during in-flight hide animation: stale false does not emit HIDDEN.
+    assertEquals("tracker_back_dismiss_inflight", ImeVisibilityEvent.HIDDEN, tracker.onDismissRequestedByBack())
+    tracker.onReopenRequestedByNative()
+    assertEquals("tracker_stale_false_no_hidden", ImeVisibilityEvent.NONE, tracker.onObservedVisibility(false))
+    assertEquals("tracker_inflight_reopen_shown", ImeVisibilityEvent.SHOWN, tracker.onObservedVisibility(true))
+
+    // 7e. Pause resets tracker cleanly.
+    tracker.onPause()
+    assertFalse("tracker_hidden_after_pause", tracker.visible)
+    assertEquals("tracker_shown_after_pause", ImeVisibilityEvent.SHOWN, tracker.onObservedVisibility(true))
 
     if (failures > 0) {
         System.err.println("SystemBackImePolicyTest FAILED ($failures failures)")

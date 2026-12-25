@@ -1378,6 +1378,81 @@ void test_resolve_system_back_cancel_key() {
     }
 }
 
+void test_name_entry_keyboard_and_swap_ab() {
+    using openlegend::compat::GamepadButton;
+    using openlegend::compat::HostKey;
+    using openlegend::input::GamepadSpecialAction;
+    using openlegend::input::GamepadYesNoController;
+    using openlegend::input::YesNoPromptMode;
+    const auto t0 = std::chrono::steady_clock::now();
+
+    for (const bool swap_ab : {false, true}) {
+        GamepadYesNoController pad;
+        pad.set_swap_ab(swap_ab);
+        pad.sync_prompt_mode(YesNoPromptMode::none, t0);
+        const auto confirm_btn = pad.confirm_button();
+        const auto cancel_btn = pad.cancel_button();
+
+        // 1. Keyboard visible: X and A must NOT emit actions (no IME interference); B keeps escape.
+        pad.set_name_entry_state(true, true, true);
+        OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t0).empty());
+        OL_CHECK(pad.take_special_actions().empty());
+        OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t0 + std::chrono::milliseconds{10}).empty());
+        OL_CHECK(pad.handle_button(confirm_btn, true, false, t0 + std::chrono::milliseconds{20}).empty());
+        OL_CHECK(pad.take_special_actions().empty());
+        OL_CHECK(pad.handle_button(confirm_btn, false, false, t0 + std::chrono::milliseconds{30}).empty());
+        const auto b_vis = pad.handle_button(cancel_btn, true, false, t0 + std::chrono::milliseconds{40});
+        OL_CHECK(b_vis.size() == 1U && b_vis[0].key == HostKey::escape && b_vis[0].pressed);
+        const auto b_vis_up = pad.handle_button(cancel_btn, false, false, t0 + std::chrono::milliseconds{50});
+        OL_CHECK(b_vis_up.size() == 1U && b_vis_up[0].key == HostKey::escape && !b_vis_up[0].pressed);
+
+        // 2. Held X / A across visible -> hidden transition must NOT trigger until released.
+        OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t0 + std::chrono::milliseconds{60}).empty());
+        OL_CHECK(pad.handle_button(confirm_btn, true, false, t0 + std::chrono::milliseconds{65}).empty());
+        pad.set_name_entry_state(true, false, true);
+        OL_CHECK(pad.handle_button(GamepadButton::west, true, true, t0 + std::chrono::milliseconds{80}).empty());
+        OL_CHECK(pad.handle_button(confirm_btn, true, true, t0 + std::chrono::milliseconds{85}).empty());
+        OL_CHECK(pad.take_special_actions().empty());
+        OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t0 + std::chrono::milliseconds{90}).empty());
+        OL_CHECK(pad.handle_button(confirm_btn, false, false, t0 + std::chrono::milliseconds{95}).empty());
+
+        // 3. Keyboard hidden + empty name: X and A both emit open_name_keyboard; repeat ignored; B keeps escape.
+        OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t0 + std::chrono::milliseconds{100}).empty());
+        auto sp = pad.take_special_actions();
+        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::open_name_keyboard);
+        OL_CHECK(pad.handle_button(GamepadButton::west, true, true, t0 + std::chrono::milliseconds{120}).empty());
+        OL_CHECK(pad.take_special_actions().empty());
+        OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t0 + std::chrono::milliseconds{130}).empty());
+
+        OL_CHECK(pad.handle_button(confirm_btn, true, false, t0 + std::chrono::milliseconds{140}).empty());
+        sp = pad.take_special_actions();
+        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::open_name_keyboard);
+        OL_CHECK(pad.handle_button(confirm_btn, true, true, t0 + std::chrono::milliseconds{160}).empty());
+        OL_CHECK(pad.take_special_actions().empty());
+        OL_CHECK(pad.handle_button(confirm_btn, false, false, t0 + std::chrono::milliseconds{170}).empty());
+
+        const auto b_hid = pad.handle_button(cancel_btn, true, false, t0 + std::chrono::milliseconds{180});
+        OL_CHECK(b_hid.size() == 1U && b_hid[0].key == HostKey::escape && b_hid[0].pressed);
+        const auto b_hid_up = pad.handle_button(cancel_btn, false, false, t0 + std::chrono::milliseconds{190});
+        OL_CHECK(b_hid_up.size() == 1U && b_hid_up[0].key == HostKey::escape && !b_hid_up[0].pressed);
+
+        // 4. Keyboard hidden + non-empty name: X emits open_name_keyboard; A emits enter (no repeat); B keeps escape.
+        pad.set_name_entry_state(true, false, false);
+        OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t0 + std::chrono::milliseconds{200}).empty());
+        sp = pad.take_special_actions();
+        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::open_name_keyboard);
+        OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t0 + std::chrono::milliseconds{210}).empty());
+
+        const auto a_confirm = pad.handle_button(confirm_btn, true, false, t0 + std::chrono::milliseconds{220});
+        OL_CHECK(a_confirm.size() == 1U && a_confirm[0].key == HostKey::enter &&
+                 a_confirm[0].pressed && !a_confirm[0].allow_repeat);
+        OL_CHECK(pad.take_special_actions().empty());
+        OL_CHECK(pad.handle_button(confirm_btn, true, true, t0 + std::chrono::milliseconds{240}).empty());
+        const auto a_confirm_up = pad.handle_button(confirm_btn, false, false, t0 + std::chrono::milliseconds{250});
+        OL_CHECK(a_confirm_up.size() == 1U && a_confirm_up[0].key == HostKey::enter && !a_confirm_up[0].pressed);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1393,5 +1468,6 @@ int main() {
     test_start_short_long_arbitration_and_walking_cancel();
     test_start_close_game_menu_controller_rules();
     test_resolve_system_back_cancel_key();
+    test_name_entry_keyboard_and_swap_ab();
     return openlegend::test::failures == 0 ? 0 : 1;
 }

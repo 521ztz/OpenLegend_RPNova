@@ -242,6 +242,21 @@ struct LegacyGameRuntimeTestAccess {
         return runtime.name_editor_ ? &(*runtime.name_editor_) : nullptr;
     }
 
+    static ui::NewGameAttributeController* attribute_controller(
+        LegacyGameRuntime& runtime) noexcept {
+        return runtime.attribute_controller_.get();
+    }
+
+    static bool pending_new_game_wait_present(
+        const LegacyGameRuntime& runtime) noexcept {
+        return runtime.pending_new_game_wait_present_;
+    }
+
+    static bool pending_new_game_scene_start(
+        const LegacyGameRuntime& runtime) noexcept {
+        return runtime.pending_new_game_scene_start_;
+    }
+
     static void set_world_menu_event(
         LegacyGameRuntime& runtime,
         std::unique_ptr<scene::SceneSession> session,
@@ -686,12 +701,24 @@ void test_runtime_system_back_flows_and_guards(const std::filesystem::path& data
     OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
     sync_pad(runtime, pad, now);
-    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::equivalent_to_b);
-    OL_CHECK(runtime.view() == LegacyGameView::name_entry);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::return_to_title);
+    OL_CHECK(runtime.view() == LegacyGameView::title);
 
-    Access::set_view(runtime, LegacyGameView::attributes);
+    Access::load_new_game_snapshot(runtime);
+    runtime.set_name_input_method(NameInputMethod::modern);
+    runtime.handle_text_input(u8"A");
+    static_cast<void>(runtime.handle_key(legacy_key::enter, false, false));
+    for (int i = 0; i < 64 && runtime.view() != LegacyGameView::attributes; ++i) {
+        static_cast<void>(runtime.render());
+        runtime.finish_presented_tick();
+        runtime.advance();
+    }
+    OL_CHECK(runtime.view() == LegacyGameView::attributes);
     OL_CHECK(!runtime.can_open_exit_confirm());
     OL_CHECK(!runtime.handle_system_back());
+    sync_pad(runtime, pad, now);
+    OL_CHECK(dispatch_system_back(runtime, pad, kb, pending_battle_esc, now, 1U) == SystemBackOutcome::return_to_name_entry);
+    OL_CHECK(runtime.view() == LegacyGameView::name_entry);
 
     Access::set_view(runtime, LegacyGameView::error);
     OL_CHECK(!runtime.can_open_exit_confirm());
@@ -950,6 +977,10 @@ struct CoordinatorHarness {
                 : YesNoPromptMode::none;
         pad.set_save_list_active(game.save_list_active());
         pad.set_attributes_roll_active(game.awaiting_new_game_attributes());
+        pad.set_name_entry_state(
+            game.name_entry_modern_active(),
+            game.wants_text_input(),
+            game.name_entry_empty());
         pad.set_paging_active(game.gamepad_paging_active());
         pad.set_paging_repeat_enabled(!game.item_category_paging_active());
         pad.set_minimap_open(game.world_minimap_open());
@@ -1597,6 +1628,14 @@ void test_system_back_matches_b_on_all_screens(const std::filesystem::path& data
         static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::enter));
         return Access::death_menu(rt).screen() == openlegend::ui::DeathMenuScreen::load_slots;
     }, false);
+    verify_parity("death_menu::quit_confirmation_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        if (!setup_death_menu(rt)) {
+            return false;
+        }
+        static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::down));
+        static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::enter));
+        return Access::death_menu(rt).screen() == openlegend::ui::DeathMenuScreen::quit_confirmation;
+    }, false);
     verify_parity("death_menu::quit_confirmation_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
         if (!setup_death_menu(rt)) {
             return false;
@@ -1605,6 +1644,14 @@ void test_system_back_matches_b_on_all_screens(const std::filesystem::path& data
         static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::enter));
         return Access::death_menu(rt).screen() == openlegend::ui::DeathMenuScreen::quit_confirmation;
     }, true);
+    verify_parity("death_menu::delete_confirmation_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
+        if (!setup_death_menu(rt)) {
+            return false;
+        }
+        static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::enter));
+        static_cast<void>(Access::death_menu(rt).handle_key(legacy_key::delete_save));
+        return Access::death_menu(rt).screen() == openlegend::ui::DeathMenuScreen::delete_confirmation;
+    }, false);
     verify_parity("death_menu::delete_confirmation_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
         if (!setup_death_menu(rt)) {
             return false;
@@ -1614,40 +1661,8 @@ void test_system_back_matches_b_on_all_screens(const std::filesystem::path& data
         return Access::death_menu(rt).screen() == openlegend::ui::DeathMenuScreen::delete_confirmation;
     }, true);
 
-    // name_entry (legacy with composition & modern)
-    verify_parity("name_entry::legacy_composition", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
-        Access::load_new_game_snapshot(rt);
-        rt.set_name_input_method(NameInputMethod::legacy);
-        static_cast<void>(rt.handle_key(static_cast<std::uint8_t>('1'), false, false));
-        auto* ne = Access::name_editor(rt);
-        return ne != nullptr &&
-            (ne->initial() != 0 || ne->medial() != 0 || ne->final() != 0 || ne->tone() != 0);
-    }, false);
-    verify_parity("name_entry::modern", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
-        Access::load_new_game_snapshot(rt);
-        rt.set_name_input_method(NameInputMethod::modern);
-        return rt.view() == LegacyGameView::name_entry;
-    }, false);
-
-    // attributes (guard & after guard)
-    const auto setup_attributes = [](LegacyGameRuntime& rt) {
-        Access::load_new_game_snapshot(rt);
-        rt.set_name_input_method(NameInputMethod::modern);
-        rt.handle_text_input(u8"A");
-        static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
-        for (int i = 0; i < 64 && rt.view() != LegacyGameView::attributes; ++i) {
-            static_cast<void>(rt.render());
-            rt.finish_presented_tick();
-            rt.advance();
-        }
-        return rt.view() == LegacyGameView::attributes;
-    };
-    verify_parity("attributes_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
-        return setup_attributes(rt);
-    }, false);
-    verify_parity("attributes_after_guard", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
-        return setup_attributes(rt);
-    }, true);
+    // Note: name_entry and attributes intentionally diverge from B on hardware Back
+    // and are tested exhaustively in test_new_game_name_entry_and_attributes_flows().
 
     // battle phases
     verify_parity("battle::party_selection", [&](LegacyGameRuntime& rt, CoordinatorHarness&) {
@@ -1901,6 +1916,276 @@ void test_system_back_special_cases_and_held_b(const std::filesystem::path& data
     std::filesystem::remove_all(save_root);
 }
 
+void test_new_game_name_entry_and_attributes_flows(
+    const std::filesystem::path& data_root) {
+    using openlegend::input::GamepadSpecialAction;
+    using openlegend::platform::sdl3::SystemBackOutcome;
+    const auto save_root =
+        std::filesystem::temp_directory_path() / "openlegend_new_game_back_flows";
+    std::filesystem::remove_all(save_root);
+    std::filesystem::create_directories(save_root);
+    const auto t0 = std::chrono::steady_clock::time_point{std::chrono::seconds{90}};
+
+    const auto advance_to_attributes = [](LegacyGameRuntime& rt) {
+        for (int i = 0; i < 64 && rt.view() != LegacyGameView::attributes; ++i) {
+            static_cast<void>(rt.render());
+            rt.finish_presented_tick();
+            rt.advance();
+        }
+    };
+    const auto count_save_files = [&save_root]() {
+        std::size_t count = 0U;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(save_root)) {
+            if (entry.is_regular_file()) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    const auto copy_name_entry_pixels = [](LegacyGameRuntime& rt) {
+        OL_CHECK(rt.render());
+        const auto px = rt.framebuffer().pixels();
+        return std::vector<std::uint8_t>{px.begin(), px.end()};
+    };
+    const auto region_differs = [](const std::vector<std::uint8_t>& a,
+                                   const std::vector<std::uint8_t>& b,
+                                   const int x0,
+                                   const int y0,
+                                   const int x1,
+                                   const int y1) {
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+                const auto idx = static_cast<std::size_t>(y * 320 + x);
+                if (a[idx] != b[idx]) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    const auto handle_special = [](LegacyGameRuntime& rt,
+                                   const std::vector<GamepadSpecialAction>& actions) {
+        for (const auto action : actions) {
+            if (action == GamepadSpecialAction::open_name_keyboard) {
+                OL_CHECK(rt.request_name_text_input());
+            } else if (action == GamepadSpecialAction::apply_baberuth_attributes) {
+                OL_CHECK(rt.apply_new_game_baberuth_cheat());
+            }
+        }
+    };
+
+    for (const bool swap_ab : {false, true}) {
+        LegacyGameRuntime rt{
+            data_root,
+            save_root,
+            12345U,
+            openlegend::app::GameResolution{320, 200},
+            NameInputMethod::modern};
+        OL_CHECK(rt.valid());
+        CoordinatorHarness h{rt, swap_ab};
+        rt.set_gamepad_prompt_mode(true, swap_ab);
+        const auto confirm_btn = h.pad.confirm_button();
+        const auto cancel_btn = h.pad.cancel_button();
+        auto now = t0;
+
+        // 1. Enter modern name_entry: keyboard requested, reopen pending, awaiting show.
+        Access::load_new_game_snapshot(rt);
+        OL_CHECK(rt.view() == LegacyGameView::name_entry);
+        OL_CHECK(rt.name_entry_modern_active());
+        OL_CHECK(rt.wants_text_input());
+        OL_CHECK(!rt.name_text_input_hidden());
+        OL_CHECK(rt.take_name_text_input_reopen_request());
+        OL_CHECK(!rt.take_name_text_input_reopen_request());
+
+        // Stale SDL_EVENT_SCREEN_KEYBOARD_HIDDEN while awaiting_show must be ignored.
+        rt.notify_name_text_input_hidden(false);
+        OL_CHECK(rt.wants_text_input());
+        rt.notify_name_text_input_shown();
+        OL_CHECK(rt.wants_text_input());
+
+        // While keyboard visible, X and A must not emit actions or confirm.
+        h.sync_state(now);
+        OL_CHECK(h.pad.handle_button(GamepadButton::west, true, false, now).empty());
+        OL_CHECK(h.pad.take_special_actions().empty());
+        OL_CHECK(h.pad.handle_button(GamepadButton::west, false, false, now + std::chrono::milliseconds{10}).empty());
+        OL_CHECK(h.pad.handle_button(confirm_btn, true, false, now + std::chrono::milliseconds{20}).empty());
+        OL_CHECK(h.pad.take_special_actions().empty());
+        OL_CHECK(h.pad.handle_button(confirm_btn, false, false, now + std::chrono::milliseconds{30}).empty());
+
+        // Visible hint check: no hint pixels in row y=180..195.
+        const auto px_visible = copy_name_entry_pixels(rt);
+
+        // 2. Dismiss via Back (explicit_user_dismiss=true): hides keyboard, preserves empty name, shows hint.
+        rt.notify_name_text_input_hidden(true);
+        OL_CHECK(!rt.wants_text_input());
+        OL_CHECK(rt.name_text_input_hidden());
+        const auto px_hidden = copy_name_entry_pixels(rt);
+        OL_CHECK(region_differs(px_visible, px_hidden, 96, 180, 224, 195));
+        OL_CHECK(!region_differs(px_visible, px_hidden, 113, 141, 162, 156));
+        rt.set_gamepad_prompt_mode(true, !swap_ab);
+        const auto px_hidden_other_swap = copy_name_entry_pixels(rt);
+        OL_CHECK(region_differs(px_hidden, px_hidden_other_swap, 96, 180, 224, 195));
+        rt.set_gamepad_prompt_mode(true, swap_ab);
+
+        // 3. Reopen via X, then dismiss via system down-triangle (non-explicit after shown).
+        now += std::chrono::milliseconds{100};
+        h.sync_state(now);
+        OL_CHECK(h.pad.handle_button(GamepadButton::west, true, false, now).empty());
+        handle_special(rt, h.pad.take_special_actions());
+        OL_CHECK(h.pad.handle_button(GamepadButton::west, false, false, now + std::chrono::milliseconds{10}).empty());
+        OL_CHECK(rt.wants_text_input());
+        OL_CHECK(rt.take_name_text_input_reopen_request());
+        rt.notify_name_text_input_shown();
+        rt.notify_name_text_input_hidden(false);
+        OL_CHECK(!rt.wants_text_input());
+
+        // 4. Reopen via A when name is empty (follows swap_ab), repeat hide/reopen.
+        now += std::chrono::milliseconds{100};
+        h.sync_state(now);
+        OL_CHECK(h.pad.handle_button(confirm_btn, true, false, now).empty());
+        handle_special(rt, h.pad.take_special_actions());
+        OL_CHECK(h.pad.handle_button(confirm_btn, false, false, now + std::chrono::milliseconds{10}).empty());
+        OL_CHECK(rt.wants_text_input());
+        OL_CHECK(rt.take_name_text_input_reopen_request());
+        rt.notify_name_text_input_shown();
+
+        // Enter non-empty name, dismiss keyboard, verify name preserved and X still reopens.
+        rt.handle_text_input(u8"AB");
+        OL_CHECK(rt.name_input_cursor_bytes() == 2U);
+        rt.notify_name_text_input_hidden(true);
+        OL_CHECK(!rt.wants_text_input());
+        OL_CHECK(rt.name_input_cursor_bytes() == 2U);
+        now += std::chrono::milliseconds{100};
+        h.sync_state(now);
+        OL_CHECK(h.pad.handle_button(GamepadButton::west, true, false, now).empty());
+        handle_special(rt, h.pad.take_special_actions());
+        OL_CHECK(h.pad.handle_button(GamepadButton::west, false, false, now + std::chrono::milliseconds{10}).empty());
+        OL_CHECK(rt.wants_text_input());
+        OL_CHECK(rt.take_name_text_input_reopen_request());
+        rt.notify_name_text_input_shown();
+        rt.notify_name_text_input_hidden(true);
+        OL_CHECK(!rt.wants_text_input());
+
+        // 5. Return to Title from name_entry: NO save written, does NOT open exit_confirm;
+        //    starting a new game again cleanly enters empty name_entry with wants_text_input().
+        OL_CHECK(h.press_system_back(now + std::chrono::milliseconds{50}) == SystemBackOutcome::return_to_title);
+        OL_CHECK(rt.view() == LegacyGameView::title);
+        OL_CHECK(count_save_files() == 0U);
+        Access::load_new_game_snapshot(rt);
+        OL_CHECK(rt.view() == LegacyGameView::name_entry);
+        OL_CHECK(rt.name_entry_empty());
+        OL_CHECK(rt.wants_text_input());
+        OL_CHECK(rt.take_name_text_input_reopen_request());
+
+        // 6. Confirm name with A when keyboard hidden and non-empty.
+        rt.handle_text_input(u8"AB");
+        rt.notify_name_text_input_hidden(true);
+        now += std::chrono::milliseconds{100};
+        h.sync_state(now);
+        const auto a_keys = h.pad.handle_button(confirm_btn, true, false, now);
+        OL_CHECK(a_keys.size() == 1U && a_keys[0].key == HostKey::enter);
+        static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
+        OL_CHECK(h.pad.handle_button(confirm_btn, false, false, now + std::chrono::milliseconds{10}).size() == 1U);
+        advance_to_attributes(rt);
+        OL_CHECK(rt.view() == LegacyGameView::attributes);
+
+        // 7. Apply BABERUTH via X AND check partial keyboard cheat history reset across Back -> re-confirm.
+        OL_CHECK(rt.apply_new_game_baberuth_cheat());
+        OL_CHECK(Access::attribute_controller(rt) != nullptr);
+        OL_CHECK(Access::attribute_controller(rt)->cheat_active());
+        for (const char ch : std::string_view{"BABERUT"}) {
+            static_cast<void>(rt.handle_key(static_cast<std::uint8_t>(ch), false, false));
+        }
+
+        // B still rerolls on attributes!
+        const auto before_b_hp = rt.game_state().ranger()->roles[0].maximum_hp;
+        static_cast<void>(before_b_hp);
+        OL_CHECK(rt.handle_key(static_cast<std::uint8_t>('N'), false, false) == openlegend::app::LegacyKeyStateReset::none);
+        OL_CHECK(!Access::attribute_controller(rt)->cheat_active());
+
+        // Re-apply BABERUTH via X, then press Back -> returns to name_entry preserving name & clearing accepted_.
+        OL_CHECK(rt.apply_new_game_baberuth_cheat());
+        OL_CHECK(Access::attribute_controller(rt)->cheat_active());
+        for (const char ch : std::string_view{"BABERUT"}) {
+            static_cast<void>(rt.handle_key(static_cast<std::uint8_t>(ch), false, false));
+        }
+        now += std::chrono::milliseconds{100};
+        OL_CHECK(h.press_system_back(now) == SystemBackOutcome::return_to_name_entry);
+        OL_CHECK(rt.view() == LegacyGameView::name_entry);
+        OL_CHECK(Access::attribute_controller(rt) == nullptr);
+        OL_CHECK(Access::name_editor(rt) != nullptr);
+        OL_CHECK(!Access::name_editor(rt)->accepted());
+        OL_CHECK(rt.name_input_cursor_bytes() == 2U);
+        OL_CHECK(rt.wants_text_input());
+        OL_CHECK(rt.take_name_text_input_reopen_request());
+
+        // Modify name (Backspace + 'C') and re-confirm.
+        static_cast<void>(rt.handle_key(legacy_key::backspace, false, false));
+        rt.handle_text_input(u8"C");
+        OL_CHECK(rt.name_input_cursor_bytes() == 2U);
+        static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
+        advance_to_attributes(rt);
+        OL_CHECK(rt.view() == LegacyGameView::attributes);
+        OL_CHECK(Access::attribute_controller(rt) != nullptr);
+        OL_CHECK(!Access::attribute_controller(rt)->cheat_active());
+        OL_CHECK(rt.game_state().ranger()->roles[0].name == u8"AC");
+        // Typing 'H' must NOT trigger leftover "BABERUT" cheat history!
+        static_cast<void>(rt.handle_key(static_cast<std::uint8_t>('H'), false, false));
+        OL_CHECK(!Access::attribute_controller(rt)->cheat_active());
+
+        // 8. Long-press / consecutive Back on attributes steps ONE layer per press:
+        //    attributes -> name_entry (never title), then next distinct Back -> title (never exit_confirm),
+        //    then next distinct Back -> exit_confirm.
+        now += std::chrono::milliseconds{100};
+        OL_CHECK(h.press_system_back(now) == SystemBackOutcome::return_to_name_entry);
+        OL_CHECK(rt.view() == LegacyGameView::name_entry);
+        now += std::chrono::milliseconds{50};
+        OL_CHECK(h.press_system_back(now) == SystemBackOutcome::return_to_title);
+        OL_CHECK(rt.view() == LegacyGameView::title);
+        now += std::chrono::milliseconds{50};
+        OL_CHECK(h.press_system_back(now) == SystemBackOutcome::open_exit_confirm);
+        OL_CHECK(rt.view() == LegacyGameView::exit_confirm);
+        now += std::chrono::milliseconds{50};
+        OL_CHECK(h.press_system_back(now) == SystemBackOutcome::equivalent_to_b);
+        OL_CHECK(rt.view() == LegacyGameView::title);
+
+        // 9. Post-A wait present and fade-to-black must ignore Back (noop).
+        Access::load_new_game_snapshot(rt);
+        rt.handle_text_input(u8"A");
+        static_cast<void>(rt.handle_key(legacy_key::enter, false, false));
+        advance_to_attributes(rt);
+        OL_CHECK(rt.view() == LegacyGameView::attributes);
+        static_cast<void>(rt.handle_key(static_cast<std::uint8_t>('Y'), false, false));
+        OL_CHECK(Access::pending_new_game_wait_present(rt));
+        OL_CHECK(h.press_system_back(now + std::chrono::milliseconds{100}) == SystemBackOutcome::noop);
+        OL_CHECK(rt.view() == LegacyGameView::attributes);
+        static_cast<void>(rt.render());
+        rt.finish_presented_tick();
+        rt.advance();
+        OL_CHECK(Access::pending_new_game_scene_start(rt));
+        OL_CHECK(h.press_system_back(now + std::chrono::milliseconds{150}) == SystemBackOutcome::noop);
+        OL_CHECK(rt.view() == LegacyGameView::attributes);
+
+        // Verify cancel_btn (B) keeps existing behavior on name_entry (does not return to title).
+        LegacyGameRuntime rt_b{
+            data_root,
+            save_root,
+            12345U,
+            openlegend::app::GameResolution{426, 320},
+            NameInputMethod::modern};
+        CoordinatorHarness hb{rt_b, swap_ab};
+        Access::load_new_game_snapshot(rt_b);
+        rt_b.notify_name_text_input_hidden(true);
+        hb.sync_state(now + std::chrono::milliseconds{200});
+        const auto b_down = hb.pad.handle_button(cancel_btn, true, false, now + std::chrono::milliseconds{200});
+        OL_CHECK(b_down.size() == 1U && b_down[0].key == HostKey::escape);
+        static_cast<void>(rt_b.handle_key(legacy_key::escape, false, false));
+        OL_CHECK(rt_b.view() == LegacyGameView::name_entry);
+    }
+
+    std::filesystem::remove_all(save_root);
+}
+
 }  // namespace
 
 int main() {
@@ -1908,6 +2193,7 @@ int main() {
     test_gamepad_exit_confirm_mode();
     const auto data_root = openlegend::test::game_data_root();
     test_runtime_system_back_flows_and_guards(data_root);
+    test_new_game_name_entry_and_attributes_flows(data_root);
     test_system_back_matches_b_on_all_screens(data_root);
     test_system_back_special_cases_and_held_b(data_root);
     test_exit_confirm_rendering_and_screenshots(data_root);
