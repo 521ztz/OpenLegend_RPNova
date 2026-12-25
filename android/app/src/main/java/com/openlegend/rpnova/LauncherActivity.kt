@@ -553,7 +553,7 @@ class LauncherActivity : Activity() {
                 onProgress = { copiedCount, totalCount, fileName, copiedBytes, estTotal ->
                     runOnUiThread {
                         if (!activeCopyBusy || isFinishing || isDestroyed) return@runOnUiThread
-                        updateCopyProgressUi(copiedCount, totalCount, fileName, copiedBytes, estTotal)
+                        updateCopyProgressUi(target, copiedCount, totalCount, fileName, copiedBytes, estTotal)
                     }
                 },
             )
@@ -593,6 +593,7 @@ class LauncherActivity : Activity() {
     }
 
     private fun updateCopyProgressUi(
+        target: StorageCandidate,
         copiedCount: Int,
         totalCount: Int,
         fileName: String,
@@ -602,7 +603,8 @@ class LauncherActivity : Activity() {
         val percent = if (totalCount > 0) (copiedCount * 100) / totalCount else 0
         copyProgressBar?.max = totalCount.coerceAtLeast(1)
         copyProgressBar?.progress = copiedCount
-        copyStatusText?.text = "正在複製遊戲檔案（$percent%）：$copiedCount / $totalCount"
+        copyStatusText?.text =
+            "${StoragePolicy.destinationCopyingLine(target)}\n正在複製遊戲檔案（$percent%）：$copiedCount / $totalCount"
         copyDetailText?.text = if (totalBytes > 0L) {
             "目前檔案：$fileName　（${formatSize(copiedBytes)} / ${formatSize(totalBytes)}）"
         } else {
@@ -724,10 +726,11 @@ class LauncherActivity : Activity() {
             }
 
             is ScreenState.ChooseNewLocation -> {
-                card.addView(makeTitle("選擇存放位置"))
+                card.addView(makeTitle("第 1 步：遊戲要安裝到哪裡？"))
                 card.addView(
                     makePanelText(
-                        "請選擇遊戲檔案、存檔、設定、記錄及金手指備份的存放位置。\n複製原版遊戲資料約需 140 MB（含安全預留空間）。",
+                        "遊戲檔案及存檔都會放在這個位置。\n" +
+                            "複製原版遊戲資料約需 140 MB（含安全預留空間）。",
                     ),
                 )
                 val listCol = LinearLayout(this).apply {
@@ -762,16 +765,11 @@ class LauncherActivity : Activity() {
             }
 
             is ScreenState.SelectSourceFolder -> {
-                card.addView(makeTitle("選擇原版遊戲資料夾"))
-                val targetDesc = if (state.target.kind == StorageKind.SD_CARD) {
-                    "記憶卡（${StorageSetup.DATA_FOLDER_NAME}/）"
-                } else {
-                    "機內儲存空間（/sdcard/${StorageSetup.DATA_FOLDER_NAME}/）"
-                }
+                card.addView(makeTitle(StoragePolicy.selectSourceFolderTitle(state.canGoBackToLocation)))
                 card.addView(
                     makePanelText(
-                        "存放位置：$targetDesc　｜　剩餘空間：${formatSize(state.target.availableBytes)}\n\n" +
-                            "請按下方按鈕開啟系統資料夾選擇器，並選擇包含 Z.COM 及 Z.DAT 的原版遊戲資料夾。\n" +
+                        "請選擇包含 Z.COM 及 Z.DAT 的資料夾。資料夾可以在機內或記憶卡，不必與安裝位置相同。\n" +
+                            "${StoragePolicy.destinationWillCopyLine(state.target)}\n\n" +
                             "系統最多會在所選資料夾內自動搜尋兩層。\n" +
                             "請勿直接選擇儲存空間根目錄或 Download 資料夾本身。",
                     ),
@@ -935,6 +933,7 @@ class LauncherActivity : Activity() {
                 copyProgressBar = progressBar
                 copyDetailText = detailLabel
                 updateCopyProgressUi(
+                    state.target,
                     state.copiedCount,
                     state.totalCount,
                     state.currentName,

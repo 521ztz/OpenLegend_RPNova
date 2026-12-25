@@ -31,6 +31,67 @@ sealed class StartupDecision {
 object StoragePolicy {
     // Extra safety margin beyond copied data size for saves, logs, cache, and backups.
     const val SPACE_SAFETY_MARGIN_BYTES: Long = 32L * 1024L * 1024L
+    const val DEFAULT_SD_CARD_LABEL = "記憶卡"
+
+    private val VOLUME_SERIAL_REGEX = Regex("^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$")
+    private val GUID_UUID_REGEX = Regex("^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")
+    private val HEX_SERIAL_REGEX = Regex("^[0-9A-Fa-f]{8,}$")
+    private val GENERIC_SD_DESCRIPTIONS = setOf(
+        "sd card",
+        "sd卡",
+        "sd 卡",
+        "記憶卡",
+        "存储卡",
+        "儲存卡",
+        "microsd",
+        "microsd card",
+        "tf card",
+        "tf卡",
+        "tf 卡",
+        "external storage",
+        "portable storage",
+        "removable storage",
+        "usb storage",
+        "unknown",
+    )
+
+    fun formatSdCardDisplayName(
+        rawDescription: String?,
+        uuid: String?,
+        directoryName: String?,
+    ): String {
+        val trimmed = rawDescription?.trim().orEmpty()
+        if (trimmed.isEmpty()) return DEFAULT_SD_CARD_LABEL
+        if (!uuid.isNullOrBlank() && trimmed.equals(uuid.trim(), ignoreCase = true)) {
+            return DEFAULT_SD_CARD_LABEL
+        }
+        if (!directoryName.isNullOrBlank() && trimmed.equals(directoryName.trim(), ignoreCase = true)) {
+            return DEFAULT_SD_CARD_LABEL
+        }
+        if (
+            VOLUME_SERIAL_REGEX.matches(trimmed) ||
+            GUID_UUID_REGEX.matches(trimmed) ||
+            HEX_SERIAL_REGEX.matches(trimmed)
+        ) {
+            return DEFAULT_SD_CARD_LABEL
+        }
+        if (trimmed.lowercase() in GENERIC_SD_DESCRIPTIONS) {
+            return DEFAULT_SD_CARD_LABEL
+        }
+        return "$DEFAULT_SD_CARD_LABEL（$trimmed）"
+    }
+
+    fun selectSourceFolderTitle(hasLocationStep: Boolean): String {
+        return if (hasLocationStep) "第 2 步：原版遊戲檔案在哪裡？" else "原版遊戲檔案在哪裡？"
+    }
+
+    fun destinationWillCopyLine(target: StorageCandidate): String {
+        return "將會複製到：${target.displayName}"
+    }
+
+    fun destinationCopyingLine(target: StorageCandidate): String {
+        return "正在複製到：${target.displayName}"
+    }
 
     fun normalizeAndroidStoragePath(path: String): String {
         var cleaned = path.trim().replace('\\', '/')

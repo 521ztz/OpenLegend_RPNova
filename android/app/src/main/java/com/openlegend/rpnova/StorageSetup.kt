@@ -13,6 +13,11 @@ import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.FileOutputStream
 
+data class MountedSdCard(
+    val root: File,
+    val displayName: String,
+)
+
 data class DocumentTreeScanResult(
     val sourceLabel: String,
     val resolvedPath: String?,
@@ -105,11 +110,11 @@ object StorageSetup {
         return GameAssetManifest.hasAllRequiredFiles(names)
     }
 
-    fun queryMountedSdCardRoots(context: Context): List<File> {
+    fun queryMountedSdCards(context: Context): List<MountedSdCard> {
         if (!supportsSdCardSelection()) {
             return emptyList()
         }
-        val roots = mutableListOf<File>()
+        val cards = mutableListOf<MountedSdCard>()
         val seenNormalized = mutableSetOf<String>()
 
         val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
@@ -125,13 +130,16 @@ object StorageSetup {
                 val candidate = File(dir, DATA_FOLDER_NAME)
                 val norm = StoragePolicy.normalizeAndroidStoragePath(candidate.absolutePath)
                 if (seenNormalized.add(norm)) {
-                    roots.add(candidate)
+                    val rawDesc = runCatching { volume.getDescription(context) }.getOrNull()
+                    val uuid = runCatching { volume.uuid }.getOrNull()
+                    val displayName = StoragePolicy.formatSdCardDisplayName(rawDesc, uuid, dir.name)
+                    cards.add(MountedSdCard(root = candidate, displayName = displayName))
                 }
             }
         }
 
         // Secondary fallback via getExternalFilesDirs(null) in case a ROM omits volume.directory.
-        if (roots.isEmpty()) {
+        if (cards.isEmpty()) {
             val externalDirs = context.getExternalFilesDirs(null)
             for (index in 1 until externalDirs.size) {
                 val extDir = externalDirs[index] ?: continue
@@ -139,13 +147,21 @@ object StorageSetup {
                 val candidate = File(volumeRoot, DATA_FOLDER_NAME)
                 val norm = StoragePolicy.normalizeAndroidStoragePath(candidate.absolutePath)
                 if (seenNormalized.add(norm)) {
-                    roots.add(candidate)
+                    cards.add(
+                        MountedSdCard(
+                            root = candidate,
+                            displayName = StoragePolicy.DEFAULT_SD_CARD_LABEL,
+                        ),
+                    )
                 }
             }
         }
 
-        return roots
+        return cards
     }
+
+    fun queryMountedSdCardRoots(context: Context): List<File> =
+        queryMountedSdCards(context).map { it.root }
 
     private fun extractVolumeRoot(externalFilesDir: File): File? {
         val marker = "/Android/data/"
@@ -209,12 +225,21 @@ object StorageSetup {
             root = sharedRoot(),
             displayName = "機內儲存空間",
         )
-        val sdRoots = queryMountedSdCardRoots(context)
-        val sdCards = sdRoots.mapIndexed { index, root ->
-            val label = if (sdRoots.size == 1) "記憶卡" else "記憶卡 ${index + 1}"
+        val mountedSdCards = queryMountedSdCards(context)
+        val nameCounts = mountedSdCards.groupingBy { it.displayName }.eachCount()
+        val nameSeen = mutableMapOf<String, Int>()
+        val sdCards = mountedSdCards.map { card ->
+            val count = nameCounts[card.displayName] ?: 1
+            val label = if (count > 1) {
+                val nextIndex = (nameSeen[card.displayName] ?: 0) + 1
+                nameSeen[card.displayName] = nextIndex
+                "${card.displayName} $nextIndex"
+            } else {
+                card.displayName
+            }
             buildStorageCandidate(
                 kind = StorageKind.SD_CARD,
-                root = root,
+                root = card.root,
                 displayName = label,
             )
         }
