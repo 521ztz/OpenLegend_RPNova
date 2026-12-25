@@ -5062,48 +5062,48 @@ void check_renderer(const std::filesystem::path& data_root) {
         }
         return false;
     };
-    const auto name_entry_layout_is_visible = [&]() {
+    const auto name_entry_layout_is_visible = [&](const bool expect_mode_prompt) {
         return name_entry_region_is_visible(3, 141, 108) &&
-            name_entry_region_is_visible(3, 161, 100) &&
-            name_entry_region_is_visible(215, 141, 320);
+            name_entry_region_is_visible(3, 161, 100) == expect_mode_prompt &&
+            !name_entry_region_is_visible(215, 141, 320);
     };
 
     ui::NewGameNameEditor initial_name{resource::DataRoot{data_root}};
     OL_CHECK(basic_renderer.render_name_entry(renderer, initial_name, framebuffer));
-    OL_CHECK(name_entry_layout_is_visible());
+    OL_CHECK(name_entry_layout_is_visible(true));
     static_cast<void>(initial_name.handle_key('R', false, false));
     static_cast<void>(initial_name.handle_key('U', false, false));
     static_cast<void>(initial_name.handle_key('P', false, false));
     OL_CHECK(basic_renderer.render_name_entry(renderer, initial_name, framebuffer));
-    OL_CHECK(name_entry_layout_is_visible());
+    OL_CHECK(name_entry_layout_is_visible(true));
     static_cast<void>(initial_name.handle_key(0x20U, false, false));
     OL_CHECK(basic_renderer.render_name_entry(renderer, initial_name, framebuffer));
-    OL_CHECK(name_entry_layout_is_visible());
+    OL_CHECK(name_entry_layout_is_visible(true));
     static_cast<void>(initial_name.handle_key(0x2CU, false, true));
     OL_CHECK(basic_renderer.render_name_entry(renderer, initial_name, framebuffer));
-    OL_CHECK(name_entry_layout_is_visible());
+    OL_CHECK(name_entry_layout_is_visible(true));
 
     ui::NewGameNameEditor no_name_candidates{resource::DataRoot{data_root}};
     static_cast<void>(no_name_candidates.handle_key('1', false, false));
     static_cast<void>(no_name_candidates.handle_key('7', false, false));
     OL_CHECK(basic_renderer.render_name_entry(renderer, no_name_candidates, framebuffer));
-    OL_CHECK(name_entry_layout_is_visible());
+    OL_CHECK(name_entry_layout_is_visible(true));
 
     ui::NewGameNameEditor alphanumeric_name{resource::DataRoot{data_root}};
     static_cast<void>(alphanumeric_name.handle_key(0x20U, true, false));
     static_cast<void>(alphanumeric_name.handle_key('A', false, false));
     OL_CHECK(basic_renderer.render_name_entry(renderer, alphanumeric_name, framebuffer));
-    OL_CHECK(name_entry_layout_is_visible());
+    OL_CHECK(name_entry_layout_is_visible(true));
     OL_CHECK(name_entry_region_is_visible(113, 141, 162));
     static_cast<void>(alphanumeric_name.handle_key(0x08U, false, false));
     OL_CHECK(basic_renderer.render_name_entry(renderer, alphanumeric_name, framebuffer));
-    OL_CHECK(name_entry_layout_is_visible());
+    OL_CHECK(name_entry_layout_is_visible(true));
 
     ui::NewGameNameEditor modern_name{
         resource::DataRoot{data_root}, input::NameInputMethod::modern};
     modern_name.handle_text_input(u8"生命");
     OL_CHECK(basic_renderer.render_name_entry(renderer, modern_name, framebuffer));
-    OL_CHECK(name_entry_layout_is_visible());
+    OL_CHECK(name_entry_layout_is_visible(false));
     OL_CHECK(name_entry_region_is_visible(113, 141, 162));
 
     ui::NewGameNameEditor accepted_name{resource::DataRoot{data_root}};
@@ -5111,7 +5111,7 @@ void check_renderer(const std::filesystem::path& data_root) {
     static_cast<void>(accepted_name.handle_key('A', false, false));
     OL_CHECK(accepted_name.handle_key(0x0DU, false, false) == ui::NameEditStatus::completed);
     OL_CHECK(basic_renderer.render_name_entry(renderer, accepted_name, framebuffer));
-    OL_CHECK(name_entry_layout_is_visible());
+    OL_CHECK(name_entry_layout_is_visible(true));
 
     const auto fill_menu_oracle_background = [&framebuffer]() {
         auto pixels = framebuffer.pixels();

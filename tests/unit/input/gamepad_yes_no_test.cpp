@@ -1428,8 +1428,8 @@ void test_name_entry_keyboard_and_swap_ab() {
         const auto confirm_btn = pad.confirm_button();
         const auto cancel_btn = pad.cancel_button();
 
-        // 1. Keyboard hidden: A always opens keyboard; B returns to title; Start confirms; X & Y noop.
-        pad.set_name_entry_state(true, false);
+        // 1. Keyboard hidden: A opens keyboard; B backspaces or cancels; Start confirms; X & Y noop.
+        pad.set_name_entry_state(true, true, false);
         OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t0).empty());
         OL_CHECK(pad.take_special_actions().empty());
         OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t0 + std::chrono::milliseconds{10}).empty());
@@ -1442,11 +1442,16 @@ void test_name_entry_keyboard_and_swap_ab() {
         OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::open_name_keyboard);
         OL_CHECK(pad.handle_button(confirm_btn, true, true, t0 + std::chrono::milliseconds{60}).empty());
         OL_CHECK(pad.take_special_actions().empty());
+        // Holding A across hidden -> visible must NOT toggle closed.
+        pad.set_name_entry_state(true, true, true);
+        OL_CHECK(pad.handle_button(confirm_btn, true, true, t0 + std::chrono::milliseconds{65}).empty());
+        OL_CHECK(pad.take_special_actions().empty());
         OL_CHECK(pad.handle_button(confirm_btn, false, false, t0 + std::chrono::milliseconds{70}).empty());
 
+        pad.set_name_entry_state(true, true, false);
         OL_CHECK(pad.handle_button(cancel_btn, true, false, t0 + std::chrono::milliseconds{80}).empty());
         sp = pad.take_special_actions();
-        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::cancel_name_entry);
+        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::backspace_or_cancel_name_entry);
         OL_CHECK(pad.handle_button(cancel_btn, true, true, t0 + std::chrono::milliseconds{100}).empty());
         OL_CHECK(pad.take_special_actions().empty());
         OL_CHECK(pad.handle_button(cancel_btn, false, false, t0 + std::chrono::milliseconds{110}).empty());
@@ -1460,11 +1465,18 @@ void test_name_entry_keyboard_and_swap_ab() {
         OL_CHECK(pad.handle_button(GamepadButton::start, false, false, t0 + std::chrono::milliseconds{1020}).empty());
         OL_CHECK(pad.take_special_actions().empty());
 
-        // 2. Keyboard visible: A, X, Y noop; B dismisses keyboard; Start confirms.
-        pad.set_name_entry_state(true, true);
+        // 2. Keyboard visible: A dismisses keyboard (toggle); X, Y noop; B backspaces or cancels; Start confirms.
+        pad.set_name_entry_state(true, true, true);
         OL_CHECK(pad.handle_button(confirm_btn, true, false, t0 + std::chrono::milliseconds{1040}).empty());
+        sp = pad.take_special_actions();
+        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::dismiss_name_keyboard);
+        // Holding A across visible -> hidden must NOT reopen immediately.
+        pad.set_name_entry_state(true, true, false);
+        OL_CHECK(pad.handle_button(confirm_btn, true, true, t0 + std::chrono::milliseconds{1045}).empty());
         OL_CHECK(pad.take_special_actions().empty());
         OL_CHECK(pad.handle_button(confirm_btn, false, false, t0 + std::chrono::milliseconds{1050}).empty());
+
+        pad.set_name_entry_state(true, true, true);
         OL_CHECK(pad.handle_button(GamepadButton::west, true, false, t0 + std::chrono::milliseconds{1060}).empty());
         OL_CHECK(pad.take_special_actions().empty());
         OL_CHECK(pad.handle_button(GamepadButton::west, false, false, t0 + std::chrono::milliseconds{1070}).empty());
@@ -1474,19 +1486,44 @@ void test_name_entry_keyboard_and_swap_ab() {
 
         OL_CHECK(pad.handle_button(cancel_btn, true, false, t0 + std::chrono::milliseconds{1100}).empty());
         sp = pad.take_special_actions();
-        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::dismiss_name_keyboard);
-        // Held B transitioning visible -> hidden must NOT also cancel_name_entry!
-        pad.set_name_entry_state(true, false);
+        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::backspace_or_cancel_name_entry);
+        // Held B transitioning visible -> hidden must NOT repeat!
+        pad.set_name_entry_state(true, true, false);
         OL_CHECK(pad.handle_button(cancel_btn, true, true, t0 + std::chrono::milliseconds{1150}).empty());
         OL_CHECK(pad.take_special_actions().empty());
         OL_CHECK(pad.handle_button(cancel_btn, false, false, t0 + std::chrono::milliseconds{1160}).empty());
 
         // Start while keyboard visible still confirms.
-        pad.set_name_entry_state(true, true);
+        pad.set_name_entry_state(true, true, true);
         OL_CHECK(pad.handle_button(GamepadButton::start, true, false, t0 + std::chrono::milliseconds{1200}).empty());
         sp = pad.take_special_actions();
         OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::confirm_name_entry);
         OL_CHECK(pad.handle_button(GamepadButton::start, false, false, t0 + std::chrono::milliseconds{1210}).empty());
+
+        // 3. Legacy name_entry mode: B also emits backspace_or_cancel_name_entry.
+        pad.set_name_entry_state(true, false, false);
+        OL_CHECK(pad.handle_button(cancel_btn, true, false, t0 + std::chrono::milliseconds{1250}).empty());
+        sp = pad.take_special_actions();
+        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::backspace_or_cancel_name_entry);
+        OL_CHECK(pad.handle_button(cancel_btn, false, false, t0 + std::chrono::milliseconds{1260}).empty());
+
+        // 4. Returning from attributes while B is held requires release before next B triggers.
+        pad.set_name_entry_state(false, false, false);
+        pad.set_attributes_roll_active(true);
+        pad.sync_prompt_mode(YesNoPromptMode::standard, t0 + std::chrono::milliseconds{1300});
+        OL_CHECK(pad.handle_button(cancel_btn, true, false, t0 + std::chrono::milliseconds{1700}).empty());
+        sp = pad.take_special_actions();
+        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::return_to_name_entry);
+        pad.set_attributes_roll_active(false);
+        pad.sync_prompt_mode(YesNoPromptMode::none, t0 + std::chrono::milliseconds{1705});
+        pad.set_name_entry_state(true, true, false);
+        OL_CHECK(pad.handle_button(cancel_btn, true, true, t0 + std::chrono::milliseconds{1710}).empty());
+        OL_CHECK(pad.take_special_actions().empty());
+        OL_CHECK(pad.handle_button(cancel_btn, false, false, t0 + std::chrono::milliseconds{1720}).empty());
+        OL_CHECK(pad.handle_button(cancel_btn, true, false, t0 + std::chrono::milliseconds{1730}).empty());
+        sp = pad.take_special_actions();
+        OL_CHECK(sp.size() == 1U && sp[0] == GamepadSpecialAction::backspace_or_cancel_name_entry);
+        OL_CHECK(pad.handle_button(cancel_btn, false, false, t0 + std::chrono::milliseconds{1740}).empty());
     }
 }
 

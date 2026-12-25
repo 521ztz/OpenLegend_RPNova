@@ -276,6 +276,137 @@ fun main() {
     assertTrue("composing_active_start_0", SystemBackImePolicy.isComposingSpanActive(0, 2))
     assertTrue("composing_active_mid", SystemBackImePolicy.isComposingSpanActive(1, 3))
 
+    // 10. Pre-IME Back interception policy.
+    val preImeDownVisible = SystemBackImePolicy.decidePreImeBackKey(
+        actionDown = true,
+        actionUp = false,
+        repeatCount = 0,
+        softKeyboardVisible = true,
+        dismissingIme = false,
+    )
+    assertEquals(
+        "pre_ime_down_visible_dismisses",
+        PreImeBackResult(PreImeBackAction.DISMISS_IME, true),
+        preImeDownVisible,
+    )
+    val preImeRepeat = SystemBackImePolicy.decidePreImeBackKey(
+        actionDown = true,
+        actionUp = false,
+        repeatCount = 1,
+        softKeyboardVisible = false,
+        dismissingIme = preImeDownVisible.nextDismissingIme,
+    )
+    assertEquals(
+        "pre_ime_repeat_noop",
+        PreImeBackResult(PreImeBackAction.CONSUME_NOOP, true),
+        preImeRepeat,
+    )
+    val preImeUpAfterHide = SystemBackImePolicy.decidePreImeBackKey(
+        actionDown = false,
+        actionUp = true,
+        repeatCount = 0,
+        softKeyboardVisible = false,
+        dismissingIme = preImeRepeat.nextDismissingIme,
+    )
+    assertEquals(
+        "pre_ime_up_consumes_and_clears",
+        PreImeBackResult(PreImeBackAction.CONSUME_NOOP, false),
+        preImeUpAfterHide,
+    )
+    val preImeFreshHidden = SystemBackImePolicy.decidePreImeBackKey(
+        actionDown = true,
+        actionUp = false,
+        repeatCount = 0,
+        softKeyboardVisible = false,
+        dismissingIme = preImeUpAfterHide.nextDismissingIme,
+    )
+    assertEquals(
+        "pre_ime_fresh_hidden_passes_through",
+        PreImeBackResult(PreImeBackAction.PASS_THROUGH, false),
+        preImeFreshHidden,
+    )
+    assertEquals(
+        "pre_ime_fallback_consumed_noop",
+        PreImeBackResult(PreImeBackAction.CONSUME_NOOP, true),
+        SystemBackImePolicy.decidePreImeBackKey(
+            actionDown = true,
+            actionUp = false,
+            repeatCount = 0,
+            softKeyboardVisible = false,
+            dismissingIme = true,
+            isFallback = true,
+        ),
+    )
+
+    // 11. SDLInputConnection.updateText() diff simulation (desync repro + guard verification).
+    data class SimulatedSdlIc(
+        var editable: String,
+        var committedText: String,
+        var gameText: String,
+    ) {
+        fun updateText() {
+            val compareLen = minOf(editable.length, committedText.length)
+            var matchLen = 0
+            while (matchLen < compareLen) {
+                val cpA = committedText.codePointAt(matchLen)
+                val cpB = editable.codePointAt(matchLen)
+                if (cpA != cpB) break
+                matchLen += Character.charCount(cpA)
+            }
+            var offset = matchLen
+            while (offset < committedText.length) {
+                val cp = committedText.codePointAt(offset)
+                if (gameText.isNotEmpty()) {
+                    val lastCpStart = gameText.offsetByCodePoints(gameText.length, -1)
+                    gameText = gameText.substring(0, lastCpStart)
+                }
+                offset += Character.charCount(cp)
+            }
+            if (matchLen < editable.length) {
+                gameText += editable.substring(matchLen)
+            }
+            committedText = editable
+        }
+    }
+
+    // 11a. Repro: committed "張" + composing "wu". Game-only delete turns game="張w" while
+    // SDL retains "張wu". When IME replaces composing "wu" with "無", updateText() emits
+    // 2 backspaces and erroneously deletes "張" -> game becomes "無".
+    val desync = SimulatedSdlIc(editable = "張wu", committedText = "張wu", gameText = "張wu")
+    desync.gameText = "張w"
+    desync.editable = "張無"
+    desync.updateText()
+    assertEquals("sdl_ic_desync_repro_loses_prefix", "無", desync.gameText)
+
+    // 11b. With composing guard (isComposingSpanActive(1, 3) == true -> B is noop), prefix survives.
+    val guarded = SimulatedSdlIc(editable = "張wu", committedText = "張wu", gameText = "張wu")
+    val bBlocked = SystemBackImePolicy.isComposingSpanActive(1, 3)
+    assertTrue("sdl_ic_composing_blocks_b", bBlocked)
+    guarded.editable = "張無"
+    guarded.updateText()
+    assertEquals("sdl_ic_guarded_commit_preserves_prefix", "張無", guarded.gameText)
+
+    // 11c. Committed text delete + explicit sync keeps further CJK/ASCII composing aligned.
+    val synced = SimulatedSdlIc(editable = "張無", committedText = "張無", gameText = "張無")
+    assertFalse("sdl_ic_not_composing", SystemBackImePolicy.isComposingSpanActive(-1, -1))
+    synced.gameText = "張"
+    synced.editable = synced.gameText
+    synced.committedText = synced.gameText
+    synced.editable = "張ji"
+    synced.updateText()
+    assertEquals("sdl_ic_after_sync_composing", "張ji", synced.gameText)
+    synced.editable = "張忌"
+    synced.updateText()
+    assertEquals("sdl_ic_after_sync_commit_cjk", "張忌", synced.gameText)
+
+    val syncedAscii = SimulatedSdlIc(editable = "ab", committedText = "ab", gameText = "ab")
+    syncedAscii.gameText = "a"
+    syncedAscii.editable = syncedAscii.gameText
+    syncedAscii.committedText = syncedAscii.gameText
+    syncedAscii.editable = "ac"
+    syncedAscii.updateText()
+    assertEquals("sdl_ic_after_sync_commit_ascii", "ac", syncedAscii.gameText)
+
     if (failures > 0) {
         System.err.println("SystemBackImePolicyTest FAILED ($failures failures)")
         kotlin.system.exitProcess(1)

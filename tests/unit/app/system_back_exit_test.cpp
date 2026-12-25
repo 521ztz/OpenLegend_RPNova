@@ -979,6 +979,7 @@ struct CoordinatorHarness {
         pad.set_save_list_active(game.save_list_active());
         pad.set_attributes_roll_active(game.awaiting_new_game_attributes());
         pad.set_name_entry_state(
+            game.name_entry_active(),
             game.name_entry_modern_active(),
             game.wants_text_input());
         pad.set_paging_active(game.gamepad_paging_active());
@@ -1925,29 +1926,42 @@ void test_name_text_input_single_call_sync_plan() {
                     for (const bool screen_shown : {false, true}) {
                         const auto p = plan_name_text_input_sync(
                             enabled, force_reopen, force_hide, text_active, screen_shown);
-                        // At most one effective show or hide per call.
+                        // At most one effective show or hide per call, never both.
                         const int effective_shows =
-                            (p.call_start_text_input && !screen_shown ? 1 : 0) +
+                            (p.call_start_text_input ? 1 : 0) +
                             (p.android_fallback_show ? 1 : 0);
                         const int effective_hides =
-                            (p.call_stop_text_input && screen_shown ? 1 : 0) +
+                            (p.call_stop_text_input ? 1 : 0) +
                             (p.android_fallback_hide ? 1 : 0);
                         OL_CHECK(effective_shows <= 1);
                         OL_CHECK(effective_hides <= 1);
                         OL_CHECK(!(effective_shows > 0 && effective_hides > 0));
-                        // Passive OS down-triangle hide (screen_shown=false, force_hide=false) must NOT trigger fallback hide.
-                        if (!enabled && !screen_shown && !force_hide) {
-                            OL_CHECK(!p.android_fallback_hide);
-                        }
-                        // Steady state when disabled & inactive emits zero calls.
-                        if (!enabled && !force_hide && !text_active && !screen_shown) {
+                        // Passive OS hide (force_hide=false) must emit ZERO hide calls even if SDL still reports active/shown.
+                        if (!enabled && !force_hide) {
                             OL_CHECK(!p.call_stop_text_input && !p.android_fallback_hide &&
-                                     !p.call_start_text_input && !p.call_android_reopen_notify);
+                                     !p.call_start_text_input && !p.call_android_reopen_notify &&
+                                     !p.android_fallback_show);
                         }
-                        // Steady state when enabled & active emits zero calls.
-                        if (enabled && !force_reopen && text_active) {
+                        // Explicit hide emits strictly 1 hide call if SDL still reports active or shown.
+                        if (!enabled && force_hide) {
+                            if (text_active) {
+                                OL_CHECK(p.call_stop_text_input && !p.android_fallback_hide);
+                            } else if (screen_shown) {
+                                OL_CHECK(!p.call_stop_text_input && p.android_fallback_hide);
+                            } else {
+                                OL_CHECK(!p.call_stop_text_input && !p.android_fallback_hide);
+                            }
+                        }
+                        // Non-forced enabled state must NEVER auto-reopen SDL text input (prevents double-flicker race).
+                        if (enabled && !force_reopen) {
                             OL_CHECK(!p.call_start_text_input && !p.call_android_reopen_notify &&
-                                     !p.call_stop_text_input && !p.android_fallback_hide);
+                                     !p.android_fallback_show && !p.call_stop_text_input &&
+                                     !p.android_fallback_hide);
+                        }
+                        // Explicit reopen emits strictly 1 show call (never both start_text_input and fallback_show).
+                        if (enabled && force_reopen) {
+                            OL_CHECK(p.call_android_reopen_notify);
+                            OL_CHECK(effective_shows == 1);
                         }
                     }
                 }
@@ -2014,8 +2028,8 @@ void test_new_game_name_entry_and_attributes_flows(
             case GamepadSpecialAction::dismiss_name_keyboard:
                 OL_CHECK(rt.dismiss_name_text_input());
                 break;
-            case GamepadSpecialAction::cancel_name_entry:
-                OL_CHECK(rt.cancel_name_entry_to_title());
+            case GamepadSpecialAction::backspace_or_cancel_name_entry:
+                static_cast<void>(rt.handle_gamepad_name_entry_b(external_ime_composing));
                 break;
             case GamepadSpecialAction::confirm_name_entry:
                 static_cast<void>(rt.confirm_name_entry(external_ime_composing));
@@ -2061,7 +2075,7 @@ void test_new_game_name_entry_and_attributes_flows(
         const auto px_empty_hidden = copy_pixels(rt);
         rt.set_gamepad_prompt_mode(true, !swap_ab);
         const auto px_empty_other_swap = copy_pixels(rt);
-        OL_CHECK(region_differs(px_empty_hidden, px_empty_other_swap, 80, 180, 240, 195));
+        OL_CHECK(region_differs(px_empty_hidden, px_empty_other_swap, 80, 170, 240, 185));
         rt.set_gamepad_prompt_mode(true, swap_ab);
 
         // X, Y, and Start with empty name do nothing.
@@ -2077,7 +2091,7 @@ void test_new_game_name_entry_and_attributes_flows(
         static_cast<void>(h.pad.handle_button(GamepadButton::start, false, false, now + std::chrono::milliseconds{50}));
         OL_CHECK(rt.view() == LegacyGameView::name_entry);
 
-        // 2. A opens keyboard; stale hidden ignored while awaiting_show; visible hides hint.
+        // 2. A toggles keyboard open -> close -> open (never confirms), including closing while composing.
         now += std::chrono::milliseconds{100};
         h.sync_state(now);
         OL_CHECK(h.pad.handle_button(confirm_btn, true, false, now).empty());
@@ -2089,30 +2103,35 @@ void test_new_game_name_entry_and_attributes_flows(
         OL_CHECK(rt.wants_text_input());
         rt.notify_name_text_input_shown();
         const auto px_visible = copy_pixels(rt);
-        OL_CHECK(region_differs(px_empty_hidden, px_visible, 80, 180, 240, 195));
+        OL_CHECK(region_differs(px_empty_hidden, px_visible, 80, 170, 240, 185));
         OL_CHECK(!region_differs(px_empty_hidden, px_visible, 113, 141, 162, 156));
 
-        // 3. While keyboard visible: B dismisses keyboard (sets single hide request) & stray SHOWN won't re-open.
+        // 3. While keyboard visible: A dismisses keyboard (even while composing), sets single hide request, keeps name.
+        rt.handle_text_editing(u8"comp");
+        OL_CHECK(rt.name_entry_has_composition());
         now += std::chrono::milliseconds{100};
         h.sync_state(now);
-        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
+        OL_CHECK(h.pad.handle_button(confirm_btn, true, false, now).empty());
         handle_special(rt, h.pad.take_special_actions());
-        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{10}));
+        static_cast<void>(h.pad.handle_button(confirm_btn, false, false, now + std::chrono::milliseconds{10}));
         OL_CHECK(!rt.wants_text_input());
+        OL_CHECK(!rt.name_entry_has_composition());
         OL_CHECK(rt.take_name_text_input_hide_request());
         OL_CHECK(!rt.take_name_text_input_hide_request());
         rt.notify_name_text_input_shown();
         OL_CHECK(!rt.wants_text_input());
+        OL_CHECK(rt.view() == LegacyGameView::name_entry);
 
-        // 4. Reopen via A, type name, verify Start blocked when composing (internal OR external),
-        //    and Start succeeds when committed (and requests hide ONCE).
+        // 4. Reopen via A, type mixed CJK+ASCII name, verify Start & B blocked while composing,
+        //    and B deletes char-by-char while keyboard stays visible!
         now += std::chrono::milliseconds{100};
         h.sync_state(now);
         OL_CHECK(h.pad.handle_button(confirm_btn, true, false, now).empty());
         handle_special(rt, h.pad.take_special_actions());
         static_cast<void>(h.pad.handle_button(confirm_btn, false, false, now + std::chrono::milliseconds{10}));
         rt.notify_name_text_input_shown();
-        rt.handle_text_input(u8"AB");
+        rt.handle_text_input(u8"張A無");
+        OL_CHECK(rt.name_input_cursor_bytes() == 5U);
         rt.handle_text_editing(u8"comp");
         OL_CHECK(rt.name_entry_has_composition());
         now += std::chrono::milliseconds{100};
@@ -2122,8 +2141,14 @@ void test_new_game_name_entry_and_attributes_flows(
         static_cast<void>(h.pad.handle_button(GamepadButton::start, false, false, now + std::chrono::milliseconds{10}));
         OL_CHECK(rt.view() == LegacyGameView::name_entry);
         OL_CHECK(!Access::name_editor(rt)->accepted());
+        // B blocked during internal composition (preserves committed text).
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now + std::chrono::milliseconds{20}).empty());
+        handle_special(rt, h.pad.take_special_actions(), false);
+        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{30}));
+        OL_CHECK(rt.name_input_cursor_bytes() == 5U);
+        OL_CHECK(rt.wants_text_input());
 
-        // Clear internal composition, test external IME composing flag blocks Start.
+        // Clear internal composition, test external IME composing flag blocks both Start and B.
         rt.handle_text_editing(u8"");
         OL_CHECK(!rt.name_entry_has_composition());
         now += std::chrono::milliseconds{100};
@@ -2131,26 +2156,103 @@ void test_new_game_name_entry_and_attributes_flows(
         handle_special(rt, h.pad.take_special_actions(), true);
         static_cast<void>(h.pad.handle_button(GamepadButton::start, false, false, now + std::chrono::milliseconds{10}));
         OL_CHECK(rt.view() == LegacyGameView::name_entry);
-        OL_CHECK(!Access::name_editor(rt)->accepted());
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now + std::chrono::milliseconds{20}).empty());
+        handle_special(rt, h.pad.take_special_actions(), true);
+        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{30}));
+        OL_CHECK(rt.name_input_cursor_bytes() == 5U);
+        OL_CHECK(rt.wants_text_input());
+
+        // While keyboard visible & not composing: B deletes full 2-byte CJK "無" (5->3), keyboard stays visible.
+        now += std::chrono::milliseconds{100};
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
+        handle_special(rt, h.pad.take_special_actions(), false);
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, true, now + std::chrono::milliseconds{10}).empty());
+        OL_CHECK(h.pad.take_special_actions().empty());
+        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
+        OL_CHECK(rt.name_input_cursor_bytes() == 3U);
+        OL_CHECK(rt.name_utf8() == u8"張A");
+        OL_CHECK(rt.wants_text_input());
+
+        // Continue typing after B delete -> "張AB" (4 bytes).
+        rt.handle_text_input(u8"B");
+        OL_CHECK(rt.name_input_cursor_bytes() == 4U);
+        OL_CHECK(rt.name_utf8() == u8"張AB");
 
         // Dismiss via system down-triangle -> name preserved -> filled hint differs between ab/ba.
         rt.notify_name_text_input_hidden(false);
         OL_CHECK(!rt.wants_text_input());
-        OL_CHECK(rt.name_input_cursor_bytes() == 2U);
+        OL_CHECK(rt.name_input_cursor_bytes() == 4U);
         const auto px_filled_ab = copy_pixels(rt);
         rt.set_gamepad_prompt_mode(true, !swap_ab);
         const auto px_filled_other = copy_pixels(rt);
-        OL_CHECK(region_differs(px_filled_ab, px_filled_other, 28, 180, 292, 195));
+        OL_CHECK(region_differs(px_filled_ab, px_filled_other, 28, 170, 292, 185));
         rt.set_gamepad_prompt_mode(true, swap_ab);
 
-        // Return to title with B (keyboard hidden) -> 0 saves written, no exit_confirm.
+        // Hardware Back while keyboard hidden returns to Title EVEN WHEN name is non-empty!
+        now += std::chrono::milliseconds{100};
+        OL_CHECK(h.press_system_back(now) == SystemBackOutcome::return_to_title);
+        OL_CHECK(rt.view() == LegacyGameView::title);
+        OL_CHECK(count_save_files() == 0U);
+
+        // Re-enter new game -> empty -> open via A -> type "AB" -> B deletes 'B', then 'A' (stays on name_entry!),
+        // then empty + B returns to title AND requests single keyboard hide!
+        Access::load_new_game_snapshot(rt);
+        OL_CHECK(!rt.wants_text_input());
+        OL_CHECK(rt.name_entry_empty());
+        now += std::chrono::milliseconds{100};
+        h.sync_state(now);
+        OL_CHECK(h.pad.handle_button(confirm_btn, true, false, now).empty());
+        handle_special(rt, h.pad.take_special_actions());
+        static_cast<void>(h.pad.handle_button(confirm_btn, false, false, now + std::chrono::milliseconds{10}));
+        rt.notify_name_text_input_shown();
+        rt.handle_text_input(u8"AB");
+        for (const auto expected : {std::size_t{1U}, std::size_t{0U}}) {
+            now += std::chrono::milliseconds{100};
+            h.sync_state(now);
+            OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
+            handle_special(rt, h.pad.take_special_actions(), false);
+            OL_CHECK(h.pad.handle_button(cancel_btn, true, true, now + std::chrono::milliseconds{10}).empty());
+            OL_CHECK(h.pad.take_special_actions().empty());
+            static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{20}));
+            OL_CHECK(rt.view() == LegacyGameView::name_entry);
+            OL_CHECK(rt.name_input_cursor_bytes() == expected);
+            OL_CHECK(rt.wants_text_input());
+        }
         now += std::chrono::milliseconds{100};
         h.sync_state(now);
         OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
-        handle_special(rt, h.pad.take_special_actions());
+        handle_special(rt, h.pad.take_special_actions(), false);
         static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{10}));
         OL_CHECK(rt.view() == LegacyGameView::title);
+        OL_CHECK(rt.take_name_text_input_hide_request());
+        OL_CHECK(!rt.wants_text_input());
         OL_CHECK(count_save_files() == 0U);
+
+        // Legacy desktop mode (via F12 toggle): B cancels Zhuyin/candidates without erasing committed name.
+        Access::load_new_game_snapshot(rt);
+        rt.handle_text_input(u8"A");
+        rt.toggle_name_input_method();
+        OL_CHECK(rt.name_input_method() == NameInputMethod::legacy);
+        static_cast<void>(rt.handle_key('R', false, false));
+        static_cast<void>(rt.handle_key('U', false, false));
+        OL_CHECK(Access::name_editor(rt)->initial() != 0);
+        OL_CHECK(rt.handle_gamepad_name_entry_b(false) == openlegend::app::NameEntryBResult::cancelled_legacy_composition);
+        OL_CHECK(Access::name_editor(rt)->initial() == 0);
+        OL_CHECK(rt.name_utf8() == u8"A");
+        // Candidate list cancellation: R + U + P + Space -> candidates non-empty.
+        static_cast<void>(rt.handle_key('R', false, false));
+        static_cast<void>(rt.handle_key('U', false, false));
+        static_cast<void>(rt.handle_key('P', false, false));
+        static_cast<void>(rt.handle_key(0x20U, false, false));
+        OL_CHECK(!Access::name_editor(rt)->candidates().empty());
+        OL_CHECK(rt.handle_gamepad_name_entry_b(false) == openlegend::app::NameEntryBResult::cancelled_legacy_composition);
+        OL_CHECK(Access::name_editor(rt)->candidates().empty());
+        OL_CHECK(rt.name_utf8() == u8"A");
+        // No composition left -> B erases 'A', next B returns to title.
+        OL_CHECK(rt.handle_gamepad_name_entry_b(false) == openlegend::app::NameEntryBResult::erased_character);
+        OL_CHECK(rt.name_entry_empty());
+        OL_CHECK(rt.handle_gamepad_name_entry_b(false) == openlegend::app::NameEntryBResult::returned_to_title);
+        OL_CHECK(rt.view() == LegacyGameView::title);
 
         // Re-enter new game -> empty, no auto-open -> open via A -> type -> confirm via Start while keyboard visible!
         Access::load_new_game_snapshot(rt);
@@ -2187,23 +2289,32 @@ void test_new_game_name_entry_and_attributes_flows(
         OL_CHECK(!Access::attribute_controller(rt)->cheat_active());
         static_cast<void>(h.pad.handle_button(GamepadButton::north, false, false, now + std::chrono::milliseconds{470}));
 
-        // Re-apply BABERUTH + partial keyboard history, then return via B -> no auto-open, name preserved.
+        // Re-apply BABERUTH + partial keyboard history, then return via B -> MUST release B before deleting!
         OL_CHECK(rt.apply_new_game_baberuth_cheat());
         for (const char ch : std::string_view{"BABERUT"}) {
             static_cast<void>(rt.handle_key(static_cast<std::uint8_t>(ch), false, false));
         }
         OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now + std::chrono::milliseconds{500}).empty());
         handle_special(rt, h.pad.take_special_actions());
-        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{520}));
         OL_CHECK(rt.view() == LegacyGameView::name_entry);
+        h.sync_state(now + std::chrono::milliseconds{505});
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, true, now + std::chrono::milliseconds{510}).empty());
+        OL_CHECK(h.pad.take_special_actions().empty());
+        OL_CHECK(rt.name_input_cursor_bytes() == 2U);
+        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{520}));
         OL_CHECK(Access::attribute_controller(rt) == nullptr);
         OL_CHECK(!Access::name_editor(rt)->accepted());
         OL_CHECK(rt.name_input_cursor_bytes() == 2U);
         OL_CHECK(!rt.wants_text_input());
         OL_CHECK(!rt.take_name_text_input_reopen_request());
 
-        // Edit name (Backspace + 'C') and re-confirm via Start (keyboard hidden) -> fresh roll, no leftover cheat.
-        static_cast<void>(rt.handle_key(legacy_key::backspace, false, false));
+        // Edit name (B deletes 'B' + 'C') and re-confirm via Start (keyboard hidden) -> fresh roll, no leftover cheat.
+        now += std::chrono::milliseconds{550};
+        h.sync_state(now);
+        OL_CHECK(h.pad.handle_button(cancel_btn, true, false, now).empty());
+        handle_special(rt, h.pad.take_special_actions(), false);
+        static_cast<void>(h.pad.handle_button(cancel_btn, false, false, now + std::chrono::milliseconds{10}));
+        OL_CHECK(rt.name_utf8() == u8"A");
         rt.handle_text_input(u8"C");
         now += std::chrono::milliseconds{600};
         h.sync_state(now);
