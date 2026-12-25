@@ -235,6 +235,47 @@ fun main() {
     assertFalse("tracker_hidden_after_pause", tracker.visible)
     assertEquals("tracker_shown_after_pause", ImeVisibilityEvent.SHOWN, tracker.onObservedVisibility(true))
 
+    // 7f. Native-initiated dismiss emits NONE and suppresses trailing true/false.
+    assertEquals("tracker_native_dismiss", ImeVisibilityEvent.NONE, tracker.onDismissRequestedByNative())
+    assertFalse("tracker_hidden_after_native_dismiss", tracker.visible)
+    assertEquals("tracker_native_suppress_true", ImeVisibilityEvent.NONE, tracker.onObservedVisibility(true))
+    assertEquals("tracker_native_clear_suppress_false", ImeVisibilityEvent.NONE, tracker.onObservedVisibility(false))
+    tracker.onReopenRequestedByNative()
+    assertEquals("tracker_native_reopen_shown", ImeVisibilityEvent.SHOWN, tracker.onObservedVisibility(true))
+
+    // 8. Android fallback BACK synthesis (e.g. from unhandled BUTTON_B) MUST be ignored as CONSUME_NOOP.
+    assertEquals(
+        "fallback_back_down_consumed_noop",
+        BackDispatchResult(BackKeyAction.CONSUME_NOOP, false),
+        SystemBackImePolicy.decideBackKey(
+            actionDown = true,
+            actionUp = false,
+            repeatCount = 0,
+            softKeyboardVisible = false,
+            dismissingIme = false,
+            isFallback = true,
+        ),
+    )
+    assertEquals(
+        "fallback_back_up_preserves_dismissing_state",
+        BackDispatchResult(BackKeyAction.CONSUME_NOOP, true),
+        SystemBackImePolicy.decideBackKey(
+            actionDown = false,
+            actionUp = true,
+            repeatCount = 0,
+            softKeyboardVisible = true,
+            dismissingIme = true,
+            isFallback = true,
+        ),
+    )
+
+    // 9. IME composing span helper.
+    assertFalse("composing_none", SystemBackImePolicy.isComposingSpanActive(-1, -1))
+    assertFalse("composing_start_only", SystemBackImePolicy.isComposingSpanActive(0, -1))
+    assertFalse("composing_empty_span", SystemBackImePolicy.isComposingSpanActive(2, 2))
+    assertTrue("composing_active_start_0", SystemBackImePolicy.isComposingSpanActive(0, 2))
+    assertTrue("composing_active_mid", SystemBackImePolicy.isComposingSpanActive(1, 3))
+
     if (failures > 0) {
         System.err.println("SystemBackImePolicyTest FAILED ($failures failures)")
         kotlin.system.exitProcess(1)

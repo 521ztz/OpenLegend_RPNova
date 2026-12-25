@@ -1397,6 +1397,8 @@ void check_game_runtime(const std::filesystem::path& data_root) {
         finish_title_confirmation(modern_intro);
         OL_CHECK(modern_intro.view() == app::LegacyGameView::name_entry);
         OL_CHECK(modern_intro.name_input_method() == input::NameInputMethod::modern);
+        OL_CHECK(!modern_intro.wants_text_input());
+        OL_CHECK(modern_intro.request_name_text_input());
         OL_CHECK(modern_intro.wants_text_input());
         modern_intro.handle_key('A', false, false);
         OL_CHECK(modern_intro.name_input_cursor_bytes() == 0U);
@@ -1410,6 +1412,7 @@ void check_game_runtime(const std::filesystem::path& data_root) {
         OL_CHECK(!modern_intro.wants_text_input());
         modern_intro.toggle_name_input_method();
         OL_CHECK(modern_intro.name_input_method() == input::NameInputMethod::modern);
+        OL_CHECK(!modern_intro.wants_text_input());
         modern_intro.handle_key(0x0DU, false, false);
         OL_CHECK(!modern_intro.wants_text_input());
     }
