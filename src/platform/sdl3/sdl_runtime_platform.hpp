@@ -92,6 +92,8 @@ public:
 
     NODISCARD bool is_ime_composing() const noexcept;
 
+    void sync_name_text_input_committed_text(std::u8string_view utf8_text) const noexcept;
+
     NODISCARD bool synchronize_name_text_input(
         bool enabled,
         std::size_t cursor_bytes,

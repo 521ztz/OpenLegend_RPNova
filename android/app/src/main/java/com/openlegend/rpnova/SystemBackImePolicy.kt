@@ -23,6 +23,17 @@ enum class ImeVisibilityEvent {
     HIDDEN,
 }
 
+enum class PreImeBackAction {
+    PASS_THROUGH,
+    DISMISS_IME,
+    CONSUME_NOOP,
+}
+
+data class PreImeBackResult(
+    val action: PreImeBackAction,
+    val nextDismissingIme: Boolean,
+)
+
 data class BackDispatchResult(
     val action: BackKeyAction,
     val nextDismissingIme: Boolean,
@@ -105,6 +116,45 @@ object SystemBackImePolicy {
 
     fun isComposingSpanActive(composingStart: Int, composingEnd: Int): Boolean {
         return composingStart >= 0 && composingEnd >= 0 && composingStart != composingEnd
+    }
+
+    fun decidePreImeBackKey(
+        actionDown: Boolean,
+        actionUp: Boolean,
+        repeatCount: Int,
+        softKeyboardVisible: Boolean,
+        dismissingIme: Boolean,
+        isFallback: Boolean = false,
+    ): PreImeBackResult {
+        if (isFallback) {
+            return PreImeBackResult(PreImeBackAction.CONSUME_NOOP, dismissingIme)
+        }
+        return when {
+            actionDown && repeatCount == 0 -> {
+                when {
+                    softKeyboardVisible -> PreImeBackResult(PreImeBackAction.DISMISS_IME, true)
+                    dismissingIme -> PreImeBackResult(PreImeBackAction.CONSUME_NOOP, true)
+                    else -> PreImeBackResult(PreImeBackAction.PASS_THROUGH, false)
+                }
+            }
+            actionDown && repeatCount > 0 -> {
+                if (dismissingIme || softKeyboardVisible) {
+                    PreImeBackResult(PreImeBackAction.CONSUME_NOOP, dismissingIme)
+                } else {
+                    PreImeBackResult(PreImeBackAction.PASS_THROUGH, false)
+                }
+            }
+            actionUp -> {
+                if (dismissingIme) {
+                    PreImeBackResult(PreImeBackAction.CONSUME_NOOP, false)
+                } else {
+                    PreImeBackResult(PreImeBackAction.PASS_THROUGH, false)
+                }
+            }
+            else -> {
+                PreImeBackResult(PreImeBackAction.CONSUME_NOOP, dismissingIme)
+            }
+        }
     }
 
     fun decideBackKey(

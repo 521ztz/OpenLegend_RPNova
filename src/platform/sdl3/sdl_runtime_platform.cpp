@@ -757,6 +757,42 @@ bool SdlRuntimePlatform::is_ime_composing() const noexcept {
 #endif
 }
 
+void SdlRuntimePlatform::sync_name_text_input_committed_text(
+    const std::u8string_view utf8_text) const noexcept {
+#if defined(__ANDROID__)
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (env != nullptr && activity != nullptr) {
+        jclass clazz = env->GetObjectClass(activity);
+        if (clazz != nullptr) {
+            jmethodID method = env->GetStaticMethodID(
+                clazz, "syncCommittedNameText", "(Ljava/lang/String;)V");
+            if (method != nullptr) {
+                std::string text;
+                text.assign(
+                    reinterpret_cast<const char*>(utf8_text.data()),
+                    utf8_text.size());
+                jstring jtext = env->NewStringUTF(text.c_str());
+                if (jtext != nullptr) {
+                    env->CallStaticVoidMethod(clazz, method, jtext);
+                    env->DeleteLocalRef(jtext);
+                }
+            }
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+            env->DeleteLocalRef(clazz);
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(activity);
+    }
+#else
+    static_cast<void>(utf8_text);
+#endif
+}
+
 bool SdlRuntimePlatform::synchronize_name_text_input(
     const bool enabled,
     const std::size_t cursor_bytes,

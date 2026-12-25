@@ -78,17 +78,20 @@ void GamepadYesNoController::set_attributes_roll_active(const bool active) noexc
 }
 
 void GamepadYesNoController::set_name_entry_state(
+    const bool active,
     const bool modern_active,
     const bool soft_keyboard_visible) noexcept {
-    if (modern_active &&
-        (!name_entry_modern_active_ ||
+    if (active &&
+        (!name_entry_active_ ||
+         name_entry_modern_active_ != modern_active ||
          name_entry_keyboard_visible_ != soft_keyboard_visible)) {
         require_release_mask_ |= held_buttons_mask_;
         start_hold_active_ = false;
         start_close_pending_ = false;
     }
-    name_entry_modern_active_ = modern_active;
-    name_entry_keyboard_visible_ = soft_keyboard_visible;
+    name_entry_active_ = active;
+    name_entry_modern_active_ = active && modern_active;
+    name_entry_keyboard_visible_ = active && modern_active && soft_keyboard_visible;
 }
 
 void GamepadYesNoController::set_cheat_menu_open(const bool open) noexcept {
@@ -337,6 +340,14 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
         if (repeat) {
             return actions;
         }
+        if (name_entry_active_ && button == cancel_button()) {
+            if (!was_held && (require_release_mask_ & bit) == 0U) {
+                require_release_mask_ |= bit;
+                special_actions_.push_back(
+                    GamepadSpecialAction::backspace_or_cancel_name_entry);
+            }
+            return actions;
+        }
         if (name_entry_modern_active_) {
             if (button == compat::GamepadButton::west ||
                 button == compat::GamepadButton::north) {
@@ -353,21 +364,12 @@ std::vector<GamepadKeyAction> GamepadYesNoController::handle_button(
                 return actions;
             }
             if (button == confirm_button()) {
-                if (!name_entry_keyboard_visible_ &&
-                    !was_held && (require_release_mask_ & bit) == 0U) {
-                    require_release_mask_ |= bit;
-                    special_actions_.push_back(
-                        GamepadSpecialAction::open_name_keyboard);
-                }
-                return actions;
-            }
-            if (button == cancel_button()) {
                 if (!was_held && (require_release_mask_ & bit) == 0U) {
                     require_release_mask_ |= bit;
                     special_actions_.push_back(
                         name_entry_keyboard_visible_
                             ? GamepadSpecialAction::dismiss_name_keyboard
-                            : GamepadSpecialAction::cancel_name_entry);
+                            : GamepadSpecialAction::open_name_keyboard);
                 }
                 return actions;
             }
@@ -586,6 +588,7 @@ std::optional<std::chrono::nanoseconds> GamepadYesNoController::time_until_hold_
 void GamepadYesNoController::reset() noexcept {
     save_list_active_ = false;
     attributes_roll_active_ = false;
+    name_entry_active_ = false;
     name_entry_modern_active_ = false;
     name_entry_keyboard_visible_ = false;
     paging_active_ = false;

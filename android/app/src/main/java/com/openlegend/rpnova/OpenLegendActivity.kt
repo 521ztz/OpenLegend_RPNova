@@ -7,15 +7,18 @@ import android.os.Bundle
 import android.os.Looper
 import android.system.Os
 import android.text.InputType
+import android.text.Selection
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import java.lang.reflect.Field
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -32,6 +35,12 @@ class OpenLegendActivity : SDLActivity() {
 
         @Volatile
         private var dummyEditIcFieldLookedUp = false
+
+        @Volatile
+        private var sdlIcCommittedTextField: Field? = null
+
+        @Volatile
+        private var sdlIcCommittedTextFieldLookedUp = false
 
         @JvmStatic
         fun notifySoftKeyboardReopenRequested(
@@ -85,6 +94,14 @@ class OpenLegendActivity : SDLActivity() {
             }
         }
 
+        @JvmStatic
+        fun syncCommittedNameText(text: String) {
+            val activity = activeInstance ?: return
+            activity.runOnUiThread {
+                activity.syncCommittedNameTextOnUiThread(text)
+            }
+        }
+
         private fun getDummyEditIcField(target: View): Field? {
             if (!dummyEditIcFieldLookedUp) {
                 dummyEditIcField = runCatching {
@@ -95,6 +112,18 @@ class OpenLegendActivity : SDLActivity() {
                 dummyEditIcFieldLookedUp = true
             }
             return dummyEditIcField
+        }
+
+        private fun getSdlIcCommittedTextField(ic: Any): Field? {
+            if (!sdlIcCommittedTextFieldLookedUp) {
+                sdlIcCommittedTextField = runCatching {
+                    ic.javaClass.getDeclaredField("mCommittedText").apply {
+                        isAccessible = true
+                    }
+                }.getOrNull()
+                sdlIcCommittedTextFieldLookedUp = true
+            }
+            return sdlIcCommittedTextField
         }
     }
 
@@ -178,7 +207,22 @@ class OpenLegendActivity : SDLActivity() {
         }
     }
 
+    private class PreImeInterceptLayout(
+        context: Context,
+        private val onPreImeKey: (KeyEvent) -> Boolean,
+    ) : FrameLayout(context) {
+        override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+            if (onPreImeKey(event)) {
+                return true
+            }
+            return super.dispatchKeyEventPreIme(event)
+        }
+    }
+
     private fun readImeComposingOnUiThread(): Boolean {
+        if (!isSoftKeyboardVisible()) {
+            return false
+        }
         val textEdit = SDLActivity.mTextEdit ?: return false
         val ic = runCatching { getDummyEditIcField(textEdit)?.get(textEdit) }.getOrNull()
         val baseIc = ic as? BaseInputConnection ?: return false
@@ -186,6 +230,82 @@ class OpenLegendActivity : SDLActivity() {
         val composingStart = BaseInputConnection.getComposingSpanStart(editable)
         val composingEnd = BaseInputConnection.getComposingSpanEnd(editable)
         return SystemBackImePolicy.isComposingSpanActive(composingStart, composingEnd)
+    }
+
+    private fun syncCommittedNameTextOnUiThread(text: String) {
+        val textEdit = SDLActivity.mTextEdit ?: return
+        val ic = runCatching { getDummyEditIcField(textEdit)?.get(textEdit) }.getOrNull()
+        val baseIc = ic as? BaseInputConnection ?: return
+        val editable = baseIc.editable ?: return
+        val composingStart = BaseInputConnection.getComposingSpanStart(editable)
+        val composingEnd = BaseInputConnection.getComposingSpanEnd(editable)
+        if (SystemBackImePolicy.isComposingSpanActive(composingStart, composingEnd)) {
+            Log.i("OpenLegend", "ime sync_committed skipped reason=composing")
+            return
+        }
+        editable.replace(0, editable.length, text)
+        BaseInputConnection.removeComposingSpans(editable)
+        Selection.setSelection(editable, text.length)
+        runCatching {
+            getSdlIcCommittedTextField(baseIc)?.set(baseIc, text)
+        }.onFailure { error ->
+            Log.w("OpenLegend", "ime sync_committed field update failed: ${error.message}")
+        }
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.updateSelection(textEdit, text.length, text.length, -1, -1)
+        Log.i("OpenLegend", "ime sync_committed len=${text.length}")
+    }
+
+    private fun handlePreImeKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_BACK) {
+            return false
+        }
+        val isFallback = (event.flags and KeyEvent.FLAG_FALLBACK) != 0
+        val decision = SystemBackImePolicy.decidePreImeBackKey(
+            actionDown = event.action == KeyEvent.ACTION_DOWN,
+            actionUp = event.action == KeyEvent.ACTION_UP,
+            repeatCount = event.repeatCount,
+            softKeyboardVisible = isSoftKeyboardVisible(),
+            dismissingIme = dismissingIme,
+            isFallback = isFallback,
+        )
+        dismissingIme = decision.nextDismissingIme
+        return when (decision.action) {
+            PreImeBackAction.DISMISS_IME -> {
+                dismissSoftKeyboard("android_back_pre_ime")
+                true
+            }
+            PreImeBackAction.CONSUME_NOOP -> true
+            PreImeBackAction.PASS_THROUGH -> false
+        }
+    }
+
+    private fun wrapSdlLayoutWithPreImeInterceptor() {
+        val sdlLayout = SDLActivity.mLayout ?: return
+        if (sdlLayout.parent is PreImeInterceptLayout) {
+            return
+        }
+        val contentRoot = findViewById<ViewGroup>(android.R.id.content) ?: return
+        val wrapper = PreImeInterceptLayout(this, ::handlePreImeKeyEvent)
+        val layoutParams = sdlLayout.layoutParams
+            ?: FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        val index = contentRoot.indexOfChild(sdlLayout)
+        if (index < 0) {
+            return
+        }
+        contentRoot.removeViewAt(index)
+        wrapper.addView(
+            sdlLayout,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        contentRoot.addView(wrapper, index, layoutParams)
+        Log.i("OpenLegend", "ime pre_ime_interceptor attached")
     }
 
     private fun onReopenSoftKeyboardRequested() {
@@ -219,9 +339,9 @@ class OpenLegendActivity : SDLActivity() {
         }
     }
 
-    private fun dismissSoftKeyboard() {
+    private fun dismissSoftKeyboard(source: String) {
         imeTracker.onDismissRequestedByBack()
-        Log.i("OpenLegend", "ime dismiss_requested source=android_back")
+        Log.i("OpenLegend", "ime dismiss_requested source=$source")
         dispatchSoftKeyboardDismissRequested()
     }
 
@@ -239,7 +359,7 @@ class OpenLegendActivity : SDLActivity() {
             dismissingIme = decision.nextDismissingIme
             return when (decision.action) {
                 BackKeyAction.DISMISS_IME -> {
-                    dismissSoftKeyboard()
+                    dismissSoftKeyboard("android_back_dispatch")
                     true
                 }
                 BackKeyAction.DISPATCH_TO_GAME -> {
@@ -256,7 +376,7 @@ class OpenLegendActivity : SDLActivity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (isSoftKeyboardVisible()) {
-            dismissSoftKeyboard()
+            dismissSoftKeyboard("android_back_pressed")
             return
         }
         dispatchSystemBack()
@@ -303,6 +423,7 @@ class OpenLegendActivity : SDLActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         super.onCreate(savedInstanceState)
+        wrapSdlLayoutWithPreImeInterceptor()
         applyImmersiveFullscreen()
         activeInstance = this
         attachImeVisibilityObserver()

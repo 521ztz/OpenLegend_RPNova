@@ -26,6 +26,14 @@ enum class NameEditStatus {
     completed,
 };
 
+enum class GamepadBackspaceResult : std::uint8_t {
+    noop,
+    blocked_modern_composition,
+    cancelled_legacy_composition,
+    erased_character,
+    empty,
+};
+
 class NewGameNameEditor {
 public:
     explicit NewGameNameEditor(
@@ -34,6 +42,9 @@ public:
 
     NODISCARD NameEditStatus handle_key(
         std::uint8_t translated_key, bool control_down, bool shift_down);
+
+    NODISCARD GamepadBackspaceResult handle_gamepad_backspace(
+        bool external_ime_composing = false) noexcept;
 
     void handle_text_input(std::u8string_view utf8_text);
 

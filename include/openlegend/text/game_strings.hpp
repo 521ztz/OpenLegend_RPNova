@@ -95,8 +95,8 @@ inline constexpr std::u8string_view modern_name_input_prompt = u8"（現代輸�
 inline constexpr std::u8string_view name_input_method_hint = u8"F12：切換輸入";
 inline constexpr std::u8string_view name_empty_hint_ab = u8"A：輸入姓名　B：返回";
 inline constexpr std::u8string_view name_empty_hint_ba = u8"B：輸入姓名　A：返回";
-inline constexpr std::u8string_view name_filled_hint_ab = u8"A：修改姓名　Start：確定　B：返回";
-inline constexpr std::u8string_view name_filled_hint_ba = u8"B：修改姓名　Start：確定　A：返回";
+inline constexpr std::u8string_view name_filled_hint_ab = u8"A：修改姓名　B：刪除　Start：確定";
+inline constexpr std::u8string_view name_filled_hint_ba = u8"B：修改姓名　A：刪除　Start：確定";
 inline constexpr std::u8string_view no_name_candidates = u8"無此字";
 inline constexpr std::u8string_view candidate_both_pages = u8"＜／＞";
 inline constexpr std::u8string_view candidate_previous_page = u8"＜";
@@ -106,9 +106,9 @@ inline constexpr std::u8string_view attribute_question =
 inline constexpr std::u8string_view attribute_question_gamepad =
     u8"   這樣的屬性滿意嗎？";
 inline constexpr std::u8string_view attribute_hint_ab =
-    u8"A／Start：接受　Y：重擲　B：返回";
+    u8"A：接受　Y：重擲　X：最高屬性　B：返回";
 inline constexpr std::u8string_view attribute_hint_ba =
-    u8"B／Start：接受　Y：重擲　A：返回";
+    u8"B：接受　Y：重擲　X：最高屬性　A：返回";
 inline constexpr std::u8string_view quit_prompt = u8"真要離開遊戲（Ｙ／Ｎ）";
 inline constexpr std::u8string_view return_to_title_question = u8"返回主選單？";
 inline constexpr std::u8string_view return_to_title_prompt = u8"返回主選單？（Ｙ／Ｎ）";

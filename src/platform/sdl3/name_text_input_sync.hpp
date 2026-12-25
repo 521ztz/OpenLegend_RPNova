@@ -12,9 +12,10 @@ struct NameTextInputSyncPlan {
     bool android_fallback_hide{};
 };
 
-// Guarantees at most one effective show call per open and one effective hide
-// call per close, and avoids posting COMMAND_TEXTEDIT_HIDE when the system
-// down-triangle has already hidden the keyboard.
+// Guarantees at most one effective show call per explicit open and one
+// effective hide call per explicit close. Passive OS/down-triangle/Android 13-14
+// Back hides (force_hide=false) emit zero hide calls, and non-forced enabled
+// frames (force_reopen=false) never auto-reopen SDL text input.
 NODISCARD constexpr NameTextInputSyncPlan plan_name_text_input_sync(
     const bool enabled,
     const bool force_reopen,
@@ -23,19 +24,24 @@ NODISCARD constexpr NameTextInputSyncPlan plan_name_text_input_sync(
     const bool screen_keyboard_shown) noexcept {
     NameTextInputSyncPlan plan{};
     if (!enabled) {
-        if (text_input_active || screen_keyboard_shown) {
+        if (!force_hide) {
+            return plan;
+        }
+        if (text_input_active) {
             plan.call_stop_text_input = true;
-        } else if (force_hide) {
+        } else if (screen_keyboard_shown) {
             plan.android_fallback_hide = true;
         }
         return plan;
     }
-    if (!text_input_active || force_reopen) {
-        plan.call_start_text_input = true;
+    if (!force_reopen) {
+        return plan;
     }
-    if (force_reopen) {
-        plan.call_android_reopen_notify = true;
-        plan.android_fallback_show = screen_keyboard_shown;
+    plan.call_android_reopen_notify = true;
+    if (!text_input_active) {
+        plan.call_start_text_input = true;
+    } else {
+        plan.android_fallback_show = true;
     }
     return plan;
 }

@@ -105,6 +105,7 @@ void LegacyInputCoordinator::sync_gamepad_prompt_state(
     gamepad_yes_no_.set_save_list_active(game_.save_list_active());
     gamepad_yes_no_.set_attributes_roll_active(game_.awaiting_new_game_attributes());
     gamepad_yes_no_.set_name_entry_state(
+        game_.name_entry_active(),
         game_.name_entry_modern_active(),
         game_.wants_text_input());
     gamepad_yes_no_.set_paging_active(game_.gamepad_paging_active());
@@ -336,14 +337,34 @@ void LegacyInputCoordinator::dispatch_gamepad_special_actions(
             break;
         case input::GamepadSpecialAction::dismiss_name_keyboard:
             diagnostics::log_info(
-                "ime request_hide source=gamepad_b dismissed=" +
+                "ime request_hide source=gamepad_a dismissed=" +
                 std::string{game_.dismiss_name_text_input() ? "true" : "false"});
             break;
-        case input::GamepadSpecialAction::cancel_name_entry:
+        case input::GamepadSpecialAction::backspace_or_cancel_name_entry: {
+            const bool ime_composing =
+                game_.wants_text_input() && platform != nullptr && platform->is_ime_composing();
+            const auto result = game_.handle_gamepad_name_entry_b(ime_composing);
+            if (result == app::NameEntryBResult::erased_character &&
+                game_.wants_text_input() && platform != nullptr) {
+                platform->sync_name_text_input_committed_text(game_.name_utf8());
+            }
+            const std::string_view outcome = [&]() {
+                switch (result) {
+                case app::NameEntryBResult::blocked_composing: return "blocked_composing";
+                case app::NameEntryBResult::cancelled_legacy_composition:
+                    return "cancelled_legacy_composition";
+                case app::NameEntryBResult::erased_character: return "erased_character";
+                case app::NameEntryBResult::returned_to_title: return "returned_to_title";
+                case app::NameEntryBResult::noop: return "noop";
+                }
+                return "noop";
+            }();
             diagnostics::log_info(
-                "name_entry cancel_to_title source=gamepad_b cancelled=" +
-                std::string{game_.cancel_name_entry_to_title() ? "true" : "false"});
+                "name_entry gamepad_b outcome=" + std::string{outcome} +
+                " ime_composing=" + std::string{ime_composing ? "true" : "false"} +
+                " name_bytes=" + std::to_string(game_.name_input_cursor_bytes()));
             break;
+        }
         case input::GamepadSpecialAction::confirm_name_entry: {
             const bool ime_composing = platform != nullptr && platform->is_ime_composing();
             const bool accepted = game_.confirm_name_entry(ime_composing);
@@ -416,7 +437,6 @@ void LegacyInputCoordinator::process_host_events(
     input::KeyRepeatController& key_repeat,
     const std::uint32_t frame_tick,
     bool& running) {
-    synchronize_name_text_input(platform);
     compat::HostEvent event{};
     while (platform.poll_event(event)) {
         const auto input_now = std::chrono::steady_clock::now();

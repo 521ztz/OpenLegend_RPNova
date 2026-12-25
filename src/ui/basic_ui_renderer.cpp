@@ -169,24 +169,19 @@ bool BasicUiRenderer::render_name_entry(
         ? kModernNameInputPrompt
         : (editor.mode() == NameInputMode::zhuyin ? kZhuyinPrompt : kAlnumPrompt);
     if (!draw_text_utf8(framebuffer, 3, 141, kNamePrompt) ||
-        !draw_text_utf8(
-            framebuffer,
-            3,
-            161,
-            input_prompt,
-            has_candidates ? text_colors::candidate : text_colors::new_game_prompt_inactive) ||
+        (!modern_input &&
+         !draw_text_utf8(
+             framebuffer,
+             3,
+             161,
+             input_prompt,
+             has_candidates ? text_colors::candidate : text_colors::new_game_prompt_inactive)) ||
         !draw_text_big5(
             framebuffer,
             113,
             141,
             text::Big5TextView{editor.display_name()},
-            text_colors::name_value) ||
-        !draw_text_utf8(
-            framebuffer,
-            215,
-            141,
-            kNameInputMethodHint,
-            text_colors::new_game_prompt_inactive)) {
+            text_colors::name_value)) {
         return false;
     }
     if (!editor.accepted() && editor.name().size() < model::kNewGameNameMaximumBytes &&
@@ -268,14 +263,14 @@ bool BasicUiRenderer::render_name_entry(
             return draw_text_utf8(
                 framebuffer,
                 80,
-                180,
+                170,
                 swapped ? kNameEmptyHintBa : kNameEmptyHintAb,
                 text_colors::candidate);
         }
         return draw_text_utf8(
             framebuffer,
             28,
-            180,
+            170,
             swapped ? kNameFilledHintBa : kNameFilledHintAb,
             text_colors::candidate);
     }
@@ -368,7 +363,7 @@ bool BasicUiRenderer::render_attributes(
                 : kAttributeHintAb;
         return draw_text_utf8(
             framebuffer,
-            32,
+            8,
             178,
             hint,
             text_colors::attribute_question);

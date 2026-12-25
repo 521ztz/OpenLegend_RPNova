@@ -120,6 +120,14 @@ enum class LegacyKeyStateReset : std::uint8_t {
     confirmation_group,
 };
 
+enum class NameEntryBResult : std::uint8_t {
+    noop,
+    blocked_composing,
+    cancelled_legacy_composition,
+    erased_character,
+    returned_to_title,
+};
+
 enum class LegacyGameView {
     title,
     name_entry,
@@ -266,11 +274,18 @@ public:
 
     NODISCARD bool wants_text_input() const noexcept;
 
+    NODISCARD bool name_entry_active() const noexcept;
+
     NODISCARD bool name_entry_modern_active() const noexcept;
 
     NODISCARD bool name_entry_empty() const noexcept;
 
+    NODISCARD std::u8string name_utf8() const;
+
     NODISCARD bool name_entry_has_composition() const noexcept;
+
+    NODISCARD NameEntryBResult handle_gamepad_name_entry_b(
+        bool external_ime_composing = false);
 
     NODISCARD bool name_text_input_hidden() const noexcept;
 

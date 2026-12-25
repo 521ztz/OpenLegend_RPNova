@@ -3379,20 +3379,54 @@ bool LegacyGameRuntime::wants_text_input() const noexcept {
         name_text_input_requested_;
 }
 
-bool LegacyGameRuntime::name_entry_modern_active() const noexcept {
+bool LegacyGameRuntime::name_entry_active() const noexcept {
     return view_ == LegacyGameView::name_entry && name_editor_.has_value() &&
-        name_editor_->input_method() == input::NameInputMethod::modern &&
-        !name_editor_->accepted() &&
+        name_editor_->valid() && !name_editor_->accepted() &&
         !translated_key_input_blocked();
+}
+
+bool LegacyGameRuntime::name_entry_modern_active() const noexcept {
+    return name_entry_active() &&
+        name_editor_->input_method() == input::NameInputMethod::modern;
 }
 
 bool LegacyGameRuntime::name_entry_empty() const noexcept {
     return !name_editor_.has_value() || name_editor_->name().empty();
 }
 
+std::u8string LegacyGameRuntime::name_utf8() const {
+    if (!name_editor_.has_value() || name_editor_->name().empty()) {
+        return {};
+    }
+    const auto decoded = text::decode_big5(text::Big5TextView{name_editor_->name()});
+    return decoded.has_value() ? *decoded : std::u8string{};
+}
+
 bool LegacyGameRuntime::name_entry_has_composition() const noexcept {
     return view_ == LegacyGameView::name_entry && name_editor_.has_value() &&
         name_editor_->has_modern_composition();
+}
+
+NameEntryBResult LegacyGameRuntime::handle_gamepad_name_entry_b(
+    const bool external_ime_composing) {
+    if (!name_entry_active()) {
+        return NameEntryBResult::noop;
+    }
+    switch (name_editor_->handle_gamepad_backspace(external_ime_composing)) {
+    case ui::GamepadBackspaceResult::blocked_modern_composition:
+        return NameEntryBResult::blocked_composing;
+    case ui::GamepadBackspaceResult::cancelled_legacy_composition:
+        return NameEntryBResult::cancelled_legacy_composition;
+    case ui::GamepadBackspaceResult::erased_character:
+        return NameEntryBResult::erased_character;
+    case ui::GamepadBackspaceResult::empty:
+        return cancel_name_entry_to_title()
+            ? NameEntryBResult::returned_to_title
+            : NameEntryBResult::noop;
+    case ui::GamepadBackspaceResult::noop:
+        return NameEntryBResult::noop;
+    }
+    return NameEntryBResult::noop;
 }
 
 bool LegacyGameRuntime::name_text_input_hidden() const noexcept {
@@ -3476,7 +3510,11 @@ bool LegacyGameRuntime::cancel_name_entry_to_title() {
     if (view_ != LegacyGameView::name_entry || translated_key_input_blocked()) {
         return false;
     }
+    const bool should_hide_keyboard = name_text_input_requested_;
     return_to_title();
+    if (should_hide_keyboard) {
+        name_text_input_hide_pending_ = true;
+    }
     return true;
 }
 

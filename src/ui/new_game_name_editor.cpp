@@ -160,6 +160,32 @@ NameEditStatus NewGameNameEditor::handle_key(
     return NameEditStatus::editing;
 }
 
+GamepadBackspaceResult NewGameNameEditor::handle_gamepad_backspace(
+    const bool external_ime_composing) noexcept {
+    if (!valid() || accepted_) {
+        return GamepadBackspaceResult::noop;
+    }
+    if (input_method_ == input::NameInputMethod::modern) {
+        if (modern_composition_active_ || external_ime_composing) {
+            return GamepadBackspaceResult::blocked_modern_composition;
+        }
+        if (name_.empty()) {
+            return GamepadBackspaceResult::empty;
+        }
+        erase_last(false);
+        return GamepadBackspaceResult::erased_character;
+    }
+    if (no_candidates_ || !candidates_.empty() || has_composition()) {
+        clear_composition();
+        return GamepadBackspaceResult::cancelled_legacy_composition;
+    }
+    if (name_.empty()) {
+        return GamepadBackspaceResult::empty;
+    }
+    erase_last(false);
+    return GamepadBackspaceResult::erased_character;
+}
+
 void NewGameNameEditor::handle_text_input(const std::u8string_view utf8_text) {
     if (!valid() || accepted_ || input_method_ != input::NameInputMethod::modern) {
         return;
