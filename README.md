@@ -8,16 +8,16 @@
 > - 本項目負責 Android 移植、手掣操作，以及下文列出的新增功能。
 > - 本項目不是上游的官方版本。使用本移植版遇到的問題，請不要向上游回報。
 
-倉庫不包含原版遊戲資料，也不提供 APK（Android 安裝檔）。
+倉庫不包含原版遊戲資料，也不發布 APK（Android 安裝檔）或建立 GitHub Release。如需遊玩，請參閱下方的**[自行編譯及安裝教學](#自行編譯及安裝教學)**（[按鍵表](#按鍵表)）。
 
 ## 目前狀態
 
 | 項目 | 內容 |
 |---|---|
-| 最新驗收版本 | `AB86413 2026-12-25 20:49` |
+| 最新驗收版本 | `1.0.0 4631F5B 2026-12-25 23:28`（標籤：`v1.0.0`） |
 | 驗收日期及裝置 | 2026-12-25，Retroid Pocket Nova 實機 |
-| 自動測試 | Mac 上 179 項全部通過 |
-| App 版本號 | `0.1.0-p1`（測試版） |
+| 自動測試 | Mac 上 179 項全部通過；Android 單元測試（`SetupFlowTest`、`SystemBackImePolicyTest`）全部通過 |
+| App 版本號 | `1.0.0`（正式版） |
 
 **已完成並驗收**
 
@@ -29,12 +29,14 @@
 - 場景傳送：在場景內也可使用世界地圖傳送
 - L2 加速：按住 L2 加快大地圖、場景及戰鬥動作與動畫速度（設定頁可選 2／3／4 倍，預設 3 倍）
 - 返回鍵與 B 鍵統一、開新遊戲的手掣操作
+- 第五階段（`1.0.0` 正式版）：自訂圖示、首次啟動權限自動返回、機內／記憶卡安裝選擇、記憶卡拔出提示與插回重試（已實測通過）、原版檔案檢查與安全複製、正式簽署設定
 
 **計劃中，尚未實作**（按次序）
 
-1. 第五階段：正式版 APK、圖示及版本號
-
-場景內存檔已推後，日後再考慮。
+1. `1.1.0`：自動配合不同螢幕的解像度
+2. `1.2.0`：自訂按鍵
+3. `1.3.0`：螢幕虛擬按鍵
+4. 未排期：觸控直接點選單、點地行路；場景內存檔
 
 ## 特色畫面
 
@@ -45,16 +47,203 @@
 | ![讀取存檔列表頂部顯示自動存檔](docs/images/autosave-list.png)<br>**自動存檔：** 原版及上游沒有自動存檔；本移植版在大地圖關鍵時機自動儲存，固定顯示於讀取列表最頂。 | ![遊戲內設定頁顯示畫面大小、手掣選項及 L2 加速倍率](docs/images/settings.png)<br>**設定頁：** 上游須修改設定檔後重啟；本移植版可在遊戲內即時切換畫面大小、調整手掣選項及設定 L2 加速倍率。 |
 | ![開新遊戲屬性頁顯示手掣按鍵提示](docs/images/new-game-attributes.png)<br>**開新遊戲：** 可全程用手掣操作，並可按 X 直接套用原版密技的最高屬性。 | |
 
-註：以上截圖由遊戲的繪圖程式在 Mac 測試時按 Nova 畫面大小產生，使用測試資料，不是實機拍攝；遊戲畫面及美術的權利屬原權利人所有。
+註：本頁共有 8 張截圖。本節 7 張由遊戲的繪圖程式在 Mac 測試時按 Nova 畫面大小產生（使用測試資料，不是實機拍攝）；下方教學第五步的首次啟動截圖為 Nova 實機拍攝。遊戲畫面及美術的權利屬原權利人所有。
+
+## 自行編譯及安裝教學
+
+本教學專為沒有開發經驗的 Android 掌機用戶編寫。跟隨以下步驟完成後，即可在自己的掌機安裝並遊玩 `OpenLegend`。
+
+### 開始前須知
+
+- 本項目**只提供源代碼**，沒有現成 APK 下載。你需要在電腦上自行編譯出 APK，再安裝到掌機。
+- **電腦需求：** 可安裝 Android Studio 的電腦。本教學只在 **Mac（Apple 晶片）**實測；Windows 及 Linux 的步驟未實測。
+- **掌機需求：** Android 8.0（API 26）或以上、64 位元 ARM 處理器（`arm64-v8a`）。只在 **Retroid Pocket Nova（Android 13）**實測；其他掌機的按鍵、畫面比例及效能均未測試。
+- **遊戲檔案：** 你必須自備**自行合法取得**的《金庸群俠傳》DOS 版完整檔案。本項目不提供或暗示任何取得途徑。
+
+### 第一步：準備電腦
+
+1. **安裝 Git**
+   前往 [Git 官方下載頁](https://git-scm.com/downloads)，按你的系統下載並安裝（可使用預設選項）。
+   完成後打開終端機（Mac：Terminal；Windows：PowerShell），輸入 `git --version`，見到類似 `git version 2.x.x` 即代表成功。
+2. **安裝 Android Studio**
+   前往 [Android Studio 官方網站](https://developer.android.com/studio) 下載並安裝，首次開啟按精靈完成基本設定。
+   完成後你會見到 Android Studio 的歡迎畫面（Welcome to Android Studio）。
+3. **安裝指定版本的 Android 編譯元件**
+   在歡迎畫面打開 `More Actions → SDK Manager`（或進入專案後打開 `Settings / Preferences → Languages & Frameworks → Android SDK`）：
+   - 在 `SDK Platforms` 分頁，勾選 **Android SDK Platform 35**（Android 15）。
+   - 切換到 `SDK Tools` 分頁，**勾選右下角的 `Show Package Details`**，逐項勾選以下版本：
+     - `Android SDK Build-Tools` → **`35.0.1`**
+     - `NDK (Side by side)` → **`30.0.16248370`**
+     - `CMake` → **`3.31.6`**
+     - `Android SDK Platform-Tools`（提供 `adb` 工具）
+   - 按 `Apply` 並等候下載安裝完成，見到 `Done` 後按 `Finish`。
+   > 註：Android 官方已將命令列工具 `sdkmanager` 列為停用，建議直接透過 Android Studio 的 SDK Manager 安裝。Android Studio 介面名稱依官方文件整理，未在圖形介面逐項點擊核對。
+4. **安裝 JDK 17**
+   前往 [Eclipse Temurin（Adoptium）官方網站](https://adoptium.net/) 下載並安裝 **JDK 17（LTS）**。
+   - 若使用 Android Studio 編譯：在 `Settings / Preferences → Build, Execution, Deployment → Build Tools → Gradle`，把 **`Gradle JDK`** 設為剛安裝的 JDK 17。
+   - 完成後，在終端機輸入 `java -version`（或核對 JDK 17 安裝路徑）可確認版本為 `17.x`。
+
+### 第二步：下載源代碼
+
+建議先建立一個**不含中文及空格**的資料夾（例如 Mac 的 `~/Games/`，Windows 的 `C:\Games\`），以免部分 Android 編譯工具出錯。
+
+打開終端機，切換到該資料夾後執行：
+
+```bash
+git clone -b port/rp-nova https://github.com/521ztz/OpenLegend_RPNova.git
+cd OpenLegend_RPNova
+```
+
+> **請勿使用 GitHub 網頁的「Download ZIP」。** 標題畫面及設定頁顯示的版本號會從 Git 紀錄自動讀取，下載 ZIP 沒有 Git 紀錄，將無法正確顯示版本資訊。
+
+完成後，資料夾內會出現 `android/`、`src/`、`include/`、`docs/` 等子資料夾及 `README.md`。
+
+### 第三步：編譯 APK
+
+首次編譯需要連接網絡，自動下載 Gradle 及第三方元件（SDL3、toml++、Zstandard、libADLMIDI），視網速可能需要數分鐘。
+
+本步驟產出的是**測試版（Debug）APK**，不需要自行建立簽署檔即可編譯。
+
+#### 做法甲：用 Android Studio（圖形介面）
+
+1. 打開 Android Studio，選擇 `Open`，選取倉庫內的 **`android/` 資料夾**（不是外層的 `OpenLegend_RPNova` 根目錄）。
+2. 等候 Gradle 同步完成。**若彈出提示詢問是否升級 Gradle（`8.10.2`）或 Android Gradle Plugin（`8.7.3`），請選擇不要升級。**
+3. 確認 `Gradle JDK` 已設為 JDK 17 後，按上方選單 `Build → Build Bundle(s) / APK(s) → Build APK(s)`。
+4. 完成後右下角會出現提示，點擊 `locate` 即可打開 APK 所在資料夾。
+
+> 註：做法甲的選單名稱依 Android Studio 官方慣例整理，未能親自於 Android Studio 圖形介面核對。
+
+#### 做法乙：用命令行
+
+先設定 JDK 17 及 Android SDK 位置（以下為常見預設路徑，請按實際安裝位置調整）：
+
+- **Mac**（已實測）：
+  ```bash
+  export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+  export ANDROID_HOME="$HOME/Library/Android/sdk"
+  ./android/gradlew -p ./android assembleDebug
+  ```
+  （若以安裝程式安裝 Temurin JDK 17，`JAVA_HOME` 通常為 `/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home`。）
+- **Linux**（步驟未實測）：
+  ```bash
+  export JAVA_HOME="/usr/lib/jvm/java-17-openjdk-amd64"
+  export ANDROID_HOME="$HOME/Android/Sdk"
+  ./android/gradlew -p ./android assembleDebug
+  ```
+- **Windows（PowerShell）**（步驟未實測）：
+  ```powershell
+  $env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-17.x.x-hotspot"
+  $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+  android\gradlew.bat -p android assembleDebug
+  ```
+
+成功時，終端機最後會顯示 **`BUILD SUCCESSFUL`**。APK 的實際輸出位置是：
+
+```text
+android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+### 第四步：安裝到掌機
+
+#### 做法甲：不用命令（檔案管理程式）
+
+1. 用 USB 線或記憶卡把 `app-debug.apk` 複製到掌機。
+2. 在掌機上打開檔案管理程式，點選 `app-debug.apk`。
+3. 系統若提示不允許安裝未知應用程式，按提示前往設定，暫時開啟該檔案管理程式的「安裝未知來源應用程式」權限，再返回完成安裝。
+4. 出現「已安裝應用程式」後，可返回系統設定關閉該權限。
+
+#### 做法乙：用 `adb install -r`
+
+1. 在掌機打開 `設定 → 關於掌機（或關於平板電腦）`，連續點擊「版本號」7 次開啟「開發人員選項」。
+2. 進入 `設定 → 系統 → 開發人員選項`，開啟 **USB 偵錯**。
+3. 用 USB 線連接電腦與掌機；掌機彈出「是否允許 USB 偵錯？」時，勾選並按允許。
+4. 在倉庫目錄執行（`adb` 位於 Android SDK 的 `platform-tools/` 內）：
+   ```bash
+   adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+   ```
+   （Windows 可將斜線改為 `\`。）
+5. 終端機顯示 `Performing Streamed Install` 及 **`Success`**，掌機應用程式清單會出現紅底金字的 **OpenLegend** 圖示。完成後可關閉 USB 偵錯。
+
+### 第五步：放入原版檔案及首次啟動
+
+1. 用 USB 線或讀卡器，把**自行合法取得**的《金庸群俠傳》DOS 版完整遊戲資料夾複製到掌機的機內儲存空間或記憶卡。
+   - 請放在一個**獨立的子資料夾**內（例如 `Games/JinYong/` 或 `Download/JinYong/`）。
+   - **不要**直接放在儲存空間根目錄或 `Download` 資料夾本身。
+2. 打開 **OpenLegend**，首次啟動會依序引導完成：
+   1. **授權：** Android 11 或以上會提示開啟「所有檔案存取權」。點擊「前往授權」在系統頁面開啟後，App 會**自動返回**並進入下一步（若系統擋住自動返回，按返回鍵回來即可繼續）。未開啟便返回時會停在授權頁並說明原因。Android 8 至 10 則使用一般儲存空間權限，並只提供機內儲存空間。
+   2. **選擇安裝位置（有插記憶卡時顯示）：** 選擇把遊戲資料、存檔、設定、記錄及金手指備份放在「機內儲存空間」（`/sdcard/OpenLegend/`）或「記憶卡」（顯示系統提供的記憶卡名稱，如查不到或只有編號則只顯示「記憶卡」）。沒有插卡時會略過此步，直接使用機內。
+   3. **選擇原版遊戲資料夾：** 使用系統資料夾選擇器，選取包含 `Z.COM` 及 `Z.DAT` 的資料夾。程式最多會在所選資料夾之下再找兩層。
+   4. **檢查及安全複製：** 檢查齊備後先複製到同層暫存資料夾，核對檔案數量及大小後才切換成正式的 `data/`；中途退出或斷電可於下次重做，不會把未完成資料當成完整。
+   5. **自動進入遊戲：** 複製完成後自動啟動遊戲並顯示標題畫面。
+
+> **重要：「安裝位置」與「來源資料夾」是兩回事。** 例如你可以選擇把遊戲安裝在記憶卡，同時從機內儲存空間選取原版資料夾；反過來亦可。
+
+| ![首次啟動第 1 步選擇安裝位置實機截圖](docs/images/first-run-location.png) |
+|---|
+| 原版及上游沒有這項功能；首次啟動可選安裝到機內或記憶卡，並會自動檢查及複製原版檔案。 |
+
+（上圖為 **Retroid Pocket Nova 實機拍攝**；圖中資料夾名稱 `OpenLegend-SetupTest/` 為驗收時的獨立測試版，正式版與你自行編譯的版本皆為 `OpenLegend/`。）
+
+**檔案檢查規則：**
+
+- **必要檔案：** **447 個**（約 96.6 MB）。缺少任何一個時不會開始複製，並會列出缺少的檔名讓你重新選擇。
+- **選用檔案：** **101 個**（約 1.0 MB，包括背景音樂與音效）。只缺少選用檔案時會說明影響，你可選擇繼續複製或返回重選。
+- **合共：** 最多 **548 個檔案**（約 97.6 MB；含 32 MB 安全預留空間，建議預留約 **140 MB** 以上）。
+- 檔名比對不分大小寫；DOS 執行檔、驅動、說明檔及舊存檔（如 `R1.GRP`、`S1.GRP`、`D1.GRP`）會自動略過。
+- 原版來源資料夾**只讀不改**；已有的存檔及設定在任何情況下都不會被覆蓋。
+
+**其他啟動情況：**
+
+- 已有完整資料的位置會直接進入遊戲（無記錄且機內與記憶卡兩處都有完整資料時，會讓你選擇並顯示各自最近的存檔時間）。
+- 已記住使用記憶卡但拔除了記憶卡時，會提示「找不到記憶卡，請插入後重試」，提供「重試」及「改用機內儲存空間」，**不會**自動轉用機內或建立空白存檔。機內與記憶卡的存檔完全分開保存，改用機內前會要求確認。
+- 成功進入遊戲並確認能讀寫存檔後，你可以自行決定是否刪除掌機上的原版**來源副本**以節省空間，但請務必在電腦或其他地方保留你的原始備份。
+
+### 第六步：開始遊玩
+
+首次遊玩常用按鍵（完整說明見[按鍵表](#按鍵表)）：
+
+- **左搖桿／十字鍵：** 移動人物或選單游標。
+- **A：** 確認、對話、調查；**B：** 取消／返回上一層。
+- **Start 短按：** 開啟或關閉遊戲主選單；**Start 長按 0.6 秒：** 開啟設定頁（可即時調整畫面大小、A／B 對調、十字鍵模式、撞牆滑行及 L2 加速倍率）。
+- **Select 長按 0.6 秒：** 開啟金手指。
+- **Y：** 開關世界地圖（大地圖與場景內均可傳送）。
+- **輸入中文姓名：** 需要安裝支援**繁體中文**的輸入法（上游轉為 Big5 編碼，最多 3 個中文字）。在姓名頁按 A 開關鍵盤、Start 確定。
+
+### 日後更新
+
+1. **先備份 `save/` 資料夾**（位於 `/sdcard/OpenLegend/save/` 或記憶卡的 `OpenLegend/save/`）。
+2. 在電腦的倉庫資料夾執行 `git pull` 取得最新源代碼。
+3. 照第三步重新編譯，再照第四步**直接覆蓋安裝**，不要先解除安裝，也不要清除 App 資料。
+4. 開啟遊戲，核對標題畫面右下角的版本號，再讀取存檔。
+
+> **關於簽署與覆蓋安裝：** Android 規定覆蓋安裝必須使用**相同的簽署**。測試版（Debug）的簽署由每部電腦各自產生，如果你換了另一部電腦編譯，安裝時可能會失敗。此時須先備份存檔，再解除安裝舊 App 後重新安裝：
+> - 位於機內 `/sdcard/OpenLegend/` 或記憶卡 `OpenLegend/` 內的存檔，解除安裝後會**保留**。
+> - 舊版若把資料放在「App 專用空間」（`Android/data/com.openlegend.rpnova/`），解除安裝會**一併刪除**，務必先備份。
+
+**進階用戶（自訂正式簽署檔）：** 本項目預設在倉庫外上一層的 `../signing/` 讀取 `signing.properties`（內含 `storeFile`、`keyAlias`、`storePassword`、`keyPassword` 四項設定）。只要在該處自行建立 keystore 與設定檔，即可用 `./android/gradlew -p ./android assembleRelease` 編譯固定簽署的正式版。沒有此資料夾時，測試版仍可照常編譯。請妥善備份自己的簽署檔，**絕對不要上載、提交或分享給他人**。
+
+### 常見問題
+
+| 情況 | 原因 | 解決方法 |
+|---|---|---|
+| 找不到 SDK、NDK 或 CMake | 未安裝指定版本，或未設定 `ANDROID_HOME` | 打開 Android Studio 的 SDK Manager，勾選 `Show Package Details`，確認已安裝 Platform `35`、Build-Tools `35.0.1`、NDK `30.0.16248370`、CMake `3.31.6` 及 Platform-Tools；命令行編譯時設定正確的 `ANDROID_HOME`。 |
+| JDK 版本不符 | 使用了非 JDK 17（例如 JDK 8、11 或 21） | 安裝 JDK 17；Android Studio 內將 `Gradle JDK` 設為 17；命令行設定 `JAVA_HOME` 指向 JDK 17。 |
+| 編譯時下載元件失敗 | 首次編譯沒有網絡，或防火牆／連線中斷 | 確認電腦能正常連線至 GitHub、Google Maven 及 Maven Central 後再重試。 |
+| `adb` 找不到裝置或顯示 `unauthorized` | USB 線只支援充電、未開 USB 偵錯，或未在掌機按允許 | 改用可傳資料的 USB 線，開啟開發人員選項與 USB 偵錯，重新插線並在掌機彈出的視窗按允許。 |
+| 因簽署不同而安裝失敗（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`） | 新舊 APK 的簽署不同（例如換了電腦編譯測試版，或由測試版換成正式版） | **先備份 `save/`（尤其舊版 App 專用空間）**，解除安裝舊版 App 後再安裝新版。 |
+| 提示缺少原版檔案 | 資料夾不完整，或直接選到了儲存空間根目錄／`Download` 本身 | 按畫面上列出的缺少檔名補齊原版檔案；確認所選資料夾或其下最多兩層內包含 `Z.COM` 及 `Z.DAT`。 |
+| 提示找不到記憶卡 | 先前選擇安裝在記憶卡，但現時記憶卡未插入或未掛載 | 插回原本的記憶卡後按「重試」；如確定不再使用記憶卡，才按「改用機內儲存空間」（兩邊存檔分開保存）。 |
+| 沒有音樂或音效 | 複製時略過了缺少的選用音訊檔（`GAME01–24.XMI`、`ATK00–23.WAV`、`E00–52.WAV`），或系統靜音 | 檢查掌機媒體音量；如原版資料夾補齊了音訊檔，可在該位置檢查並重新放入完整原版檔案（不會覆蓋存檔）。 |
+| 畫面上下有黑邊 | 畫面大小選了 `16:9 闊螢幕`（640×360），在 4:3 螢幕上會上下留黑邊；部分 16:9 裝置顯示 4:3 畫面時則左右留黑邊 | 在遊戲內長按 Start 0.6 秒打開設定頁，於 4:3 螢幕（如 Nova）改選「大畫面」（426×320）或「廣視野」（640×480）。 |
 
 ## 新增功能
 
 ### Android 移植
 
 - 全螢幕橫向顯示，支援內置手掣。
-- 首次啟動有引導頁，協助授予權限或複製遊戲檔案。
+- 首次啟動引導頁支援授權後自動返回、選擇機內或記憶卡安裝位置、檢查並安全複製原版檔案，以及拔除記憶卡保護提示。
 - 按 Home 退回桌面時暫停音樂，返回後繼續。
-- 標題畫面右下角及設定頁顯示版本號，方便確認安裝了哪一版。
+- 標題畫面右下角及設定頁顯示版本號（`1.0.0 提交編號 日期時間`），方便確認安裝了哪一版。
 
 ### 移動操作
 
@@ -165,35 +354,16 @@ A／B 的作用及提示跟隨對調設定，實體返回鍵不受影響（這�
 
 設定頁可對調 A／B 的功能，畫面提示會同步更改。
 
-## 安裝及使用
+## 資料夾結構
 
-### 系統需求
+安裝位置可在首次啟動時選擇：
 
-- Android 8.0（API 26）或以上，64 位元 ARM 處理器（`arm64-v8a`）
-- 只在 Retroid Pocket Nova（Android 13）上實測，其他裝置未測試
-- 自行合法取得的《金庸群俠傳》DOS 版完整檔案
-- 輸入中文姓名需要繁體中文輸入法，最多 3 個中文字
-
-### 編譯及安裝
-
-需要 JDK 17、Android SDK 35、NDK `30.0.16248370`、SDK CMake `3.31.6` 及 `adb`。首次編譯需要連接網絡下載元件。
-
-```bash
-git clone -b port/rp-nova https://github.com/521ztz/OpenLegend_RPNova.git
-cd OpenLegend_RPNova
-./android/gradlew -p ./android assembleDebug
-adb install -r ./android/app/build/outputs/apk/debug/app-debug.apk
-```
-
-編譯機的實際版本、離線編譯及測試指令，見[開發記錄](docs/開發記錄.md)。
-
-### 資料夾結構
-
-預設位置為 `/sdcard/OpenLegend/`：
+- **機內儲存空間：** `/sdcard/OpenLegend/`
+- **記憶卡：** `<記憶卡根目錄>/OpenLegend/`（兩邊結構相同，存檔與設定分開保存）
 
 ```text
 OpenLegend/
-├── data/                     原版 DOS 檔案（Z.COM、Z.DAT、RANGER.GRP 等）
+├── data/                     原版 DOS 檔案（Z.COM、Z.DAT、RANGER.GRP 等，由首次啟動安全複製）
 ├── save/                     存檔
 │   └── autosave/             自動存檔（含最近一份及後備）
 ├── save_backup/              金手指修改前的自動備份
@@ -205,26 +375,14 @@ OpenLegend/
 
 在 `openlegend.toml` 寫明的項目優先，並會在設定頁鎖定。想在設定頁調整，請把該項改為註解。
 
-### 首次啟動
-
-程式找不到 `Z.COM` 和 `Z.DAT` 時會顯示引導頁，有兩種方法：
-
-1. **建議：** 授予「所有檔案存取權」，再把整套 DOS 檔案放入 `/sdcard/OpenLegend/data/`。
-2. **不授予上述權限：** 用資料夾選擇器選取 DOS 檔案，程式會複製到 App 專用空間。
-
-### 更新而不失去存檔
-
-1. 先備份 `save/` 資料夾。
-2. 用 `adb install -r` 直接覆蓋安裝，不要先解除安裝，也不要清除 App 資料。
-3. 開啟遊戲，核對標題畫面的版本號，再讀取存檔。
-
-如果首次啟動時選了方法二，存檔位於 App 專用空間，解除安裝會一併刪除。
+舊版如曾把資料放在 App 專用空間且資料完整，新版本仍會繼續讀取，但不再提供為新的安裝選項。
 
 ## 與上游的主要分別
 
 | 項目 | 上游 | 本移植版 |
 |---|---|---|
 | 平台 | Windows、Linux | 另加 Android，主要供 Nova 使用 |
+| 首次啟動與存放 | 自行放置檔案 | 授權後自動返回、自選機內或記憶卡、兩層搜尋、檔案檢查及暫存安全複製 |
 | 操作 | 鍵盤 | 另加完整手掣操作及八方向移動 |
 | 畫面大小 | 在設定檔修改後重啟 | 設定頁即時切換三種大小 |
 | 金手指及戰鬥輔助 | 沒有 | 有 |
@@ -239,6 +397,8 @@ OpenLegend/
 
 ## 已知限制
 
+- Android 8 至 10 的首次啟動流程未在實機測試（僅提供機內儲存空間）。
+- 記憶卡只測試過 exFAT 格式，其他檔案系統格式未測試。
 - 只可在大地圖手動或自動存檔，場景內的進度不會自動儲存。
 - 未改動存檔格式，但尚未實測與電腦版互相讀取存檔。
 - 使用較大視野時，部分原版場景的地圖邊緣會出現黑塊，這是原版地圖資料的範圍所致。
@@ -275,7 +435,9 @@ OpenLegend/
 ## 版權及使用限制
 
 - 上游沒有提供授權條款（License）。上游作者已於 2026-12-24 [回覆同意本項目使用及公開源代碼](https://github.com/Ouroboros/OpenLegend/issues/1)（原文：「随意使用, 注不注明都无所谓」）。
-- 本倉庫公開源代碼，不發布 APK，也不自行添加授權條款。其他人如要使用上游程式碼，請自行向上游作者確認。
+- 本倉庫公開源代碼，不發布 APK，也不建立 GitHub Release，亦不自行添加授權條款。其他人如要使用上游程式碼，請自行向上游作者確認。
 - 本倉庫不包含、也不分發原版遊戲資料。使用者須自行合法取得。
 - 遊戲名稱、文字、美術、音樂及原版程式的權利，屬原權利人所有。
-- 第三方元件按各自的授權使用：[SDL](https://github.com/libsdl-org/SDL/blob/release-3.4.12/LICENSE.txt)、[toml++](https://github.com/marzer/tomlplusplus/blob/v3.4.0/LICENSE)、[Zstandard](https://github.com/facebook/zstd/blob/v1.5.7/LICENSE)、[libADLMIDI](https://github.com/Wohlstand/libADLMIDI/blob/v1.6.1/LICENSE)。上游註明 libADLMIDI 按 GNU LGPL v3 授權，編譯時從其官方來源下載，並保留其獨立授權條件。
+- 第三方元件按各自的授權使用：[SDL](https://github.com/libsdl-org/SDL/blob/release-3.4.12/LICENSE.txt)、[toml++](https://github.com/marzer/tomlplusplus/blob/v3.4.0/LICENSE)、[Zstandard](https://github.com/facebook/zstd/blob/v1.5.7/LICENSE)、[libADLMIDI](https://github.com/Wohlstand/libADLMIDI/blob/v1.6.1/LICENSE)。
+  - **關於 libADLMIDI（1.6.1）的授權說明：** 其根目錄 `LICENSE` 為 GNU LGPL v3，但官方說明（`README.md`）及程式碼檔頭列明各部分採用不同授權（包括 GNU LGPL v2.1+、GNU GPL v2+、GNU GPL v3+ 及 MIT），其中部分程式碼採用 GNU GPL v3 或以上；而本項目啟用的 DOSBox OPL3 模擬部分（`USE_DOSBOX_EMULATOR=ON`）採用 GNU GPL v2 或以上。
+  - **建議自行編譯作個人使用；** 如要向他人分發編譯好的 APK，須自行確認並遵守上游及各第三方元件的授權條款。
